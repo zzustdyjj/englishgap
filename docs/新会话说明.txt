@@ -82,12 +82,9 @@ MindGap（englishgap）新会话操作说明
        ! git push
 
 
-八、进行中的工作：logo
----------------------
-  画布：https://claude.ai/artifact/MxKvtrse2My8BxuMf7V3mF
-  当前候选稿：「笑眼 M · 圆角 ^^」（画布最下面一排的最右边）
-    - 两只圆角的 ^^ 笑眼，两侧偏直、顶上略有转折，端点圆润，中间留一道小缝；第二眼能看出 M
-    - 暖色渐变：#ff9f43 → #ff6b5a → #e8508a
-    - 字标统一用 MindGap；口号 “Talk freely. We'll fill the gaps.” / “你的 AI 英语私教”
-  定稿后要接进 app 的地方：浏览器标签图标、手机主屏幕图标、侧边栏和登录页、
-  欢迎页、语音画面的动画、AI 思考时的动画。
+八、当前进度
+------------
+  设计方案：docs\设计方案_v1_语音优先的Iris.md
+  一晚上做完的阶段和早上要验证的：docs\交接说明_2026-10-14.md
+  logo 已定稿并接进 app：「笑眼 M · 圆角 ^^」（static\icons\），画布 https://claude.ai/artifact/MxKvtrse2My8BxuMf7V3mF
+  注意：scripts\deploy.sh 指向同事的服务器，已经拦住；englishgap 的隔离部署还没做。

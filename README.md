@@ -1,23 +1,26 @@
-# Personal English Agent（Demo）
+# MindGap
 
-围绕真实 GAP 的个人英语学习工具。理念与需求见 [docs/Personal_English_Agent_理念与需求说明.md](docs/Personal_English_Agent_理念与需求说明.md)，技术方案见 [docs/技术方案_v0.md](docs/技术方案_v0.md)。
+围绕真实 GAP 的个人英语学习工具：**你只管说，脏活累活交给 Iris。** 设计见 [docs/设计方案_v1_语音优先的Iris.md](docs/设计方案_v1_语音优先的Iris.md)，最初的理念见 [docs/Personal_English_Agent_理念与需求说明.md](docs/Personal_English_Agent_理念与需求说明.md)。
 
-一个对话界面，截图、打字、语音输入、附上学习资料（文本、字幕、PDF、Word、图片、音频、录屏）可以随时混用，共享同一个上下文；想练口语时切到「语音对话」，AI 的回复会读出来。界面参考 ChatGPT / Gemini：主界面就是对话，底部是 ＋（图片、文件）、输入框、🎙（语音输入）和 ◉（进入全屏语音对话，有文字时变成发送）；左上角 ☰ 打开侧边栏：新对话、搜索、GAP、复习、模板、资料和对话记录。新对话发了消息才保存。附资料时可以选「陪我聊」：AI 读过这份资料（一篇新闻、一章小说、一张报纸照片），先开个头，像读书会一样围绕它用英语和你聊，话题不再局限在那几个；也可以选「我来问」，边看边问。
-
-**对话 → 点学习页的「📌 记录」一次整理所有未记录的对话，提炼出 GAP → GAP 列表 / 翻卡复习 / 按模板导出**
+- **打开就是沉睡的 Iris**：一团流动的渐变液体，里面沉着今天说过的词。点一下她醒来，直接开口说（免按键），说完停一下自动发送，她说话时开口可以打断。你说的词像墨滴一样落进液体，说错的词带一点微光。字幕默认不显示（练听力），点一下屏幕可以打开。
+- **一天一个会话**（凌晨 4 点为界）：中途离开回来接着聊；点「结束」或说“结束”并确认后，后台用整理模型（可以是 DeepSeek）读完整段对话，把 GAP 分类入库，判定复习结果，更新你的画像。不发通知，在「库状态」日历里看：绿色已入库，红色还没整理或整理失败。
+- **GAP 分类**：类别（单词 / 表达 / 语法 / 发音 / 听力 / 语用）+ 卡在哪（不懂 / 说不出 / 说错 / 不地道 / 分不清）。以美式标准口语为准。
+- **复习**：说“考考我”，Iris 一条条问，旁边浮出卡片（答完才展开答案）；平时聊天里也会自然地给你用上旧 GAP 的机会。每条 GAP 有自己的记忆稳定度：聊天中自己用对了涨得最多，被问到答对其次，提示后答对再次，答错或又犯了就下降。
+- **长期记忆**：Iris 的人设和教学原则（相当于 agent.md）、你自己写的画像、Iris 观察到的画像，每次对话都会读到，都能在「设置」里改、看历史版本。
+- 打字、截图、引用资料（文章、小说、报纸照片、课程录音）在 ⌨ 打字页里，和语音是同一个会话。GAP 库、资料、库状态、历史、设置在左上角 ☰ 里。导出 Excel 每个类别一张表。
 
 ## 运行
 
-需要 Python 3.12+。
+需要 Python 3.11+。这台电脑用 conda 环境 `englishgap`（见 [docs/新会话说明.txt](docs/新会话说明.txt)）：
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
+conda activate englishgap
+pip install -r requirements.txt
 copy .env.example .env          # 然后编辑 .env，配置模型
-.\.venv\Scripts\python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --port 8001
 ```
 
-电脑浏览器打开 <http://127.0.0.1:8000>。
+电脑浏览器打开 <http://127.0.0.1:8001>。（8000 留给同事的 englishlogo，两个可以同时开。）
 
 **手机访问**：手机和电脑连同一个 WiFi，打开 `http://<电脑的局域网 IP>:8000`（在 PowerShell 运行 `ipconfig` 查看 IPv4 地址）。第一次启动时，Windows 防火墙会询问是否允许 Python 访问网络，选择允许“专用网络”。
 
@@ -33,13 +36,14 @@ copy .env.example .env          # 然后编辑 .env，配置模型
 | Claude | `LLM_MODEL=anthropic/claude-sonnet-5-5`，`LLM_API_KEY=sk-ant-...` |
 | 通义千问 | `LLM_MODEL=openai/qwen-vl-max`，`LLM_API_KEY=sk-...`，`LLM_API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1` |
 | 其他 OpenAI 兼容接口 | `LLM_MODEL=openai/<模型名>` + `LLM_API_KEY` + `LLM_API_BASE` |
+| 整理模型（可选） | `ORGANIZE_MODEL=deepseek/deepseek-chat`，`ORGANIZE_API_KEY=sk-...`；不填就用 `LLM_MODEL` |
 
 修改后重启服务生效。
 
 ## 测试
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q
+python -m pytest -q
 ```
 
 测试使用演示模式，不调用真实模型。
@@ -48,22 +52,31 @@ copy .env.example .env          # 然后编辑 .env，配置模型
 
 ```text
 app/
-  main.py        接口：对话（流式）、语音、记录、GAP、复习、模板与导出
+  main.py        接口：今天的会话、对话（流式）、语音、结束与整理、库状态、长期记忆、GAP、导出
   prompts.py     各环节的提示词（调教 AI 行为主要改这里）
-  extract.py     “记录”流程：提炼 语言单元 → GAP → 遭遇，判重与升级
+  agent_default.md  Iris 的人设和教学原则（默认版，用户可以在设置里改）
+  daily.py       一天一个会话（凌晨 4 点为界）
+  organize.py    结束后的异步整理：识别 GAP、判定复习、更新画像
+  taxonomy.py    GAP 分类：类别 + 卡在哪，和旧 gap_type 的换算
+  memory.py      长期记忆：人设、画像（含历史版本）、长会话压缩成摘要
+  markers.py     Iris 回复里的暗号：[复习:编号]、[播放:编号]、[确认结束?]
+  notes_xlsx.py  导出 Excel：每个类别一张表
+  extract.py     整理流程：提炼 语言单元 → GAP → 遭遇，判重与升级
   correct.py     纠错：把错误和不地道之处直接标在用户原句上
   manage.py      GAP 管理：合并、改名、撤销记录
-  schedule.py    间隔复习规则
+  schedule.py    记忆模型（稳定度、难度）和挑题
   review.py      复习作答的 AI 判卷
   voice.py       语音对话的分句与录音保存
   tts.py         语音合成（含流式）
   templating.py  模板引擎：内置模板、AI 补全字段、网页 / Markdown / Excel 输出
   materials.py   学习资料：字幕 / PDF / Word 解析、音频转写、AI 备课、原句定位
   clips.py       从音频资料里截原句的原声片段（词级时间戳识别），听力卡复习时播放
-  weave.py       对话中顺带复习：AI 在话题自然经过时给你用上旧 GAP 的机会，记录时判断有没有自己用对
+  weave.py       对话里的复习：织入聊天、“考考我”专门复习，整理时判定结果
   llm.py         模型适配层（LiteLLM）与演示模式
   models.py      数据模型
-static/          手机优先的单页前端（原生 JS）：app.js 主体，templates.js 模板与导出，materials.js 学习资料
+static/          手机优先的单页前端（原生 JS）：iris.js Iris 的液体和词语，app.js 主体，templates.js 模板与导出，materials.js 学习资料
+mobile/          安卓外壳（Capacitor），还没打包，见 docs/安卓App打包说明.md
+prototypes/      独立的演示页（Iris 意识流原型）
 data/            本地数据库与上传的文件（不进 git）
 ```
 
@@ -77,6 +90,8 @@ data/            本地数据库与上传的文件（不进 git）
 - 一段对话可以挂多份资料，只有最近附上的那份把原文全文发给模型，更早的只发备课笔记；资料越长，每轮对话越贵、越慢。
 
 ## 测试服务器
+
+> **注意**：下面说的是同事项目（englishlogo）的服务器部署。englishgap 还没有自己的隔离部署，`scripts/deploy.sh` 已经拦住，不会发到同事的 `/opt/mindgap`。
 
 只用于内部测试真实流程（手机、真实网络），所有人共用一个访问密码、共用一份数据。
 
