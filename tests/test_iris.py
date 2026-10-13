@@ -1,0 +1,171 @@
+"""语音优先的 Iris（设计方案 v1）：一天一个会话、结束后异步整理、新分类、长期记忆、记忆模型、语音复习。演示模式。"""
+
+import os
+import tempfile
+import time
+from datetime import datetime, timedelta
+
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="english_gap_test_"))
+os.environ["LLM_MODEL"] = "mock"
+os.environ["ACCESS_PASSWORD"] = ""
+os.environ["VOICE_MODEL"] = "mock"
+os.environ["TTS_PROVIDER"] = "browser"
+os.environ["LLM_EXTRA_BODY"] = ""
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import config, daily, extract, llm, organize, taxonomy  # noqa: E402
+from app.db import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Conversation, Gap, Message  # noqa: E402
+
+client = TestClient(app)
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+)
+
+
+def _say(conv_id: int, text: str, image: bool = False):
+    files = {"image": ("shot.png", PNG, "image/png")} if image else None
+    r = client.post(f"/api/conversations/{conv_id}/messages", data={"text": text}, files=files)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _wait_organized(conv_id: int) -> dict:
+    for _ in range(100):
+        st = client.get(f"/api/conversations/{conv_id}/organize").json()
+        if st["status"] != "running":
+            return st
+        time.sleep(0.05)
+    raise AssertionError("整理一直没结束")
+
+
+def _fresh_today() -> int:
+    """测试之间互不影响：把今天的会话改成昨天，再取一个新的今天。"""
+    with SessionLocal() as db:
+        for c in db.query(Conversation).filter(Conversation.day == daily.day_key()):
+            c.day = "2000-01-01"
+        for c in db.query(Conversation).filter(Conversation.day.is_(None)):  # 别的测试留下的旧版对话
+            c.created_at = datetime(2000, 1, 1, 12)
+        db.commit()
+    return client.get("/api/today").json()["id"]
+
+
+# ---------- 第 1 阶段：一天一个会话、异步整理、新分类 ----------
+
+def test_day_starts_at_4am():
+    assert daily.day_key(datetime(2026, 10, 14, 3, 59)) == "2026-10-13"
+    assert daily.day_key(datetime(2026, 10, 14, 4, 0)) == "2026-10-14"
+    assert daily.day_title("2026-10-14") == "10月14日"
+
+
+def test_today_is_one_session_per_day():
+    a = client.get("/api/today").json()
+    b = client.get("/api/today").json()
+    assert a["id"] == b["id"] and a["today"] and a["day"] == daily.day_key()
+    assert a["title"] == daily.day_title(daily.day_key())
+
+
+def test_end_organizes_into_new_categories_then_only_new_part():
+    cid = _fresh_today()
+    _say(cid, "split the bill 是什么意思")
+    st = client.post(f"/api/conversations/{cid}/end").json()
+    assert st["status"] == "running"
+    st = _wait_organized(cid)
+    assert st["status"] == "" and st["pending"] == 0 and st["organized_at"]
+    gaps = client.get("/api/gaps", params={"category": "表达"}).json()
+    g = next(g for g in gaps if g["unit"]["display"] == "split the bill")
+    assert (g["category"], g["label"], g["gap_type"]) == ("表达", "不懂", "看不懂")
+
+    # 结束后同一天接着聊：再结束只整理新增的部分
+    _say(cid, "pay separately 呢")
+    assert client.get(f"/api/conversations/{cid}/organize").json()["pending"] == 2
+    client.post(f"/api/conversations/{cid}/end")
+    assert _wait_organized(cid)["pending"] == 0
+
+    # 没有新内容时结束：什么也不做
+    assert client.post(f"/api/conversations/{cid}/end").json()["status"] == ""
+
+
+def test_calendar_marks_days_green_or_red():
+    cid = _fresh_today()
+    _say(cid, "swamped 是什么意思")
+    cal = client.get("/api/library/calendar").json()
+    today = next(d for d in cal["days"] if d["day"] == daily.day_key())
+    assert today["status"] == "pending" and today["pending"] == 2  # 红色：还没整理
+    client.post(f"/api/conversations/{cid}/end")
+    _wait_organized(cid)
+    today = next(d for d in client.get("/api/library/calendar").json()["days"] if d["day"] == daily.day_key())
+    assert today["status"] == "done" and today["gaps"] >= 1  # 绿色：已入库
+    days = client.get("/api/days").json()
+    assert days[0]["day"] >= days[-1]["day"]  # 历史：最近的在前
+
+
+def test_failed_organize_is_red_and_can_retry(monkeypatch):
+    cid = _fresh_today()
+    _say(cid, "hang out 是什么意思")
+
+    def boom(db, conv):
+        raise llm.LLMError("模型调用失败：额度用完了")
+    monkeypatch.setattr(extract, "record", boom)
+    client.post(f"/api/conversations/{cid}/end")
+    st = _wait_organized(cid)
+    assert st["status"] == "failed" and "额度" in st["error"]
+    day = next(d for d in client.get("/api/library/calendar").json()["days"] if d["day"] == daily.day_key())
+    assert day["status"] == "failed"
+
+    monkeypatch.undo()
+    assert client.post(f"/api/days/{daily.day_key()}/organize").json()["started"] == 1
+    assert _wait_organized(cid)["status"] == ""
+
+
+def test_restart_marks_interrupted_organize_as_failed():
+    cid = _fresh_today()
+    with SessionLocal() as db:
+        db.get(Conversation, cid).organize_status = "running"
+        db.commit()
+    organize.recover()
+    st = client.get(f"/api/conversations/{cid}/organize").json()
+    assert st["status"] == "failed" and "重启" in st["error"]
+
+
+def test_text_only_organizer_reads_image_text(monkeypatch):
+    """整理模型只读文字（如 DeepSeek）：图片先抄成文字，录音、图片都不附上。"""
+    monkeypatch.setattr(config, "ORGANIZE_TEXT_ONLY", True)
+    seen = {}
+    real = llm.complete
+
+    def spy(msgs, model=None):
+        if "提炼" in str(msgs[0]["content"]):
+            seen["parts"] = msgs[1]["content"]
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "complete", spy)
+    cid = _fresh_today()
+    _say(cid, "图里这个词什么意思", image=True)
+    organize.start(cid, wait=True)
+    parts = seen["parts"]
+    assert all(p["type"] == "text" for p in parts)
+    assert any("图里的文字：City Opens New Library" in p["text"] for p in parts)
+    with SessionLocal() as db:
+        assert any(m.image_text for m in db.get(Conversation, cid).messages)
+
+
+def test_taxonomy_maps_to_old_gap_types():
+    assert taxonomy.gap_type_of("听力", "不懂") == "听不出"
+    assert taxonomy.gap_type_of("表达", "不地道") == "不会用"
+    assert taxonomy.gap_type_of("语法", "说错") == "说错写错"
+    assert taxonomy.normalize({"category": "乱写", "gap_type": "分不清"}, "word") == ("单词", "分不清", "分不清")
+
+
+def test_edit_category_and_label():
+    cid = _fresh_today()
+    _say(cid, "lowball 是什么意思")
+    organize.start(cid, wait=True)
+    g = next(g for g in client.get("/api/gaps").json() if g["unit"]["display"] == "lowball")
+    out = client.patch(f"/api/gaps/{g['id']}", json={"category": "语用", "label": "不地道"}).json()
+    assert (out["category"], out["label"], out["gap_type"]) == ("语用", "不地道", "不会用")
+    with SessionLocal() as db:
+        assert db.get(Gap, out["id"]).skills == ["说"]

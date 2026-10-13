@@ -18,8 +18,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from . import (auth, clips, config, correct, extract, llm, manage, materials, record_all, review, schedule, templating, tts,
-               voice, weave)
+from . import (auth, clips, config, correct, daily, extract, llm, manage, materials, organize, record_all, review, schedule,
+               taxonomy, templating, tts, voice, weave)
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
@@ -41,6 +41,7 @@ init_db()
 with SessionLocal() as _db:
     clips.remove_orphans(_db)  # 上次没清掉的原声片段
     manage.remove_empty_conversations(_db)  # 开了没说话就关掉浏览器留下的空对话
+organize.recover()  # 上次整理到一半就停了的，标为失败
 app = FastAPI(title="Personal English Agent")
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
 app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
@@ -208,6 +209,8 @@ def gap_out(g: Gap) -> dict:
             "gap_types": [x.gap_type for x in u.gaps],
         },
         "gap_type": g.gap_type,
+        "category": g.category or taxonomy.guess_category(u.unit_type, g.gap_type),
+        "label": g.label or taxonomy.guess_label(g.gap_type),
         "skills": g.skills,
         "recall_question": g.recall_question,
         "answer": g.answer,
@@ -358,6 +361,79 @@ def overview(db: Session = Depends(get_db)):
     return {"due": sum(1 for g in db.scalars(select(Gap).where(Gap.status == "active")) if schedule.is_due(g, now))}
 
 
+# ---------- 一天一个会话 ----------
+
+@app.get("/api/today")
+def today_session(db: Session = Depends(get_db)):
+    """今天的会话（凌晨 4 点为界），没有就新建。打开 app 直接接上它。"""
+    return get_conversation(daily.today(db).id, db)
+
+
+@app.post("/api/conversations/{conv_id}/end")
+def end_session(conv_id: int, db: Session = Depends(get_db)):
+    """用户确认结束：后台开始整理这段会话里新增的部分。同一天之后还能接着聊。"""
+    conv = _get_conv(db, conv_id)
+    return organize.start(conv.id)
+
+
+@app.get("/api/conversations/{conv_id}/organize")
+def organize_state(conv_id: int, db: Session = Depends(get_db)):
+    return organize.state(_get_conv(db, conv_id))
+
+
+def _day_summary(db: Session, day: str, convs: list[Conversation]) -> dict:
+    ids = [c.id for c in convs]
+    gap_count = db.scalar(select(func.count(func.distinct(Encounter.gap_id)))
+                          .where(Encounter.conversation_id.in_(ids))) or 0
+    pending = sum(extract.pending_count(c) for c in convs)
+    if any(c.organize_status == "running" for c in convs):
+        status = "running"
+    elif any(c.organize_status == "failed" for c in convs):
+        status = "failed"
+    elif pending:
+        status = "pending"
+    else:
+        status = "done"
+    main = next((c for c in convs if c.day), convs[0])
+    return {"day": day, "title": daily.day_title(day), "conversation_id": main.id, "gaps": gap_count,
+            "pending": pending, "status": status,
+            "error": next((c.organize_error for c in convs if c.organize_status == "failed"), None)}
+
+
+def _days(db: Session, month: str | None = None) -> list[dict]:
+    """按天汇总所有聊过的会话（包括旧版的普通对话，按创建时间归到某天）。"""
+    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")))
+    by_day: dict[str, list[Conversation]] = {}
+    for c in db.scalars(select(Conversation).where(Conversation.id.in_(spoken)).order_by(Conversation.id)):
+        d = daily.day_of(c)
+        if month is None or d.startswith(month):
+            by_day.setdefault(d, []).append(c)
+    return [_day_summary(db, d, convs) for d, convs in sorted(by_day.items(), reverse=True)]
+
+
+@app.get("/api/library/calendar")
+def library_calendar(month: str | None = None, db: Session = Depends(get_db)):
+    """库状态日历：每天整理出几个 GAP；done 绿色（已入库）、pending / failed 红色（还没整理或整理失败）、running 整理中。"""
+    month = month or daily.day_key()[:7]
+    return {"month": month, "today": daily.day_key(), "days": _days(db, month)}
+
+
+@app.get("/api/days")
+def list_days(db: Session = Depends(get_db)):
+    """历史：按天列出聊过的会话，最近的在前。往天的只能查看。"""
+    return _days(db)
+
+
+@app.post("/api/days/{day}/organize")
+def organize_day(day: str, db: Session = Depends(get_db)):
+    """日历上点红色的一天重试：整理这一天还没整理的会话。"""
+    started = []
+    for c in db.scalars(select(Conversation)):
+        if daily.day_of(c) == day and extract.pending_count(c):
+            started.append(organize.start(c.id))
+    return {"started": len(started)}
+
+
 @app.get("/api/conversations/{conv_id}")
 def get_conversation(conv_id: int, db: Session = Depends(get_db)):
     conv = _get_conv(db, conv_id)
@@ -365,6 +441,9 @@ def get_conversation(conv_id: int, db: Session = Depends(get_db)):
         "id": conv.id,
         "title": conv.title,
         "source": conv.source,
+        "day": conv.day,
+        "today": conv.day == daily.day_key(),
+        "organize": organize.state(conv),
         "messages": [message_out(m) for m in conv.messages],
         "batches": _batches_out(db, conv),
         # 挂着的资料，按附上的先后；最后一份是“最近附上的”
@@ -1104,7 +1183,7 @@ def text_to_speech_stream(body: TTSIn):
 # ---------- GAP ----------
 
 def _query_gaps(db: Session, start: date | None, end: date | None, skill: str | None, status: str | None,
-                hide_ignored: bool = False):
+                hide_ignored: bool = False, category: str | None = None):
     stmt = select(Gap)
     if hide_ignored:  # 被忽略单元下还在观察中的 GAP 不导出
         ignored = select(Unit.id).where(Unit.ignored.is_(True))
@@ -1121,6 +1200,8 @@ def _query_gaps(db: Session, start: date | None, end: date | None, skill: str | 
     gaps = db.scalars(stmt.order_by(Gap.updated_at.desc())).all()
     if skill:  # skills 是 JSON 列，在 Python 里过滤更直观
         gaps = [g for g in gaps if skill in g.skills]
+    if category:
+        gaps = [g for g in gaps if (g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type)) == category]
     return gaps
 
 
@@ -1130,9 +1211,10 @@ def list_gaps(
     end: date | None = None,
     skill: str | None = None,
     status: str | None = None,
+    category: str | None = None,
     db: Session = Depends(get_db),
 ):
-    return [gap_out(g) for g in _query_gaps(db, start, end, skill, status)]
+    return [gap_out(g) for g in _query_gaps(db, start, end, skill, status, category=category)]
 
 
 class GapPatch(BaseModel):
@@ -1141,12 +1223,20 @@ class GapPatch(BaseModel):
     status: Literal["observing", "active", "solved"] | None = None
     gap_type: Literal["看不懂", "不会用", "说错写错", "听不出", "分不清"] | None = None
     skills: list[Literal["读", "听", "说", "写"]] | None = None
+    category: Literal["单词", "表达", "语法", "发音", "听力", "语用"] | None = None
+    label: Literal["不懂", "说不出", "说错", "不地道", "分不清"] | None = None
 
 
 @app.patch("/api/gaps/{gap_id}")
 def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
     gap = _get_gap(db, gap_id)
     merged = False
+    if patch.category is not None or patch.label is not None:  # 改分类：旧的 gap_type 跟着换算
+        category = patch.category or gap.category or taxonomy.guess_category(gap.unit.unit_type, gap.gap_type)
+        label = patch.label or gap.label or taxonomy.guess_label(gap.gap_type)
+        gap.category, gap.label = category, label
+        gap.skills = taxonomy.skills_of(category)
+        patch.gap_type = patch.gap_type or taxonomy.gap_type_of(category, label)
     if patch.gap_type is not None and patch.gap_type != gap.gap_type:
         # 同一单元已有这种类型的 GAP：两张卡合成一张
         gap, merged = manage.change_gap_type(db, gap, patch.gap_type)

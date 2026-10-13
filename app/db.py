@@ -38,6 +38,20 @@ _ADDED_COLUMNS = [
     ("materials", "images", "JSON"),
     ("review_attempts", "record_batch_id", "INTEGER"),
     ("review_attempts", "conversation_id", "INTEGER"),
+    ("conversations", "day", "VARCHAR(10)"),
+    ("conversations", "organize_status", "VARCHAR(20) NOT NULL DEFAULT ''"),
+    ("conversations", "organize_error", "TEXT"),
+    ("conversations", "organized_at", "DATETIME"),
+    ("conversations", "summary", "TEXT"),
+    ("conversations", "summary_upto", "INTEGER"),
+    ("messages", "image_text", "TEXT"),
+    ("gaps", "category", "VARCHAR(10) NOT NULL DEFAULT ''"),
+    ("gaps", "label", "VARCHAR(10) NOT NULL DEFAULT ''"),
+    ("gaps", "stability", "FLOAT"),
+    ("gaps", "difficulty", "FLOAT NOT NULL DEFAULT 5.0"),
+    ("gaps", "last_recall_at", "DATETIME"),
+    ("gaps", "lapses", "INTEGER NOT NULL DEFAULT 0"),
+    ("gaps", "used_days", "JSON"),
 ]
 
 

@@ -23,6 +23,15 @@ class Conversation(Base):
     auto_titled: Mapped[bool] = mapped_column(default=False)  # 标题已由 AI 起好
     # 旧版“围绕一份资料的对话”；现在资料以 role="material" 的消息附在对话里，可以有多份
     material_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"))
+    # 一天一个会话：这一天的日期（如 2026-10-14，以凌晨 4 点为界）；旧的普通对话为空
+    day: Mapped[str | None] = mapped_column(String(10), index=True)
+    # 结束后的整理：""（没在整理）| running | failed；失败原因放 organize_error
+    organize_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    organize_error: Mapped[str | None] = mapped_column(Text)
+    organized_at: Mapped[datetime | None] = mapped_column()
+    # 一天聊得太长时，较早的部分压缩成摘要：summary 覆盖到 summary_upto 这条消息（含）
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_upto: Mapped[int | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
 
     messages: Mapped[list["Message"]] = relationship(
@@ -60,6 +69,7 @@ class Message(Base):
     # 标在用户原句上的改正：{"edits": [{"type": "error|style", "start", "end", "original", "replacement"}]}；
     # None 表示没检查（纯中文或还没出结果）
     correction: Mapped[dict | None] = mapped_column(JSON)
+    image_text: Mapped[str | None] = mapped_column(Text)  # 图片里抄下的文字：整理模型只读文字时用
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
@@ -112,6 +122,9 @@ class Gap(Base):
     unit_id: Mapped[int] = mapped_column(ForeignKey("units.id"), index=True)
     # 看不懂 | 不会用 | 说错写错 | 听不出 | 分不清
     gap_type: Mapped[str] = mapped_column(String(20))
+    # 新分类（见 taxonomy.py）：类别 单词/表达/语法/发音/听力/语用；标签 不懂/说不出/说错/不地道/分不清
+    category: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    label: Mapped[str] = mapped_column(String(10), default="", server_default="")
     skills: Mapped[list] = mapped_column(JSON, default=list)  # 读/听/说/写，第一项为主类别
     recall_question: Mapped[str] = mapped_column(Text, default="")  # 复习卡片正面的回忆问题
     answer: Mapped[str] = mapped_column(Text, default="")  # 卡片背面：弄清楚的核心结论
@@ -125,6 +138,13 @@ class Gap(Base):
     step: Mapped[int] = mapped_column(default=0)
     due_at: Mapped[datetime | None] = mapped_column()
     streak: Mapped[int] = mapped_column(default=0)
+    # 记忆模型（见 memory_model.py）：稳定度 S（天）、难度 D（1～10）、上次想起来的时间、答错次数、
+    # 在对话里自己用对过的日子（用于判断“已解决”）
+    stability: Mapped[float | None] = mapped_column()
+    difficulty: Mapped[float] = mapped_column(default=5.0, server_default="5.0")
+    last_recall_at: Mapped[datetime | None] = mapped_column()
+    lapses: Mapped[int] = mapped_column(default=0, server_default="0")
+    used_days: Mapped[list | None] = mapped_column(JSON, default=list)
 
     unit: Mapped[Unit] = relationship(back_populates="gaps")
     encounters: Mapped[list["Encounter"]] = relationship(
@@ -270,3 +290,25 @@ class AuthSession(Base):
     user_agent: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     expires_at: Mapped[datetime] = mapped_column()
+
+
+class MemoryDoc(Base):
+    """长期记忆：agent（Iris 的人设和教学原则）、profile_user（用户自己写的画像）、profile_ai（AI 观察到的画像）。"""
+
+    __tablename__ = "memory_docs"
+
+    key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    content: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(default=datetime.now)
+
+
+class MemoryVersion(Base):
+    """长期记忆的历史版本：每次修改存一版，可以退回。每份最多留 30 版。"""
+
+    __tablename__ = "memory_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(20), index=True)
+    content: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(10), default="user")  # user 用户改的 | ai 整理时更新 | restore 退回
+    created_at: Mapped[datetime] = mapped_column(default=datetime.now)

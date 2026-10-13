@@ -10,10 +10,10 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import clips, config, correct, llm, schedule, weave
+from . import clips, config, correct, llm, schedule, taxonomy, weave
 from .grammar_points import GRAMMAR_PREFIX, normalize_point
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, Unit, UnitAlias
-from .prompts import EXTRACT_REVIEW_RULES, EXTRACT_SYSTEM
+from .prompts import EXTRACT_REVIEW_RULES, EXTRACT_SYSTEM, OCR_SYSTEM
 
 UNIT_TYPES = {"word", "chunk", "expression", "grammar", "pronunciation"}
 GAP_TYPES = {"看不懂", "不会用", "说错写错", "听不出", "分不清"}
@@ -108,8 +108,23 @@ def candidate_units(db: Session, transcript: str) -> list[Unit]:
 
 # ---------- 组装给模型的内容 ----------
 
-def _build_prompt(messages: list[Message], candidates: list[Unit]) -> tuple[list[dict], dict[int, str], dict[int, str]]:
-    """返回给模型的 user 内容（文字 + 截图 + 用户录音），以及 截图编号/录音编号 → 文件名 的映射。"""
+def ensure_image_text(messages: list[Message]):
+    """整理模型只读文字时，图片先用看得懂图的模型抄成文字（存进消息，只抄一次）。"""
+    for m in messages:
+        if m.image_path and m.image_text is None:
+            try:
+                m.image_text = llm.complete([
+                    {"role": "system", "content": OCR_SYSTEM},
+                    {"role": "user", "content": [llm.image_part(config.UPLOAD_DIR / m.image_path)]},
+                ]).strip()[:4000]
+            except (llm.LLMError, OSError):
+                m.image_text = ""
+
+
+def _build_prompt(messages: list[Message], candidates: list[Unit], text_only: bool = False,
+                  with_audio: bool = True) -> tuple[list[dict], dict[int, str], dict[int, str]]:
+    """返回给模型的 user 内容（文字 + 截图 + 用户录音），以及 截图编号/录音编号 → 文件名 的映射。
+    text_only：图片只给抄下的文字；with_audio=False：不附用户录音（只有转写）。"""
     parts: list[dict] = []
     image_map: dict[int, str] = {}
     audio_map: dict[int, str] = {}
@@ -128,6 +143,8 @@ def _build_prompt(messages: list[Message], candidates: list[Unit]) -> tuple[list
             n = len(image_map) + 1
             image_map[n] = m.image_path
             line += f" [图片{n}]"
+            if text_only:
+                line += f"（图里的文字：{m.image_text or '没有抄出文字'}）"
         if m.audio_path:
             n = len(audio_map) + 1
             audio_map[n] = m.audio_path
@@ -137,10 +154,10 @@ def _build_prompt(messages: list[Message], candidates: list[Unit]) -> tuple[list
         if m.role == "user" and (fixes := correct.summary(m.correction)):
             line += f" 【系统标出：{fixes}】"
         parts.append({"type": "text", "text": line})
-        if m.image_path:
+        if m.image_path and not text_only:
             parts.append(llm.image_part(config.UPLOAD_DIR / m.image_path))
         # 只附上用户的录音（发音证据）；AI 的语音由已知文字合成，不必再听
-        if m.audio_path and m.role == "user":
+        if m.audio_path and m.role == "user" and with_audio:
             parts.append(llm.audio_part(config.UPLOAD_DIR / m.audio_path))
     return parts, image_map, audio_map
 
@@ -214,13 +231,16 @@ def resolve_unit(db: Session, data: dict, candidates: list[Unit]) -> Unit | None
     return unit
 
 
-def find_or_create_gap(db: Session, unit: Unit, gap_type: str, item: dict) -> tuple[Gap, bool]:
+def find_or_create_gap(db: Session, unit: Unit, gap_type: str, item: dict,
+                      category: str = "", label: str = "") -> tuple[Gap, bool]:
     gap = db.scalars(select(Gap).where(Gap.unit_id == unit.id, Gap.gap_type == gap_type)).first()
-    skills = _skills(item.get("skills"))
+    skills = _skills(item.get("skills")) or (taxonomy.skills_of(category) if category else [])
     if gap is None:
         gap = Gap(
             unit_id=unit.id,
             gap_type=gap_type,
+            category=category or taxonomy.guess_category(unit.unit_type, gap_type),
+            label=label or taxonomy.guess_label(gap_type),
             skills=skills,
             recall_question=_s(item.get("recall_question")) or "",
             answer=_s(item.get("answer")) or "",
@@ -230,6 +250,8 @@ def find_or_create_gap(db: Session, unit: Unit, gap_type: str, item: dict) -> tu
         db.flush()
         return gap, True
     gap.skills = gap.skills + [s for s in skills if s not in gap.skills]  # 第一项是主类别，保持不变
+    gap.category = gap.category or category or taxonomy.guess_category(unit.unit_type, gap_type)
+    gap.label = gap.label or label or taxonomy.guess_label(gap_type)
     gap.recall_question = gap.recall_question or _s(item.get("recall_question")) or ""
     gap.answer = gap.answer or _s(item.get("answer")) or ""
     gap.updated_at = datetime.now()
@@ -333,7 +355,7 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
     def report(gap: Gap, is_new: bool, upgraded: bool, merged: bool = False):
         results.append({
             "gap_id": gap.id, "unit": gap.unit.display, "gap_type": gap.gap_type,
-            "status": gap.status, "is_new": is_new, "upgraded": upgraded, "merged": merged,
+            "category": gap.category, "label": gap.label, "status": gap.status, "is_new": is_new, "upgraded": upgraded, "merged": merged,
         })
 
     practice_errors: list[tuple[dict, dict, Encounter]] = []  # (尝试, 所属条目, 所属遭遇)
@@ -341,16 +363,22 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
-        unit = _conversation_unit(item.get("unit") or {}, conversation_units or []) \
-            or resolve_unit(db, item.get("unit") or {}, candidates)
+        unit_data = dict(item.get("unit") or {})
+        if unit_data.get("type") not in UNIT_TYPES and item.get("category") in taxonomy.CATEGORIES:
+            unit_data["type"] = taxonomy.CATEGORY_UNIT[item["category"]]
+        unit = _conversation_unit(unit_data, conversation_units or []) or resolve_unit(db, unit_data, candidates)
         if unit is None:
             continue
-        gap_type = item.get("gap_type") if item.get("gap_type") in GAP_TYPES else "看不懂"
+        if item.get("category") in taxonomy.CATEGORIES or item.get("label") in taxonomy.LABELS:
+            category, label, gap_type = taxonomy.normalize(item, unit.unit_type)
+        else:  # 旧格式：只有 gap_type
+            gap_type = item.get("gap_type") if item.get("gap_type") in GAP_TYPES else "看不懂"
+            category, label, _ = taxonomy.normalize({**item, "gap_type": gap_type}, unit.unit_type)
         evidence = item.get("evidence") or {}
         strength = "weak" if evidence.get("strength") == "weak" else "strong"
         if unit.ignored and strength == "weak":  # 用户忽略的单元：弱证据不记
             continue
-        gap, is_new = find_or_create_gap(db, unit, gap_type, item)
+        gap, is_new = find_or_create_gap(db, unit, gap_type, item, category, label)
         remember(gap, is_new)
         touched.add((unit.id, gap_type))
 
@@ -392,7 +420,7 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
             "skills": [skill],
             "recall_question": f"改正：{uses[0][0]['text']}",
             "answer": "；".join(e["note"] for a, _, _ in uses for e in a["errors"] if e["point"] == point and e["note"]),
-        })
+        }, "语法", "说错")
         remember(gap, is_new)
         attempts = []
         for attempt, _, _ in uses:
@@ -421,7 +449,7 @@ def _ensure_misheard_items(messages: list[Message], items: list, audio_map: dict
     ref_of = {path: n for n, path in audio_map.items()}
     covered = set()
     for item in items:
-        if isinstance(item, dict) and item.get("gap_type") == "听不出":
+        if isinstance(item, dict) and (item.get("gap_type") == "听不出" or item.get("category") == "听力"):
             ref = (item.get("encounter") or {}).get("audio_ref")
             if isinstance(ref, int) and ref in audio_map:
                 covered.add(audio_map[ref])
@@ -431,6 +459,8 @@ def _ensure_misheard_items(messages: list[Message], items: list, audio_map: dict
         items.append({
             "unit": {"type": "expression", "key": m.text, "display": m.text},
             "gap_type": "听不出",
+            "category": "听力",
+            "label": "不懂",
             "skills": ["听"],
             "evidence": {"strength": "strong", "kind": "点了没听懂"},
             "recall_question": "听录音，写下 AI 说的话",
@@ -491,7 +521,15 @@ def record(db: Session, conv: Conversation) -> list[dict]:
         if u.id not in known:  # 这段对话以前记过的单元也交给模型参考
             candidates.append(u)
             known.add(u.id)
-    parts, image_map, audio_map = _build_prompt(pending, candidates)
+    has_audio = any(m.audio_path and m.role == "user" for m in pending)
+    model = config.ORGANIZE_MODEL
+    text_only = config.ORGANIZE_TEXT_ONLY
+    if model == config.LLM_MODEL and has_audio and not text_only:
+        model = config.VOICE_MODEL  # 默认配置：用能听录音的模型，发音问题也听得出来
+    if text_only:
+        ensure_image_text(pending)
+    parts, image_map, audio_map = _build_prompt(pending, candidates, text_only=text_only,
+                                                with_audio=model == config.VOICE_MODEL)
     earlier = [m for m in conv.messages if m.record_batch_id is not None and m.role != "material"][-12:]
     if earlier:
         lines = "\n".join(f"{'用户' if m.role == 'user' else 'AI'}：{m.text}" for m in earlier)
@@ -507,9 +545,7 @@ def record(db: Session, conv: Conversation) -> list[dict]:
     review_gaps = weave.judge_list(db, conv, candidates)  # 学生可能在对话里自己用上了以前的 GAP
     if review_gaps:
         parts.append({"type": "text", "text": weave.prompt_block(review_gaps) + "\n" + EXTRACT_REVIEW_RULES})
-    has_audio = any(m.audio_path and m.role == "user" for m in pending)
     messages = [{"role": "system", "content": EXTRACT_SYSTEM}, {"role": "user", "content": parts}]
-    model = config.VOICE_MODEL if has_audio else None
     try:
         data = llm.parse_json(llm.complete(messages, model=model))
     except llm.LLMError:  # 输出很长时偶尔会写坏 JSON：再要一次

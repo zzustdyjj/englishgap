@@ -30,6 +30,14 @@ def audio_part(path: Path) -> dict:
 
 def _kwargs(model: str, messages: list[dict]) -> dict:
     kwargs = {"model": model, "messages": messages, "timeout": 120}
+    if model == config.ORGANIZE_MODEL and model not in (config.LLM_MODEL, config.VOICE_MODEL):
+        # 整理模型是另一家（如 DeepSeek）：用它自己的 Key 和地址，不带通义专有的参数
+        if config.ORGANIZE_API_KEY:
+            kwargs["api_key"] = config.ORGANIZE_API_KEY
+        if config.ORGANIZE_API_BASE:
+            kwargs["api_base"] = config.ORGANIZE_API_BASE
+        kwargs["timeout"] = 300
+        return kwargs
     if config.LLM_API_KEY:
         kwargs["api_key"] = config.LLM_API_KEY
     if config.LLM_API_BASE:
@@ -160,8 +168,8 @@ def _mock_complete(messages: list[dict]) -> str:
                 "items": [
                     {
                         "unit": {"type": "chunk", "key": phrase, "display": phrase, "sense": None, "existing_unit_id": None},
-                        "gap_type": "看不懂",
-                        "skills": ["读"],
+                        "category": "表达",
+                        "label": "不懂",
                         "evidence": {"strength": "strong", "kind": "提问"},
                         "recall_question": f"（演示数据）{phrase} 是什么意思？",
                         "answer": f"（演示数据）{phrase} 在当前语境中的含义。",

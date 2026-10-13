@@ -37,3 +37,15 @@ ASR_API_KEY = os.getenv("ASR_API_KEY") or LLM_API_KEY
 
 # 访问密码；为空则不需要登录（仅限本机使用）。通过公网地址访问时必须设置
 ACCESS_PASSWORD = os.getenv("ACCESS_PASSWORD") or None
+
+# 对话结束后的整理模型（识别 GAP、判定复习、更新画像）。为空时用 LLM_MODEL。
+# 例：DeepSeek 写 deepseek/deepseek-chat，Key 填 ORGANIZE_API_KEY
+ORGANIZE_MODEL = os.getenv("ORGANIZE_MODEL") or LLM_MODEL
+ORGANIZE_API_KEY = os.getenv("ORGANIZE_API_KEY") or None
+ORGANIZE_API_BASE = os.getenv("ORGANIZE_API_BASE") or None
+# 整理模型只读文字（看不了图片、听不了录音）：图片先抄成文字，录音只给转写。DeepSeek 自动按只读文字处理
+ORGANIZE_TEXT_ONLY = (os.getenv("ORGANIZE_TEXT_ONLY") or "").lower() in ("1", "true", "yes") \
+    or ORGANIZE_MODEL.startswith("deepseek")
+
+# 一天的会话从几点开始算：深夜聊到 1 点仍算前一天
+DAY_START_HOUR = int(os.getenv("DAY_START_HOUR") or 4)

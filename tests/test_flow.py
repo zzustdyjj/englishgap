@@ -146,7 +146,7 @@ def test_voice_flow():
 
 def test_export_groups_by_skill():
     html = client.get("/api/export", params={"template": "by_skill"}).text
-    assert "阅读与词汇" in html
+    assert "口语表达" in html  # 新分类下，非听力的 GAP 都算口语
 
 
 def test_delete_conversation_keeps_gaps():

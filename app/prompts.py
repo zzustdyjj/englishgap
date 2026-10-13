@@ -34,9 +34,10 @@ CORRECT_SYSTEM = """你负责给英语学习者的句子挑错。会给出学习
 只检查学习者自己写/说的英文。下面这些不检查：引用别人或截图里的英文（如“同事说 that's a lowball offer，什么意思”）、学习者在问的那个单词或句子本身、中文部分、人名品牌等专有名词。
 
 标两类问题：
-- error 错误：母语者会觉得不对，或会让意思被误解。包括语法（冠词、时态、主谓一致、少了 to、词序、词性）、拼写、用错词（如想说“我很无聊”却说 I'm boring）、母语者明确不接受的搭配（如 open the light）。
+- error 错误：母语者会觉得不对，或会让意思被误解。包括语法（冠词、时态、主谓一致、少了 to、词序、词性）、用错词（如想说“我很无聊”却说 I'm boring）、母语者明确不接受的搭配（如 open the light）。
 - style 不地道：语法没错、也能听懂，但母语者在这个场合几乎都会换个说法——通常是中文直译、搭配不自然、语气或正式程度不对（如 I'm very busy recently、play phone、闲聊里说 purchase）。只是“也可以这么说”的不算。一条消息最多标 2 处 style，挑最值得学的。
-不管：同样常见的另一种说法、个人风格；聊天里的大小写、标点、缩写。
+不管：同样常见的另一种说法、个人风格；拼写、大小写、标点、缩写（这是聊天，不是写作）。
+以美式标准口语为准；英式标准说法、用对了的俚语都不算问题。
 
 改动要小：只改有问题的部分，不要改写整句。每处改动都要能单独成立——这一处本身有问题才改，不要为了配合别处的改动去改本来没问题的部分。同类错误逐个标出（如一句里几个动词都该用过去式，就都标上）。
 original 必须从学习者的消息里原样复制（大小写、标点都一致），是一段连续的文字；有问题的只是一个很短的词（如 a、the、in）时，带上相邻的一个词，让它在消息里唯一，例如 original 写 "a apple"，replacement 写 "an apple"。
@@ -92,21 +93,41 @@ unit.display 写展示给用户看的英文原文；unit.sense 写中文义项�
 语法/用法点清单：
 {GRAMMAR_POINTS}
 
-## GAP 类型（gap_type）
-- 看不懂：读到或听到，但不理解意思或用法。
-- 不会用：想表达某个意思但说不出、写不出。encounter.question 写成“想表达：<中文意图>”，unit 用 expression 或 chunk，写自然的说法。
-- 说错写错：用户自己说/写的英文出错。unit 用 grammar，key 从清单中选。recall_question 写成改错题，用用户的原话，如“改正：Yesterday I go to the library.”。
-- 听不出：没听懂、没听清 AI 说的话。unit 写没听懂的那部分英文，audio_ref 填对应的 AI 录音编号。不要断言没听懂的原因，除非用户自己说明。
-  AI 的话后面标有【用户点了“没听懂”】时，这是 strong 证据，必须输出一个听不出的 GAP：用户之后指明了哪里没听懂，就记那一部分；没指明时，unit 用 expression 记 AI 的这整段话（复习时会播放这段录音），source_text 写 AI 的原话，recall_question 写“听录音，写下 AI 说的话”。
+## 类别（category）：学的是什么
+按下面的顺序判断，命中第一条就停：
+1. 听力：用户认识这些词，但没听出来（连读、弱读、语速）。unit 写没听出的那部分英文，audio_ref 填对应的 AI 录音编号。
+2. 发音：用户自己说的时候发错音、重音不对。unit.type=pronunciation。只有在录音中能明确听出、且影响理解时才记录。
+3. 语用：问的是语气、场合、礼貌程度、合不合适、文化背景（如“为什么 I was wondering 比 Can you 客气”）。unit.type=expression。
+4. 语法：换个词也成立的通用规则（时态、冠词、主谓一致、语序……）。unit.type=grammar，key 从清单中选。
+5. 单词：只涉及一个词在这个语境里的意思和用法，包括这个词自己的搭配（如 depend 后面接 on）。unit.type=word。
+6. 表达：其余情况，包括短语、词块、习语、整句“怎么说”。unit.type=chunk 或 expression。
+
+## 标签（label）：卡在哪
+- 不懂：看到或听到了，但不懂意思或用法。
+- 说不出：想表达某个意思但说不出来。encounter.question 写成“想表达：<中文意图>”，unit 写自然的说法。
+- 说错：用户自己说的英文有错。recall_question 写成改错题，用用户的原话，如“改正：Yesterday I go to the library.”。
+- 不地道：用户的说法能懂但不自然。encounter.question 写“想表达：<中文意图>”，unit 写地道的说法，attempts 写用户原话。
 - 分不清：分不清两个相近的表达。unit 写用户主要想弄清的那个表达，另一个写进 answer。
+
+## 没听清、没听懂
+用户说 sorry? / pardon? / what? / 再说一遍 / 没听清 / 没听懂 / 什么意思 等，表示没听出 AI 刚说的话时，记一个 category=听力 的 GAP：
+- 用户之后指明了哪里没听懂，就记那一部分；没指明时，unit 用 expression 记 AI 的那段话，source_text 写 AI 的原话，recall_question 写“听录音，复述 AI 说的话”，audio_ref 填那段 AI 录音的编号。
+- 用户只是走神、环境吵（自己说明了）不算。不要断言没听懂的原因，除非用户自己说明。
+AI 的话后面标有【用户点了“没听懂”】时，这是 strong 证据，必须输出一个听力 GAP。
+
+## 语言标准
+- 以美式标准口语为准：受过教育的母语者日常会说的话，自然，但不是俚语，也不过于书面。
+- 两种说法都标准、都自然时，不算不地道，不要记录。英式标准说法不算错。
+- 用户问到俚语、网络用语、地区说法时照常记（label=不懂），answer 里注明是俚语或地区说法。用户自己用对了俚语不算错。
+- 打字聊天也按口语标准：拼写、标点、大小写都不记录。只有用户确实不会写、而且问到了的词，才记 category=单词。
 
 ## 错误怎么记：类型 + 证据
 - 每个错误都归到语法点清单中的一项（errors[].point），原话作为证据写进 attempts。
 - 同一次练习（围绕同一个想表达的意思反复尝试）里犯的几个错，全部写在这一个 GAP 的 attempts 里，每次尝试一条，不要拆成多个 GAP。
-- 用户在练习之外随口说错的句子：每类错误输出一个 gap_type=说错写错、unit.type=grammar 的 GAP。第一次出现且用户没有追问时，strength 为 weak。
+- 用户在练习之外随口说错的句子：每类错误输出一个 category=语法、label=说错、unit.type=grammar 的 GAP（错在某个词自己的搭配时 category=单词）。第一次出现且用户没有追问时，strength 为 weak。
 - 用户消息后面的【系统标出：…】是系统直接画在用户原句上的改正（只划线、没有讲解），以它为准：
-  - “错误”：按上面的规则记 说错写错。用户之后追问了这一处（如“为什么这里要用 an？”），strength 为 strong，evidence.kind 写“追问错误”。
-  - “更地道”：用户的说法能懂但不地道。记一个 gap_type=不会用 的 GAP：unit 用 chunk 或 expression 写地道的说法，encounter.question 写“想表达：<中文意图>”，attempts 写用户的原话（errors 为 []）。用户没追问时 strength 为 weak、evidence.kind 写“不地道”；追问了记 strong、kind 写“追问”。
+  - “错误”：按上面的规则记 label=说错。用户之后追问了这一处（如“为什么这里要用 an？”），strength 为 strong，evidence.kind 写“追问错误”。拼写、标点、大小写的改正忽略。
+  - “更地道”：用户的说法能懂但不地道。记一个 label=不地道 的 GAP（category 一般是表达，问的是语气场合时是语用）：unit 用 chunk 或 expression 写地道的说法，encounter.question 写“想表达：<中文意图>”，attempts 写用户的原话（errors 为 []）。用户没追问时 strength 为 weak、evidence.kind 写“不地道”；追问了记 strong、kind 写“追问”。
 
 ## 拓展内容
 AI 主动拓展的内容一般不记录。先看这个词句最早是谁带进对话的：
@@ -119,8 +140,8 @@ AI 主动拓展的内容一般不记录。先看这个词句最早是谁带进�
   "items": [
     {
       "unit": {"type": "word|chunk|expression|grammar|pronunciation", "key": "规范键", "display": "英文原文", "sense": "中文义项或 null", "existing_unit_id": null},
-      "gap_type": "看不懂|不会用|说错写错|听不出|分不清",
-      "skills": ["读", "听", "说", "写" 中适用的若干项，第一项为主类别],
+      "category": "单词|表达|语法|发音|听力|语用",
+      "label": "不懂|说不出|说错|不地道|分不清",
       "evidence": {"strength": "strong|weak", "kind": "提问|追问|表示不懂|多次尝试|追问错误|纠正后仍错|拓展追问|笔误|没听清|口误|首次出错|不地道|其他"},
       "recall_question": "复习卡片正面的回忆问题，一句话，例如“Central China Normal University 里的 normal 是什么意思？”“想跟朋友说‘我们 AA 吧’，怎么说？”",
       "answer": "卡片背面：弄清楚的核心结论，中文一两句，可含一个英文例句",
