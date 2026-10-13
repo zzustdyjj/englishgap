@@ -49,7 +49,7 @@ function describeFilters() {
   const f = Object.fromEntries(new FormData($("#export-filters")));
   const parts = [];
   if (f.start || f.end) parts.push(`${f.start || "最早"} 至 ${f.end || "今天"}`);
-  if (f.skill) parts.push(f.skill);
+  if (f.category) parts.push(f.category);
   parts.push({ "": "全部状态", active: "学习中", observing: "观察中", solved: "已解决" }[f.status || ""]);
   return parts.join(" · ");
 }

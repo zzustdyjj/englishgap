@@ -802,8 +802,9 @@ def test_export_formats():
     assert "## 口语表达" in notes and "### cut to the chase" in notes
     xlsx = client.get("/api/export", params={"template": "table", "format": "xlsx", "status": ""})
     from openpyxl import load_workbook
-    ws = load_workbook(_io.BytesIO(xlsx.content)).active
-    assert [c.value for c in ws[1]][:3] == ["标题", "义项", "要点"] and ws.max_row > 1
+    wb = load_workbook(_io.BytesIO(xlsx.content))  # Excel 不跟模板走：每个类别一张表
+    assert wb.sheetnames == ["单词", "表达", "语法", "发音", "听力", "语用"]
+    assert sum(ws.max_row - 1 for ws in wb.worksheets) > 0
     frag = client.get("/api/export", params={"template": "general", "format": "fragment"}).text
     assert not frag.lstrip().startswith("<!doctype") and "style=" in frag
     pdf = client.get("/api/export", params={"template": "general", "format": "pdf"}).text

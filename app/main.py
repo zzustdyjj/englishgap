@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session, object_session
 
 import re
 
-from . import (auth, clips, config, correct, daily, extract, llm, manage, markers, materials, memory, organize, record_all,
-               review, schedule, taxonomy, templating, tts, voice, weave)
+from . import (auth, clips, config, correct, daily, extract, llm, manage, markers, materials, memory, notes_xlsx, organize,
+               record_all, review, schedule, taxonomy, templating, tts, voice, weave)
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
@@ -1961,12 +1961,14 @@ def delete_template(ref: str, db: Session = Depends(get_db)):
 
 # ---------- 导出 ----------
 
-def _export_doc(db: Session, template: str, start, end, skill, status, limit=None) -> tuple[dict, dict]:
+def _export_doc(db: Session, template: str, start, end, skill, status, limit=None,
+                category: str | None = None) -> tuple[dict, dict]:
     _, spec = _resolve_spec(db, template)
-    gaps = _query_gaps(db, start, end, skill, status, hide_ignored=True)
+    gaps = _query_gaps(db, start, end, skill, status, hide_ignored=True, category=category)
     suffix = ""
-    if start or end or skill:
-        suffix = f"（{start or '最早'} 至 {end or '今天'}{'，' + skill if skill else ''}）"
+    kind = category or skill
+    if start or end or kind:
+        suffix = f"（{start or '最早'} 至 {end or '今天'}{'，' + kind if kind else ''}）"
     return templating.build_doc(db, gaps, spec, limit=limit, title_suffix=suffix), spec
 
 
@@ -1977,10 +1979,11 @@ def export_preview(
     end: date | None = None,
     skill: str | None = None,
     status: str | None = None,
+    category: str | None = None,
     limit: int = 5,
     db: Session = Depends(get_db),
 ):
-    doc, _ = _export_doc(db, template, start, end, skill, status, limit=max(1, min(limit, 50)))
+    doc, _ = _export_doc(db, template, start, end, skill, status, limit=max(1, min(limit, 50)), category=category)
     return {"html": templating.render_fragment(doc), "total": doc["total"], "shown": doc["shown"],
             "warnings": doc["warnings"], "title": doc["title"]}
 
@@ -1993,18 +1996,20 @@ def export_gaps(
     end: date | None = None,
     skill: str | None = None,
     status: str | None = None,
+    category: str | None = None,
     db: Session = Depends(get_db),
 ):
-    doc, spec = _export_doc(db, template, start, end, skill, status)
     stem = f"gap_notes_{date.today().isoformat()}"
+    if format == "xlsx":  # Excel：每个类别一张表，列按类别定（不跟模板走）
+        gaps = _query_gaps(db, start, end, skill, status, hide_ignored=True, category=category)
+        return Response(notes_xlsx.build(gaps),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{stem}.xlsx"'})
+    doc, spec = _export_doc(db, template, start, end, skill, status, category=category)
     if format == "fragment":  # 复制粘贴到 OneNote / Word 用
         return HTMLResponse(templating.render_fragment(doc))
     if format == "md":
         return Response(templating.render_markdown_zip(doc), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
-    if format == "xlsx":
-        return Response(templating.render_xlsx(doc, spec),
-                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": f'attachment; filename="{stem}.xlsx"'})
     return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
                         headers={"Content-Disposition": f'inline; filename="{stem}.html"'})

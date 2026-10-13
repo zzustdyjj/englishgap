@@ -354,3 +354,24 @@ def test_review_card_hides_the_answer_in_the_clue():
     card = client.get(f"/api/gaps/{gid}/card").json()
     assert "split the bill" not in card["clue"] and card["unit"] == "split the bill"
     assert (card["category"], card["label"]) == ("表达", "说不出")
+
+
+# ---------- 第 5 阶段：导出 Excel，每个类别一张表 ----------
+
+def test_excel_has_one_sheet_per_category():
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    cid = _fresh_today()
+    _say(cid, "hang loose 是什么意思")
+    organize.start(cid, wait=True)
+    _due_gap("hit the sack")
+    r = client.get("/api/export", params={"format": "xlsx"})
+    assert r.status_code == 200
+    wb = load_workbook(BytesIO(r.content))
+    assert wb.sheetnames == list(taxonomy.CATEGORIES)
+    rows = [[c.value for c in row] for row in wb["表达"].iter_rows()]
+    assert rows[0][:3] == ["表达", "想表达的意思", "我当时的说法"]
+    assert any(row[0] == "hang loose" for row in rows[1:])
+    only = load_workbook(BytesIO(client.get("/api/export", params={"format": "xlsx", "category": "语法"}).content))
+    assert only["表达"].max_row == 1  # 只导出语法：其他表只有表头
