@@ -1,0 +1,93 @@
+MindGap（englishgap）新会话操作说明
+=====================================
+
+一、项目位置
+------------
+  代码目录：E:\Project\englishgap
+  GitHub：  https://github.com/zzustdyjj/englishgap（私有）
+  Python 环境：conda 环境 englishgap（Python 3.11），位置 E:\MiniConda\envs\englishgap
+  本机地址：http://127.0.0.1:8001
+
+  注意：E:\Project\englishlogo 是同事的版本（端口 8000），不要在那边改东西。
+
+
+二、在新目录里开 Claude Code 会话
+--------------------------------
+  1. 打开终端（PowerShell 或 Anaconda Prompt）：
+       cd /d E:\Project\englishgap        （PowerShell 里用 cd E:\Project\englishgap）
+       claude
+  2. 新会话看不到之前的对话。开头可以先告诉它：
+       “先读 README.md 和 docs\新会话说明.txt 了解项目”
+  3. 新会话里如果要让 Claude 帮忙启动服务，可以直接说：
+       “用 E:\MiniConda\envs\englishgap\python.exe 在 8001 端口启动服务”
+
+
+三、自己启动服务
+----------------
+  方法 A：Anaconda Prompt（推荐）
+       cd /d E:\Project\englishgap
+       conda activate englishgap
+       python -m uvicorn app.main:app --port 8001
+
+  方法 B：任意终端，不用激活环境
+       cd /d E:\Project\englishgap
+       E:\MiniConda\envs\englishgap\python.exe -m uvicorn app.main:app --port 8001
+
+  然后浏览器打开 http://127.0.0.1:8001
+  停止服务：在那个终端里按 Ctrl+C
+
+  说明：
+  - conda 没加到系统 PATH，普通终端里直接敲 conda 会提示找不到，用 Anaconda Prompt 或方法 B。
+  - 端口用 8001，避开同事版本的 8000，两个可以同时开。
+  - 改了 Python 代码要重启服务；只改 static\ 下的网页文件，刷新浏览器即可。
+
+
+四、配置 .env（API Key 等）
+--------------------------
+  文件：E:\Project\englishgap\.env（已被 git 忽略，不会上传）
+  现在是演示模式（LLM_MODEL=mock），AI 回复是假数据。
+
+  要用真实模型，改成：
+       LLM_MODEL=openai/qwen3.8-omni-flash
+       LLM_API_KEY=你自己的百炼 Key
+       LLM_API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1
+  语音朗读（TTS_PROVIDER=dashscope）、原声片段截取也用同一个 Key。
+  可选：ACCESS_PASSWORD=访问密码（只在本机用可以不设）
+  改完要重启服务。
+
+  切记：Key 和密码只写在 .env 里，不要写进代码、文档或提交记录。
+
+
+五、数据
+--------
+  数据库和上传的文件在 E:\Project\englishgap\data\（已被 git 忽略）。
+  想清空重来：停掉服务，删除 data 文件夹，再启动会自动新建。
+
+
+六、测试
+--------
+       cd /d E:\Project\englishgap
+       E:\MiniConda\envs\englishgap\python.exe -m pytest -q
+  目前 90 个测试全部通过。
+
+
+七、提交与推送
+--------------
+  本仓库已设置：署名 zzustdyjj <zxc2159nhxw@gmail.com>，远程 origin 指向 zzustdyjj/englishgap。
+       git add -A
+       git commit -m "说明这次改了什么"
+       git push
+  推送时如果弹出 GitHub 登录，用 zzustdyjj 账号登录。
+  如果 Claude 的自动模式拦下提交或推送，在输入框里用 ! 前缀自己执行，例如：
+       ! git push
+
+
+八、进行中的工作：logo
+---------------------
+  画布：https://claude.ai/artifact/MxKvtrse2My8BxuMf7V3mF
+  当前候选稿：「笑眼 M · 圆角 ^^」（画布最下面一排的最右边）
+    - 两只圆角的 ^^ 笑眼，两侧偏直、顶上略有转折，端点圆润，中间留一道小缝；第二眼能看出 M
+    - 暖色渐变：#ff9f43 → #ff6b5a → #e8508a
+    - 字标统一用 MindGap；口号 “Talk freely. We'll fill the gaps.” / “你的 AI 英语私教”
+  定稿后要接进 app 的地方：浏览器标签图标、手机主屏幕图标、侧边栏和登录页、
+  欢迎页、语音画面的动画、AI 思考时的动画。
