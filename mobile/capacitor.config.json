@@ -1,0 +1,13 @@
+{
+  "appId": "com.mindgap.iris",
+  "appName": "MindGap",
+  "webDir": "www",
+  "server": {
+    "url": "https://YOUR_SERVER_ADDRESS",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0e0c12"
+  }
+}

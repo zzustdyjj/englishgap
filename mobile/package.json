@@ -1,0 +1,18 @@
+{
+  "name": "mindgap-android",
+  "private": true,
+  "version": "0.1.0",
+  "description": "MindGap 安卓外壳：Capacitor 包着服务器上的网页版，补上后台录音、关屏不中断、悬浮窗",
+  "scripts": {
+    "add": "cap add android",
+    "sync": "cap sync android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}
