@@ -240,3 +240,117 @@ def test_long_day_is_compacted_into_a_summary(monkeypatch):
     client.post(f"/api/conversations/{cid}/messages/stream", data={"text": "and now?"})
     assert "今天早些时候聊过的（摘要）" in seen["msgs"][0]["content"]
     assert len(seen["msgs"]) == 1 + 4 + 1  # 系统 + 最近 4 条原话 + 这一句
+
+
+# ---------- 第 3 阶段：记忆模型、专门复习、暗号 ----------
+
+import json as _json  # noqa: E402
+
+from app import markers, schedule  # noqa: E402
+from app.models import ReviewAttempt, Unit  # noqa: E402
+
+
+def _due_gap(display: str, label: str = "说不出", category: str = "表达") -> int:
+    with SessionLocal() as db:
+        u = Unit(unit_type="chunk", key=f"{display}-{time.time()}", display=display)
+        db.add(u)
+        db.flush()
+        g = Gap(unit_id=u.id, gap_type=taxonomy.gap_type_of(category, label), category=category, label=label,
+                recall_question=f"想说“……”，怎么说？（{display}）", answer="意思是……", status="active",
+                stability=2.0, last_recall_at=datetime.now() - timedelta(days=5),
+                due_at=datetime.now() - timedelta(days=1))
+        db.add(g)
+        db.commit()
+        return g.id
+
+
+def test_markers_parse_and_strip():
+    text = "[复习:12] Okay, how would you say it? [播放：7] [确认结束?]"
+    assert markers.parse(text) == [{"kind": "review", "gap_id": 12}, {"kind": "play", "gap_id": 7},
+                                   {"kind": "confirm_end"}]
+    assert markers.strip(text) == "Okay, how would you say it?"
+
+
+def _system_prompt(monkeypatch, cid: int, text: str) -> str:
+    seen = {}
+    real = llm.stream
+
+    def spy(msgs, model=None):
+        seen["system"] = msgs[0]["content"]
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "stream", spy)
+    client.post(f"/api/conversations/{cid}/messages/stream", data={"text": text})
+    monkeypatch.undo()
+    return seen["system"]
+
+
+def test_drill_list_shows_answers_only_when_reviewing(monkeypatch):
+    gid = _due_gap("cut corners")
+    cid = _fresh_today()
+    plain = _system_prompt(monkeypatch, cid, "I had a long day")
+    assert f"编号 {gid}" in plain and "答案：" not in plain
+    asked = _system_prompt(monkeypatch, cid, "考考我")
+    assert f"编号 {gid}" in asked and "答案：cut corners" in asked and "正在专门复习" in asked
+
+
+def _wav16k(samples: bytes) -> bytes:
+    return (
+        b"RIFF" + (36 + len(samples)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little")
+        + (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + (16000).to_bytes(4, "little")
+        + (32000).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+        + b"data" + len(samples).to_bytes(4, "little") + samples
+    )
+
+
+WAV = _wav16k(b"".join((3000 if (i // 36) % 2 else -3000).to_bytes(2, "little", signed=True) for i in range(8000)))
+
+
+def _events(resp) -> list[dict]:
+    return [_json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")]
+
+
+def test_voice_reply_markers_are_not_spoken(monkeypatch):
+    gid = _due_gap("call it a day")
+    real = llm.stream
+
+    def fake(msgs, model=None):
+        if "转写" in str(msgs[0]["content"]):
+            return real(msgs, model)
+        return iter([f"[复习:{gid}] How would you", " say it? Try it."])
+    monkeypatch.setattr(llm, "stream", fake)
+    cid = _fresh_today()
+    ev = _events(client.post(f"/api/conversations/{cid}/voice/stream", files={"audio": ("a.wav", WAV, "audio/wav")}))
+    assert {"type": "marker", "kind": "review", "gap_id": gid} in ev
+    sentences = [e["text"] for e in ev if e["type"] == "sentence"]
+    assert sentences and not any("[" in t for t in sentences)
+    done = next(e for e in ev if e["type"] == "done")
+    assert done["assistant"]["text"].startswith("How would you") and done["assistant"]["markers"][0]["gap_id"] == gid
+    with SessionLocal() as db:  # 存的是带暗号的原文：整理时据此知道这是专门复习
+        assert db.get(Message, done["assistant"]["id"]).text.startswith(f"[复习:{gid}]")
+
+
+def test_drill_answers_are_judged_when_organizing():
+    gid = _due_gap("hit the road")
+    cid = _fresh_today()
+    with SessionLocal() as db:
+        db.add_all([
+            Message(conversation_id=cid, role="user", text="考考我"),
+            Message(conversation_id=cid, role="assistant", text=f"[复习:{gid}] 想说“我们该走了”，怎么说？"),
+            Message(conversation_id=cid, role="user", text="Let's hit the road."),
+            Message(conversation_id=cid, role="assistant", text="Exactly!"),
+        ])
+        db.commit()
+        before = db.get(Gap, gid).stability
+    organize.start(cid, wait=True)
+    with SessionLocal() as db:
+        g = db.get(Gap, gid)
+        attempt = db.query(ReviewAttempt).filter(ReviewAttempt.gap_id == gid).one()
+        assert (attempt.mode, attempt.verdict) == ("drill", "pass")
+        assert g.stability > before and g.due_at > datetime.now() and g.review_count == 1
+
+
+def test_review_card_hides_the_answer_in_the_clue():
+    gid = _due_gap("split the bill")
+    card = client.get(f"/api/gaps/{gid}/card").json()
+    assert "split the bill" not in card["clue"] and card["unit"] == "split the bill"
+    assert (card["category"], card["label"]) == ("表达", "说不出")

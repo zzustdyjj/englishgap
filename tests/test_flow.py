@@ -69,8 +69,8 @@ def test_full_flow():
     assert gap["encounters"][0]["image_url"].startswith("/uploads/")
     assert gap["status"] == "active" and gap["recall_question"]  # 强证据直接进入学习中
 
-    # 复习：已解决后不再出现在队列中
-    assert client.get("/api/review/next").json()["gap"] is not None
+    # 复习：已解决后不再出现在队列中（新记下的要过两天才第一次复习，这里提前取）
+    assert client.get("/api/review/next", params={"ahead": "true"}).json()["gap"] is not None
     assert client.patch(f"/api/gaps/{gap_id}", json={"status": "solved"}).status_code == 200
     ids = [g["id"] for g in client.get("/api/gaps", params={"status": "active"}).json()]
     assert gap_id not in ids
@@ -323,44 +323,80 @@ from app import schedule  # noqa: E402
 
 
 class _G:
-    """只带复习字段的假 GAP，用来单独测间隔规则。"""
+    """只带复习字段的假 GAP，用来单独测记忆模型。"""
 
-    def __init__(self):
+    def __init__(self, category="表达", encounters=()):
         self.status, self.step, self.streak, self.due_at, self.last_reviewed_at = "active", 0, 0, None, None
+        self.stability, self.difficulty, self.lapses, self.used_days, self.last_recall_at = None, 5.0, 0, [], None
+        self.encounters, self.category, self.created_at, self.id = list(encounters), category, datetime.now(), id(self)
+
+
+class _E:
+    def __init__(self, strength="strong", level="已解释"):
+        self.strength, self.level = strength, level
 
 
 def _days_until(dt):
     return (dt.date() - date.today()).days
 
 
-def test_schedule_intervals_and_auto_solve():
-    g = _G()
-    assert schedule.is_due(g)
-    schedule.apply(g, "pass")
-    assert _days_until(g.due_at) == 1 and g.streak == 1
-    schedule.apply(g, "pass")
-    assert _days_until(g.due_at) == 3 and g.streak == 2
-    schedule.apply(g, "partial")  # 间隔不变，连续答对不变
-    assert _days_until(g.due_at) == 3 and g.streak == 2
-    schedule.apply(g, "pass")
-    assert _days_until(g.due_at) == 7 and g.streak == 3 and g.status == "active"
-    schedule.apply(g, "pass")
-    assert _days_until(g.due_at) == 15 and g.status == "active"
-    schedule.apply(g, "pass")
-    assert _days_until(g.due_at) == 30 and g.status == "active"  # 还要隔 30 天再答对一次
-    schedule.apply(g, "partial")  # 基本通过不打断连续，间隔仍是 30 天
-    assert g.streak == 5 and g.status == "active" and _days_until(g.due_at) == 30
-    schedule.apply(g, "pass")
-    assert g.streak == 6 and g.status == "solved"
+def test_first_review_depends_on_how_it_was_learned():
+    practiced, asked, weak = _G(encounters=[_E("strong", "独立说出")]), _G(encounters=[_E()]), _G(encounters=[_E("weak")])
+    for g in (practiced, asked, weak):
+        schedule.reset(g)
+    assert (practiced.stability, asked.stability, weak.stability) == (4.0, 2.0, 1.0)
+    assert _days_until(practiced.due_at) == 4 and not schedule.is_due(practiced)
 
 
-def test_schedule_fail_resets_to_tomorrow():
-    g = _G()
-    schedule.apply(g, "pass")
-    schedule.apply(g, "pass")
-    schedule.apply(g, "fail")
-    assert _days_until(g.due_at) == 1 and g.streak == 0 and g.step == 0
-    assert not schedule.is_due(g)
+def test_stability_grows_by_recall_quality():
+    day1 = datetime.now() + timedelta(days=3)
+    out = {}
+    for kind in ("spontaneous", "pass", "hinted", "fail"):
+        g = _G(encounters=[_E()])
+        schedule.reset(g)
+        schedule.event(g, kind, now=day1)
+        out[kind] = g
+    s = {k: g.stability for k, g in out.items()}
+    assert s["spontaneous"] > s["pass"] > s["hinted"] > 2.0 > s["fail"]
+    assert out["fail"].lapses == 1 and out["fail"].difficulty == 6.0 and out["fail"].streak == 0
+    # 同一天里再想起来：只涨一点点
+    g = out["pass"]
+    before = g.stability
+    schedule.event(g, "pass", now=day1 + timedelta(hours=2))
+    assert before < g.stability < before * 1.4
+
+
+def test_solved_after_using_it_on_two_days_or_long_stability():
+    g = _G(encounters=[_E()])
+    schedule.reset(g)
+    schedule.event(g, "spontaneous", now=datetime.now() + timedelta(days=2))
+    assert g.status == "active"
+    schedule.event(g, "spontaneous", now=datetime.now() + timedelta(days=9))
+    assert g.status == "solved" and len(g.used_days) == 2
+
+    g = _G(encounters=[_E()])
+    schedule.reset(g)
+    when = datetime.now()
+    while g.status == "active":
+        when = g.due_at
+        schedule.event(g, "pass", now=when)
+    assert g.stability >= schedule.SOLVED_STABILITY
+
+
+def test_pick_most_urgent_and_interleaves_categories():
+    now = datetime.now()
+    gaps = []
+    for i, cat in enumerate(["单词", "单词", "单词", "语法", "表达"]):
+        g = _G(category=cat, encounters=[_E()])
+        g.stability, g.last_recall_at = 2.0, now - timedelta(days=10 - i)  # 越早越急
+        g.due_at = now - timedelta(hours=1)
+        gaps.append(g)
+    reviewed = _G(category="语法", encounters=[_E()])
+    reviewed.due_at, reviewed.last_reviewed_at = now - timedelta(hours=1), now
+    picked = schedule.pick(gaps + [reviewed], now=now, limit=4)
+    assert reviewed not in picked
+    assert [g.category for g in picked][:3] == ["单词", "语法", "表达"]  # 每类各一条，按急迫程度
+    assert picked[3] is gaps[1]
 
 
 def _active_gap(key: str) -> int:
@@ -368,14 +404,23 @@ def _active_gap(key: str) -> int:
     return r[0]["gap_id"]
 
 
-def test_review_answer_pass_moves_to_tomorrow():
+def _make_due(gap_id: int):
+    with SessionLocal() as db:
+        db.get(Gap, gap_id).due_at = datetime.now() - timedelta(minutes=1)
+        db.commit()
+
+
+def test_review_answer_pass_pushes_next_review_later():
     gap_id = _active_gap("hit the road")
+    first = _gap(gap_id)
+    assert first["stability"] == 2.0  # 主动问过：两天后第一次复习
     r = client.post(f"/api/review/{gap_id}/answer", data={"text": "Let's hit the road."})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["attempt"]["verdict"] == "pass" and body["attempt"]["mode"] == "text"
     assert body["gap"]["streak"] == 1 and body["gap"]["mastery"] == "独立说出"
-    assert _days_until(datetime.fromisoformat(body["gap"]["due_at"])) == 1
+    assert body["gap"]["stability"] > first["stability"]
+    assert datetime.fromisoformat(body["gap"]["due_at"]) > datetime.fromisoformat(first["due_at"])
 
 
 def test_review_fail_records_new_error_and_dispute_undoes_it():
@@ -417,11 +462,12 @@ def test_voice_answer_is_transcribed_and_judged():
 
 def test_self_review_and_due_queue():
     gap_id = _active_gap("piece of cake")
+    _make_due(gap_id)
     nxt = client.get("/api/review/next").json()
     assert nxt["due"] >= 1
     r = client.post(f"/api/review/{gap_id}/self", json={"result": "forgot"}).json()
     assert r["attempt"]["verdict"] == "fail" and r["gap"]["due_at"]
-    # 答错的卡明天才到期，不会出现在今天的队列里
+    # 答错的卡过一阵才到期（稳定度降到半天左右），不会马上又出现在队列里
     due_ids = []
     for _ in range(50):
         n = client.get("/api/review/next").json()
@@ -439,7 +485,7 @@ def test_manual_status_changes_reset_schedule():
     client.post(f"/api/review/{gap_id}/self", json={"result": "remembered"})
     client.patch(f"/api/gaps/{gap_id}", json={"status": "solved"})
     g = client.patch(f"/api/gaps/{gap_id}", json={"status": "active"}).json()
-    assert g["streak"] == 0 and g["due_at"] is None
+    assert g["streak"] == 0 and g["stability"] == 2.0 and _days_until(datetime.fromisoformat(g["due_at"])) == 2
 
 
 def test_listening_answers_do_not_create_grammar_observations():
@@ -1570,18 +1616,19 @@ def test_chat_review_pass_used_fail_echo_and_undo(monkeypatch):
 
     monkeypatch.setattr(llm, "complete", fake_complete)
     results = client.post(f"/api/conversations/{cid}/record").json()["gaps"]
-    assert f"gap_id={p}" in seen["prompt"] and "顺带复习的判断" in seen["prompt"]
+    assert f"gap_id={p}" in seen["prompt"] and "复习的判断" in seen["prompt"]
     by = {r["gap_id"]: r for r in results}
-    assert by[p]["review"] == "pass" and by[u]["review"] == "used" and by[f]["review"] == "fail"
+    assert by[p]["review"] == "pass" and by[u]["review"] == "pass" and by[f]["review"] == "fail"
     assert e not in by  # AI 刚说过，学生跟着说不算
     assert s_ not in by  # 换了别的说法、句子本身没错：不算用错
     with SessionLocal() as db:
         gp, gu, gf = db.get(Gap, p), db.get(Gap, u), db.get(Gap, f)
         assert gp.step == 1 and gp.due_at > datetime.now() and gp.review_count == counts[p] + 1
-        assert schedule.snapshot(gu) == before[u] and gu.review_count == counts[u]  # 没到期：只记一笔
-        assert gf.step == 0 and gf.streak == 0 and gf.due_at.date() == date.today() + timedelta(days=1)
+        assert gp.used_days == [date.today().isoformat()]  # 自己用对了：记下这一天
+        assert gu.review_count == counts[u] + 1 and gu.stability > 2.0  # 没到期也算：自己用对是最强的证据
+        assert gf.streak == 0 and gf.lapses == 1 and gf.due_at < datetime.now() + timedelta(days=1)
         attempts = db.scalars(select(ReviewAttempt).where(ReviewAttempt.conversation_id == cid)).all()
-        assert sorted(a.verdict for a in attempts) == ["fail", "pass", "used"] and {a.mode for a in attempts} == {"chat"}
+        assert sorted(a.verdict for a in attempts) == ["fail", "pass", "pass"] and {a.mode for a in attempts} == {"chat"}
     assert _gap(p)["mastery"] == "新场景用对"
     assert _gap(p)["reviews"][-1]["conversation_id"] == cid
 

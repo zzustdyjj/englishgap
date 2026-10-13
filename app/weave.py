@@ -1,10 +1,9 @@
-"""在正常对话里顺带复习：AI 只在话题自然经过时，给学生制造用上某个旧 GAP 的机会（不告诉学生），
-点“记录”时判断学生有没有自己用对。
+"""对话里的复习，整理时统一判定：
 
-- 只挑能主动考的类型：不会用、说错写错、分不清（看不懂、听不出很难从对话里判断懂没懂）。
-- 用对了：GAP 已到期才算一次复习通过；没到期只记一笔，不改进度（一天聊几次也不会连跳几档间隔）。
-- 用错了：算一次没通过。
-- AI 刚说过这个表达、学生跟着说，不算会用。
+- 织入聊天：AI 只在话题自然经过时，给学生制造用上某个旧 GAP 的机会（不告诉学生）。
+  只挑能主动考的类型：不会用、说错写错、分不清（看不懂、听不出很难从对话里判断懂没懂）。
+  学生自己用对了 = 最强的证据（spontaneous）；又犯了同样的错 = 没想起来。AI 刚说过、学生跟着说不算。
+- 专门复习：学生说“考考我”，Iris 一条条问（回复开头带 [复习:编号]）。直接答对 / 提示后答对 / 没答对。
 """
 
 import difflib
@@ -14,7 +13,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import schedule
+from . import markers, schedule
 from .models import Conversation, Encounter, Gap, Message, RecordBatch, ReviewAttempt, Unit
 
 WEAVE_TYPES = ("不会用", "说错写错", "分不清")
@@ -62,9 +61,24 @@ def rules(gaps: list[Gap]) -> str:
 {lines}"""
 
 
-def judge_list(db: Session, conv: Conversation, candidates: list[Unit]) -> list[Gap]:
-    """记录时要判断的 GAP：这段对话的复习目标，加上对话里提到的单元下能主动考的 GAP（学生可能自己用上了）。"""
-    out = {g.id: g for g in targets(db, conv)}
+def drilled_ids(pending: list[Message]) -> list[int]:
+    """这次新消息里，Iris 专门复习问到的 GAP（回复开头的 [复习:编号]）。"""
+    ids: list[int] = []
+    for m in pending:
+        if m.role == "assistant":
+            ids += [i for i in markers.review_ids(m.text) if i not in ids]
+    return ids
+
+
+def judge_list(db: Session, conv: Conversation, candidates: list[Unit], drill_ids: list[int] | None = None) -> list[Gap]:
+    """记录时要判断的 GAP：专门复习问到的，这段对话的复习目标，加上对话里提到的单元下能主动考的 GAP（学生可能自己用上了）。"""
+    out = {}
+    for gid in drill_ids or []:
+        g = db.get(Gap, gid)
+        if g is not None and g.status == "active":
+            out[g.id] = g
+    for g in targets(db, conv):
+        out.setdefault(g.id, g)
     unit_ids = [u.id for u in candidates]
     if unit_ids:
         here = select(Encounter.gap_id).where(Encounter.conversation_id == conv.id)  # 这段对话里学的，不算“用上了”
@@ -74,9 +88,10 @@ def judge_list(db: Session, conv: Conversation, candidates: list[Unit]) -> list[
     return list(out.values())
 
 
-def prompt_block(gaps: list[Gap]) -> str:
-    lines = "\n".join(f"- gap_id={g.id} {_target_line(g)}" for g in gaps)
-    return f"【学生以前的 GAP，判断这次新消息里学生有没有自己用到】\n{lines}"
+def prompt_block(gaps: list[Gap], drill_ids: list[int] | None = None) -> str:
+    drill = set(drill_ids or [])
+    lines = "\n".join(f"- gap_id={g.id}{'（专门复习问到了）' if g.id in drill else ''} {_target_line(g)}" for g in gaps)
+    return f"【学生以前的 GAP，判断这次新消息里的复习结果】\n{lines}"
 
 
 def _norm(s: str) -> str:
@@ -122,37 +137,48 @@ def _find_message(quote: str, pending: list[Message]) -> Message | None:
     return best if best is not None and score(best) >= 0.6 else None
 
 
+_DRILL = {"pass": ("pass", "pass"), "hinted": ("hinted", "partial"), "fail": ("fail", "fail")}  # 结果 → (记忆事件, 判定)
+_CHAT = {"pass": ("spontaneous", "pass"), "fail": ("fail", "fail")}
+
+
 def apply_reviews(db: Session, conv: Conversation, batch: RecordBatch, reviews: list, gaps: list[Gap],
-                  pending: list[Message], results: list[dict]) -> list[dict]:
-    """把模型判出的结果记成“对话中”的复习：到期的用对了算通过、没到期的只记一笔，用错了算没通过。
+                  pending: list[Message], results: list[dict], drill_ids: list[int] | None = None) -> list[dict]:
+    """把模型判出的复习结果记下来，更新记忆状态：
+    - 专门复习（drill）：直接答对 / 提示后答对 / 没答对
+    - 织入聊天（chat）：自己用对了是最强的证据；又犯了同样的错算没想起来（纠错要在那句上标出了问题才算）
     结果并进本次记录的 results；作答前的进度存进 batch.before，撤销记录时恢复。"""
     by_id = {g.id: g for g in gaps}
+    drill = set(drill_ids or [])
     before = dict(batch.before or {})
     done: set[int] = set()
+    touched = {x["gap_id"] for x in results if not x.get("review")}  # 这次又记了一次的（已经按没想起来处理了）
     for r in reviews if isinstance(reviews, list) else []:
         if not isinstance(r, dict):
             continue
         gap = by_id.get(r.get("gap_id")) if isinstance(r.get("gap_id"), int) else None
+        if gap is None or gap.id in done or gap.status != "active":
+            continue
+        kind = "drill" if gap.id in drill and r.get("kind") != "chat" else "chat"
+        table = _DRILL if kind == "drill" else _CHAT
         result = r.get("result")
-        if gap is None or gap.id in done or result not in ("pass", "fail") or gap.status != "active":
+        if result not in table:
             continue
         quote = str(r.get("quote") or "").strip()[:500]
         msg = _find_message(quote, pending)
-        if msg is None or (result == "pass" and _echoed(gap, msg, conv.messages)):
+        if msg is None:
             continue
-        if result == "fail" and not (msg.correction or {}).get("edits"):
-            continue  # 纠错没在这句上标出问题：多半只是没用上、换了别的说法，不算用错
+        if kind == "chat":
+            if result == "pass" and _echoed(gap, msg, conv.messages):
+                continue
+            if result == "fail" and (gap.id in touched or not (msg.correction or {}).get("edits")):
+                continue  # 纠错没在这句上标出问题：多半只是没用上、换了别的说法，不算用错
         done.add(gap.id)
         snap = schedule.snapshot(gap)
         before.setdefault(str(gap.id), snap)
-        if result == "fail":
-            verdict = "fail"
-        else:
-            verdict = "pass" if schedule.is_due(gap) else "used"
-        if verdict != "used":
-            schedule.apply(gap, verdict)
-            gap.review_count += 1
-        db.add(ReviewAttempt(gap_id=gap.id, mode="chat", answer_text=quote or msg.text, verdict=verdict,
+        event, verdict = table[result]
+        schedule.event(gap, event)
+        gap.review_count += 1
+        db.add(ReviewAttempt(gap_id=gap.id, mode=kind, answer_text=quote or msg.text, verdict=verdict,
                              ai_verdict=verdict, feedback={"comment": str(r.get("note") or "")[:300]}, before=snap,
                              record_batch_id=batch.id, conversation_id=conv.id))
         entry = next((x for x in results if x["gap_id"] == gap.id), None)

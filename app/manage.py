@@ -71,8 +71,12 @@ def undo_batch(db: Session, batch: RecordBatch):
 def _merge_schedule(target: Gap, source: Gap):
     statuses = {target.status, source.status}
     if "active" in statuses:
-        slow = min((g for g in (target, source) if g.status == "active"), key=lambda g: (g.streak, g.step))
+        slow = min((g for g in (target, source) if g.status == "active"),
+                   key=lambda g: (g.stability or 0, g.streak, g.step))
         target.status, target.step, target.streak, target.due_at = "active", slow.step, slow.streak, slow.due_at
+        target.stability, target.difficulty, target.lapses = slow.stability, slow.difficulty, slow.lapses
+        target.last_recall_at = slow.last_recall_at
+        target.used_days = sorted(set(target.used_days or []) | set(source.used_days or []))
     elif statuses == {"solved", "observing"}:
         # 已解决的问题又被观察到：和“再次遇到”一样，回到学习中重新开始
         target.status = "active"

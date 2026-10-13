@@ -164,6 +164,13 @@ def _mock_complete(messages: list[dict]) -> str:
             "issues": [{"point": "时态-叙述过去用过去式", "text": "go", "note": "go → went"}] if bad else [],
         }, ensure_ascii=False)
 
+    if "提炼" in system and re.search(r"gap_id=\d+（专门复习问到了）", last_user):
+        ids = re.findall(r"gap_id=(\d+)（专门复习问到了）", last_user)
+        answers = re.findall(r"^用户[^：]*：(.+)$", last_user, re.M)
+        return json.dumps({"items": [], "reviews": [
+            {"gap_id": int(i), "kind": "drill", "result": "pass",
+             "quote": answers[-1] if answers else "", "note": "（演示数据）"} for i in ids]}, ensure_ascii=False)
+
     if "提炼" in system:
         # 取对话里用户说的第一个英文片段作为语言单元
         user_lines = [l for l in last_user.splitlines() if l.startswith("用户")]

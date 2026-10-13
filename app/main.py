@@ -18,8 +18,10 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from . import (auth, clips, config, correct, daily, extract, llm, manage, materials, memory, organize, record_all, review,
-               schedule, taxonomy, templating, tts, voice, weave)
+import re
+
+from . import (auth, clips, config, correct, daily, extract, llm, manage, markers, materials, memory, organize, record_all,
+               review, schedule, taxonomy, templating, tts, voice, weave)
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
@@ -131,7 +133,9 @@ def message_out(m: Message) -> dict:
     return {
         "id": m.id,
         "role": m.role,
-        "text": m.text,
+        # Iris 回复里的暗号（[复习:12] 等）去掉后给前端，另放在 markers 里
+        "text": markers.strip(m.text) if m.role == "assistant" else m.text,
+        "markers": markers.parse(m.text) if m.role == "assistant" else [],
         "image_url": _image_url(m.image_path),
         "audio_url": _image_url(m.audio_path),
         "recorded": m.record_batch_id is not None,
@@ -155,7 +159,7 @@ def _mastery(g: Gap) -> str:
     """掌握程度：在对话里自己用对过 → 新场景用对；复习中独立作答通过过 → 独立说出；否则取最近一次遭遇的程度。"""
     if any(r.mode == "chat" and r.verdict in ("pass", "used") for r in g.reviews):
         return "新场景用对"
-    if any(r.mode in ("text", "voice") and r.verdict == "pass" for r in g.reviews):
+    if any(r.mode in ("text", "voice", "drill") and r.verdict == "pass" for r in g.reviews):
         return "独立说出"
     return g.encounters[-1].level if g.encounters else "已解释"
 
@@ -219,6 +223,8 @@ def gap_out(g: Gap) -> dict:
         "streak": g.streak,
         "solve_streak": schedule.SOLVE_STREAK,
         "due_at": g.due_at.isoformat() if g.due_at else None,
+        "stability": g.stability,
+        "difficulty": g.difficulty,
         "mastery": _mastery(g),
         "created_at": g.created_at.isoformat(),
         "updated_at": g.updated_at.isoformat(),
@@ -693,6 +699,43 @@ def _materials_context(conv: Conversation) -> str:
     return "".join(out)
 
 
+REVIEW_INTENT = re.compile(r"考考我|复习|测测我|quiz me|test me|review", re.I)
+MAX_DRILL = 10
+
+
+def _drill_block(db: Session, conv: Conversation) -> str:
+    """“今天可以复习的”：用户说“考考我”时 Iris 按顺序问。平时只给题目不给答案（免得聊天时说漏），
+    开始复习后（Iris 上一句问了 [复习:编号]，或用户刚说了要复习）才附上答案，用来判断对错、给提示。"""
+    active = db.scalars(select(Gap).join(Unit).where(Gap.status == "active", Unit.ignored.is_(False))).all()
+    picked = schedule.pick(active, limit=MAX_DRILL)
+    talk = [m for m in conv.messages if m.role in ("user", "assistant")]
+    last_ai = next((m for m in reversed(talk) if m.role == "assistant"), None)
+    asked = [db.get(Gap, i) for i in markers.review_ids(last_ai.text if last_ai else "")]
+    drilling = bool(asked) or any(REVIEW_INTENT.search(m.text or "") for m in talk[-2:] if m.role == "user")
+    for g in asked:  # 正在问的那条一定要在单子里（带答案）
+        if g is not None and g not in picked:
+            picked.insert(0, g)
+    if not picked:
+        return "\n\n## 今天可以复习的\n今天没有到期要复习的。用户说“考考我”时，告诉他今天的都复习完了，可以接着聊。"
+    lines = []
+    for g in picked:
+        enc = g.encounters[-1] if g.encounters else None
+        category = g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type)
+        label = g.label or taxonomy.guess_label(g.gap_type)
+        line = f"- 编号 {g.id} [{category}·{label}] 题目：{g.recall_question or g.unit.display}"
+        if drilling:
+            answer = re.sub(r"\s+", " ", f"{g.unit.display}；{g.answer}").strip()[:160]
+            line += f" | 答案：{answer}"
+            if enc and enc.attempts:
+                line += f" | 当时的说法：{enc.attempts[-1]['text'][:80]}"
+        if enc and (enc.clip_path or enc.audio_path) and category == "听力":
+            line += " | 有原音：问的时候写 [播放:编号]"
+        lines.append(line)
+    note = ("现在正在专门复习：按单子顺序问下一条（问过的不要再问），答案用来判断对错和给提示，不要提前说出来。"
+            if drilling else "用户说“考考我”时，从第一条开始问；答案到时候会给你。平时聊天不要提这些题。")
+    return f"\n\n## 今天可以复习的（共 {len(picked)} 条）\n{note}\n" + "\n".join(lines)
+
+
 def _opener_turn(attached: list[str]) -> dict:
     """“陪我聊”时 AI 先开口：在 AI 的开场白前补一条用户消息，请它开个头。"""
     return {"role": "user", "content": [{"type": "text", "text": t} for t in attached + [DISCUSS_OPENER]]}
@@ -707,7 +750,8 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv)
-              + (weave.rules(weave.targets(db, conv)) if db is not None else ""))  # 话题自然经过时顺带复习
+              + (weave.rules(weave.targets(db, conv)) if db is not None else "")  # 话题自然经过时顺带复习
+              + (_drill_block(db, conv) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     history: list[dict] = [{"role": "system", "content": system}]
@@ -776,7 +820,7 @@ def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depend
     reply_audio = None
     if tts.enabled():
         try:
-            reply_audio = tts.synthesize(reply)
+            reply_audio = tts.synthesize(markers.strip(reply))
         except tts.TTSError:
             reply_audio = None  # 前端退回设备自带朗读
 
@@ -861,6 +905,11 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
         def emit(found):
             nonlocal count
             for s in found:
+                for mk in markers.parse(s):  # 暗号不读出来，单独告诉前端
+                    out.put(("marker", mk))
+                s = markers.strip(s)
+                if not s:
+                    continue
                 out.put(("sentence", count, s))
                 to_speak.put((count, s))
                 count += 1
@@ -944,8 +993,10 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), db: Session =
                 fix = _correction_of(rest[0])
                 if fix and fix["edits"]:
                     yield _sse({"type": "correction", "text": transcript, "correction": fix})
-            elif kind in ("sentence", "pcm", "audio_fail"):
-                if kind == "sentence":
+            elif kind in ("sentence", "pcm", "audio_fail", "marker"):
+                if kind == "marker":
+                    ev = _sse({"type": "marker", **rest[0]})
+                elif kind == "sentence":
                     ev = _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
                 elif kind == "pcm":
                     ev = _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE,
@@ -1018,6 +1069,8 @@ def stream_opener(conv_id: int, db: Session = Depends(get_db)):
             kind, *rest = out.get()
             if kind == "sentence":
                 yield _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
+            elif kind == "marker":
+                yield _sse({"type": "marker", **rest[0]})
             elif kind == "pcm":
                 yield _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE,
                             "data": base64.b64encode(rest[1]).decode()})
@@ -1265,6 +1318,31 @@ def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
     gap.updated_at = datetime.now()
     db.commit()
     return {**gap_out(gap), "merged": merged}
+
+
+@app.get("/api/gaps/{gap_id}/card")
+def gap_card(gap_id: int, db: Session = Depends(get_db)):
+    """专门复习时浮出的卡片：clue 是答之前能看的线索，其余答完再展开。"""
+    g = _get_gap(db, gap_id)
+    enc = g.encounters[-1] if g.encounters else None
+    category = g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type)
+    clue = g.recall_question or g.unit.display
+    if (g.label or taxonomy.guess_label(g.gap_type)) == "说不出":  # 说不出：题目里不能出现答案
+        clue = clue.replace(g.unit.display, "……")
+    return {
+        "id": g.id,
+        "category": category,
+        "label": g.label or taxonomy.guess_label(g.gap_type),
+        "clue": clue,
+        "unit": g.unit.display,
+        "sense": g.unit.sense,
+        "answer": g.answer,
+        "scene": enc.scene if enc else "",
+        "source_text": enc.source_text if enc else None,
+        "my_words": enc.attempts[-1]["text"] if enc and enc.attempts else None,
+        "image_url": _image_url(enc.image_path) if enc else None,
+        "audio_url": _image_url((enc.clip_path or enc.audio_path)) if enc else None,
+    }
 
 
 @app.delete("/api/gaps/{gap_id}")

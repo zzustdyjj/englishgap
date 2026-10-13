@@ -258,10 +258,11 @@ def find_or_create_gap(db: Session, unit: Unit, gap_type: str, item: dict,
     return gap, False
 
 
-def refresh_status(gap: Gap, strength: str) -> bool:
+def refresh_status(gap: Gap, strength: str, merged: bool = False) -> bool:
     """按证据更新状态，返回是否进入了“学习中”。
     - 已解决的再次遇到：回到学习中（新一轮）
-    - 观察中：遇到强证据，或在不同对话中累计出现，升级为学习中"""
+    - 观察中：遇到强证据，或在不同对话中累计出现，升级为学习中
+    - 学习中又在别的对话里遇到（又问、又犯）：算一次没想起来，稳定度下降"""
     before = gap.status
     if gap.status == "solved":
         gap.status = "active"
@@ -270,10 +271,8 @@ def refresh_status(gap: Gap, strength: str) -> bool:
         occasions = {e.conversation_id or f"review:{(e.created_at or datetime.now()).date()}" for e in gap.encounters}
         if strength == "strong" or len(occasions) >= UPGRADE_CONVERSATIONS:
             gap.status = "active"
-    elif gap.status == "active":
-        # 学习中又遇到这个问题：说明还没掌握，连续答对清零、间隔从头算（到期时间不变）
-        gap.streak = 0
-        gap.step = 0
+    elif gap.status == "active" and not merged:
+        schedule.event(gap, "fail")
     upgraded = before != "active" and gap.status == "active"
     if upgraded:
         schedule.reset(gap)
@@ -399,7 +398,7 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
             image_path=image_map.get(image_ref) if isinstance(image_ref, int) else None,
             audio_path=audio_map.get(audio_ref) if isinstance(audio_ref, int) else None,
         )
-        upgraded = refresh_status(gap, enc.strength)
+        upgraded = refresh_status(gap, enc.strength, merged)
         report(gap, is_new, upgraded, merged)
         for attempt in attempts:
             practice_errors.append((attempt, item, enc))
@@ -435,7 +434,7 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
             attempts=attempts,
             audio_path=first_enc.audio_path,
         )
-        upgraded = refresh_status(gap, "weak")
+        upgraded = refresh_status(gap, "weak", merged)
         report(gap, is_new, upgraded, merged)
 
     batch.before = before
@@ -542,9 +541,10 @@ def record(db: Session, conv: Conversation) -> list[dict]:
         parts.insert(0, {"type": "text", "text": f"这段对话附上了学习资料{titles}。"
                          "用户问到资料里的内容时，encounter.source_text 照抄资料里的原句，scene 写明是在看哪份资料时遇到的。"
                          "用户自己说的、写的句子（包括说错的）不是资料里的，source_text 不要写资料原句。"})
-    review_gaps = weave.judge_list(db, conv, candidates)  # 学生可能在对话里自己用上了以前的 GAP
+    drill_ids = weave.drilled_ids(pending)  # 专门复习时 Iris 问到的
+    review_gaps = weave.judge_list(db, conv, candidates, drill_ids)  # 学生可能在对话里自己用上了以前的 GAP
     if review_gaps:
-        parts.append({"type": "text", "text": weave.prompt_block(review_gaps) + "\n" + EXTRACT_REVIEW_RULES})
+        parts.append({"type": "text", "text": weave.prompt_block(review_gaps, drill_ids) + "\n" + EXTRACT_REVIEW_RULES})
     messages = [{"role": "system", "content": EXTRACT_SYSTEM}, {"role": "user", "content": parts}]
     try:
         data = llm.parse_json(llm.complete(messages, model=model))
@@ -559,7 +559,8 @@ def record(db: Session, conv: Conversation) -> list[dict]:
     db.flush()
     results = apply_items(db, conv, batch, items, candidates, image_map, audio_map, conversation_units)
     if review_gaps:
-        results = weave.apply_reviews(db, conv, batch, data.get("reviews") or [], review_gaps, pending, results)
+        results = weave.apply_reviews(db, conv, batch, data.get("reviews") or [], review_gaps, pending, results,
+                                      drill_ids)
 
     clip_ids: list[int] = []
     if mats:  # 记下原句在哪份资料的哪一段，复习时能回到原文；最近附上的资料优先
