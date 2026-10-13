@@ -1,0 +1,374 @@
+// Iris：一团流动的渐变液体，词语被同一股水流带着走（设计方案 v1 第 6.2 节，原型见 prototypes/iris_flow.html）。
+// 用法：Iris.mount(容器) 之后 Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
+// Iris.level(0..1) 喂音量，Iris.drop("词", "you" | "error")，Iris.rise("词")，Iris.markError("词")，Iris.onTap(fn)。
+// 只在看得见时渲染：页面切走、屏幕关掉时停下，不耗电。
+
+const Iris = (() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const COLORS = [[1, 0.624, 0.263], [1, 0.42, 0.353], [0.91, 0.314, 0.541]]; // #ff9f43 → #ff6b5a → #e8508a
+  const ERR = "165, 240, 255";
+  const TARGET = {
+    sleep:      { bright: 0.36, energy: 0.0,  swirl: 0,   ripple: 0, eyes: 0,   speed: 0.22 },
+    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, eyes: 1,   speed: 0.55 },
+    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 1,   speed: 0.8 },
+    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, eyes: 1,   speed: 1.5 },
+    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, eyes: 1,   speed: 0.9 },
+    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, eyes: 0.5, speed: 0.35 },
+  };
+  const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [], running: false, visible: true };
+  let host, glCanvas, ov, ctx, hit, gl = null, U = {};
+  let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, last = 0;
+  let tapHandler = null;
+
+  const FRAG = `
+precision highp float;
+uniform vec2 u_res; uniform float u_time; uniform float u_flow;
+uniform float u_energy; uniform float u_swirl; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
+uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
+vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+  float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
+  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+float fbm(vec3 p){ float a=0.5; float s=0.0; for(int i=0;i<3;i++){ s+=a*snoise(p); p*=2.03; a*=0.5; } return s; }
+void main(){
+  vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
+  float rad = u_res.x / 2.9;
+  vec2 p = (frag - u_res * 0.5) / rad;
+  float d = length(p);
+  float T = u_flow;
+  vec2 dir = p / max(d, 1e-4);
+  float wob = snoise(vec3(dir * 1.1, T * 0.3)) * 0.035 + snoise(vec3(dir * 2.3, T * 0.5)) * 0.012;
+  wob += (u_energy + u_splash) * 0.08 * snoise(vec3(dir * 1.8, u_time * 2.0));
+  float wave = sin(d * 14.0 - u_time * 5.0);
+  float edge = 1.0 + wob + u_ripple * 0.03 * wave;
+  float rot = u_swirl * (1.3 - d) * 1.4 + u_swirl * T * 0.3;
+  vec2 pr = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * p;
+  vec3 q = vec3(pr * 0.9, T * 0.2);
+  float w1 = fbm(q);
+  float w2 = fbm(q + vec3(w1 * 1.1, -w1 * 0.9, 0.0) + vec3(0.0, 0.0, T * 0.08));
+  float f = 0.5 + 0.55 * w2;
+  vec3 col = mix(u_c1, u_c2, smoothstep(0.15, 0.6, f));
+  col = mix(col, u_c3, smoothstep(0.55, 0.98, f));
+  col = mix(col, u_c3 * 0.55, smoothstep(0.35, 1.05, d) * 0.4);
+  col += vec3(1.0, 0.92, 0.82) * exp(-length(p - vec2(-0.32, -0.38)) * 2.4) * 0.28;
+  col += u_ripple * 0.10 * max(0.0, wave) * exp(-d * 1.4);
+  col = clamp(col, 0.0, 1.0);
+  float body = smoothstep(edge, edge - 0.05, d);
+  float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d);
+  float a = clamp(body * u_bright + glow * u_bright, 0.0, 1.0);
+  vec3 rgb = col * body * u_bright + col * glow * u_bright;
+  gl_FragColor = vec4(min(rgb, vec3(a)), a);
+}`;
+
+  function initGL() {
+    try { gl = glCanvas.getContext("webgl", { premultipliedAlpha: true, antialias: false }); } catch { gl = null; }
+    if (!gl) return;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    try {
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}"));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      gl.useProgram(prog);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, "a");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      ["u_res", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash", "u_c1", "u_c2", "u_c3"]
+        .forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+      gl.uniform3fv(U.u_c1, COLORS[0]);
+      gl.uniform3fv(U.u_c2, COLORS[1]);
+      gl.uniform3fv(U.u_c3, COLORS[2]);
+      gl.clearColor(0, 0, 0, 0);
+    } catch (e) {
+      console.warn("WebGL 不可用，Iris 改用简化画法", e);
+      gl = null;
+    }
+  }
+
+  function layout() {
+    const rect = host.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    W = rect.width; H = rect.height;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    R = Math.max(64, Math.min(W * 0.27, H * 0.22, 180));
+    CX = W / 2; CY = H * 0.46;
+    ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr);
+    const box = R * 2.9;
+    Object.assign(glCanvas.style, { width: `${box}px`, height: `${box}px`, left: `${CX - box / 2}px`, top: `${CY - box / 2}px` });
+    glCanvas.width = glCanvas.height = Math.round(box * Math.min(dpr, 1.5));
+    Object.assign(hit.style, { width: `${R * 2.2}px`, height: `${R * 2.2}px`, left: `${CX - R * 1.1}px`, top: `${CY - R * 1.1}px` });
+    (host.parentElement || host).style.setProperty("--iris-bottom", `${CY + R * 1.35}px`); // 状态和字幕排在 Iris 下面
+    if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  }
+
+  function drawFluid(t) {
+    const c = S.cur;
+    if (gl) {
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(U.u_res, glCanvas.width, glCanvas.height);
+      gl.uniform1f(U.u_time, reduce ? t * 0.3 : t);
+      gl.uniform1f(U.u_flow, S.flowT);
+      gl.uniform1f(U.u_energy, c.energy);
+      gl.uniform1f(U.u_swirl, c.swirl);
+      gl.uniform1f(U.u_ripple, reduce ? 0 : c.ripple);
+      gl.uniform1f(U.u_bright, c.bright);
+      gl.uniform1f(U.u_splash, S.splash);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    } else {
+      const r = R * (1 + c.energy * 0.08);
+      const g = ctx.createRadialGradient(CX - r * 0.3, CY - r * 0.35, r * 0.1, CX, CY, r);
+      g.addColorStop(0, "#ff9f43"); g.addColorStop(0.6, "#ff6b5a"); g.addColorStop(1, "#e8508a");
+      ctx.globalAlpha = c.bright;
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(CX, CY, r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // 笑眼：和 logo「笑眼 M · 圆角 ^^」同一双眼睛
+  function eyePath(foot, apex, inner) {
+    const p1 = [apex[0] + (foot[0] - apex[0]) * 0.16, apex[1] + (foot[1] - apex[1]) * 0.16];
+    const p2 = [apex[0] + (inner[0] - apex[0]) * 0.224, apex[1] + (inner[1] - apex[1]) * 0.224];
+    ctx.moveTo(...foot); ctx.lineTo(...p1); ctx.quadraticCurveTo(...apex, ...p2); ctx.lineTo(...inner);
+  }
+  function drawEyes(t) {
+    const open = S.cur.eyes;
+    const alpha = 0.06 + 0.8 * open;
+    let lift = open, dx = 0, dy = 0;
+    if (S.mode === "listening") lift = open * (1 + S.amp * 0.18);
+    if (S.mode === "thinking" && !reduce) dx = Math.sin(t * 1.3) * 5;
+    if (S.mode === "speaking") dy = -S.amp * 3;
+    const s = (R * 0.46) / 44;
+    const apexY = 76 - 32 * lift;
+    ctx.save();
+    ctx.translate(CX - 60 * s + dx * s, CY - 66 * s + dy * s);
+    ctx.scale(s, s);
+    ctx.beginPath();
+    eyePath([16, 78], [36, apexY], [52, 72]);
+    eyePath([104, 78], [84, apexY], [68, 72]);
+    ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 9;
+    ctx.strokeStyle = `rgba(255, 248, 240, ${alpha * Math.min(1, S.cur.bright + 0.2)})`;
+    ctx.shadowColor = "rgba(255, 240, 225, 0.55)";
+    ctx.shadowBlur = 10 * open;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------- 词语 ----------
+  const STOP = new Set(("i a an the to of and or but so is am are was were be been my your me you it its in on at for with " +
+    "that this do did does have has had not just really very can could would should will um uh oh yeah ok okay").split(" "));
+  const MAX_FLOWING = 34;
+
+  function addWord(text, kind, phase = "fall") {
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+    const w = { text, kind, age: 0, alpha: 0, size: 1, dot: 0, phase, p: 0,
+      x: Math.cos(ang) * 1.6, y: Math.sin(ang) * 1.6, tx: (Math.random() - 0.5) * 0.9, ty: (Math.random() - 0.5) * 0.7 };
+    if (phase === "flow") Object.assign(w, { x: w.tx, y: w.ty, alpha: 0.16, age: 30 });
+    if (phase === "rise") Object.assign(w, { x: (Math.random() - 0.5) * 0.5, y: 0.15 });
+    S.words.push(w);
+    const flowing = S.words.filter((v) => v.kind !== "error" && v.phase === "flow");
+    if (flowing.length > MAX_FLOWING) S.words.splice(S.words.indexOf(flowing[0]), 1);
+    return w;
+  }
+  const contentWords = (text) => (text.match(/[A-Za-z][A-Za-z'’-]*/g) || []).filter((w) => w.length > 2 && !STOP.has(w.toLowerCase()));
+  const ease = (x) => 1 - Math.pow(1 - x, 3);
+
+  function updateWords(dt) {
+    const c = S.cur, T = S.flowT;
+    for (let i = S.words.length - 1; i >= 0; i--) {
+      const w = S.words[i];
+      w.age += dt;
+      if (w.phase === "fall") {
+        w.p = Math.min(1, w.p + dt / 0.95);
+        const e = ease(w.p);
+        w.fx = w.fx ?? w.x; w.fy = w.fy ?? w.y;
+        w.x = w.fx + (w.tx - w.fx) * e; w.y = w.fy + (w.ty - w.fy) * e;
+        w.alpha = Math.min(1, w.p * 2);
+        w.size = 1.25 - 0.25 * e;
+        if (w.p >= 1) { w.phase = "flow"; w.age = 0; S.splash = Math.min(0.5, S.splash + 0.3); }
+      } else if (w.phase === "flow") {
+        const sp = c.speed * (reduce ? 0.3 : 1);
+        let vx = 0.07 * sp * (Math.sin(w.y * 2.1 + T * 0.7) + Math.sin((w.x + w.y) * 1.3 - T * 0.5));
+        let vy = 0.07 * sp * (Math.cos(w.x * 1.8 - T * 0.6) + Math.cos((w.x - w.y) * 1.5 + T * 0.4));
+        const orbit = 0.05 * sp + c.swirl * 0.75;
+        vx += -w.y * orbit; vy += w.x * orbit;
+        const r = Math.hypot(w.x, w.y);
+        if (r > 0.7) { vx -= w.x * (r - 0.7) * 2.2; vy -= w.y * (r - 0.7) * 2.2; }
+        w.x += vx * dt; w.y += vy * dt;
+        const base = S.mode === "sleep" ? 0.14 : S.mode === "organizing" ? 0.1 : 0.42;
+        const fresh = Math.max(0, 1 - w.age / 7);
+        const want = (w.kind === "error" ? base + 0.14 : base) + fresh * 0.5;
+        w.alpha += (want - w.alpha) * Math.min(1, dt * 2);
+      } else if (w.phase === "settle") {
+        w.p = Math.min(1, w.p + dt / 2.6);
+        w.x += (w.sx - w.x) * Math.min(1, dt * 1.6);
+        w.y += (0.62 - w.y) * Math.min(1, dt * 1.2);
+        w.dot = ease(Math.max(0, w.p));
+        w.alpha = w.p < 0.85 ? 0.9 : 0.9 * (1 - (w.p - 0.85) / 0.15);
+        if (w.p >= 1) S.words.splice(i, 1);
+      } else if (w.phase === "rise") {
+        w.y -= dt * 0.32;
+        w.x += Math.sin(w.age * 1.7 + w.y * 3) * dt * 0.05;
+        w.alpha = w.y > -0.9 ? Math.min(0.85, w.age * 1.6) : Math.max(0, w.alpha - dt * 1.4);
+        if (w.y < -1.4 || (w.alpha <= 0 && w.age > 1)) S.words.splice(i, 1);
+      }
+    }
+  }
+
+  function drawWords() {
+    const fs = Math.max(13, R * 0.13);
+    for (const w of S.words) {
+      if (w.alpha <= 0.01) continue;
+      const x = CX + w.x * R, y = CY + w.y * R;
+      ctx.save();
+      if (w.phase === "settle" && w.dot > 0.6) {
+        ctx.fillStyle = `rgba(${ERR}, ${w.alpha})`;
+        ctx.shadowColor = `rgba(${ERR}, 0.9)`;
+        ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(x, y, 2.5 + 2 * (1 - w.dot), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      const size = fs * w.size * (w.phase === "settle" ? 1 - w.dot * 0.6 : 1);
+      ctx.font = `italic ${size}px "Instrument Serif", Georgia, "Times New Roman", serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      if (w.kind === "error") {
+        ctx.fillStyle = `rgba(${ERR}, ${w.alpha})`;
+        ctx.shadowColor = `rgba(${ERR}, 0.8)`;
+        ctx.shadowBlur = 10;
+      } else if (w.kind === "ai") {
+        ctx.fillStyle = `rgba(242, 232, 255, ${w.alpha})`;
+      } else {
+        ctx.fillStyle = `rgba(255, 246, 238, ${w.alpha})`;
+        ctx.shadowColor = "rgba(40, 10, 20, 0.35)";
+        ctx.shadowBlur = 6;
+      }
+      ctx.fillText(w.text, x, y);
+      ctx.restore();
+    }
+  }
+
+  function frame(ms) {
+    if (!S.running) return;
+    const t = ms / 1000, dt = Math.min(0.05, (ms - last) / 1000);
+    last = ms;
+    // 音量：外面喂进来的（你说话的麦克风、Iris 的语音），没有就按节奏模拟
+    const talking = S.mode === "listening" || S.mode === "speaking";
+    const fake = Math.max(0, Math.sin(t * (S.mode === "listening" ? 9 : 11)) * 0.5 + 0.5) * (0.55 + 0.45 * Math.sin(t * 2.3 + 1));
+    const target = talking ? (S.level > 0.01 ? Math.min(1, S.level) : S.mode === "speaking" ? fake : 0) : 0;
+    S.amp += (target - S.amp) * Math.min(1, dt * 12);
+    const tgt = { ...TARGET[S.mode] };
+    if (S.mode === "listening") tgt.energy = S.amp * 0.9;
+    if (S.mode === "speaking") tgt.energy = S.amp * 0.45;
+    if (S.dim) { tgt.bright *= 0.75; tgt.energy = 0; }
+    const k = Math.min(1, dt * 3);
+    for (const key in tgt) S.cur[key] += (tgt[key] - S.cur[key]) * k;
+    S.flowT += dt * S.cur.speed * (reduce ? 0.3 : 1);
+    S.splash *= Math.pow(0.04, dt);
+    updateWords(dt);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    drawFluid(t);
+    drawWords();
+    drawEyes(t);
+    requestAnimationFrame(frame);
+  }
+
+  function run() {
+    const want = S.visible && !document.hidden && host && host.offsetParent !== null;
+    if (want && !S.running) {
+      S.running = true;
+      layout();
+      requestAnimationFrame((ms) => { last = ms; frame(ms); });
+    } else if (!want) {
+      S.running = false;
+    }
+  }
+
+  return {
+    mount(el) {
+      host = el;
+      glCanvas = Object.assign(document.createElement("canvas"), { className: "iris-gl" });
+      ov = Object.assign(document.createElement("canvas"), { className: "iris-overlay" });
+      hit = Object.assign(document.createElement("button"), { className: "iris-hit", type: "button" });
+      hit.setAttribute("aria-label", "唤醒 Iris");
+      hit.addEventListener("click", (e) => { e.stopPropagation(); tapHandler?.(); });
+      glCanvas.setAttribute("aria-hidden", "true");
+      ov.setAttribute("aria-hidden", "true");
+      host.append(glCanvas, ov, hit);
+      ctx = ov.getContext("2d");
+      initGL();
+      layout();
+      addEventListener("resize", layout);
+      document.addEventListener("visibilitychange", run);
+    },
+    show(on) { S.visible = on; run(); if (on) layout(); },
+    setMode(m) {
+      if (!TARGET[m] || S.mode === m) return;
+      S.mode = m;
+      hit.setAttribute("aria-label", m === "sleep" ? "唤醒 Iris" : "Iris");
+      if (m === "organizing") {
+        const errs = S.words.filter((w) => w.kind === "error" && w.phase === "flow");
+        errs.forEach((w, i) => Object.assign(w, { phase: "settle", p: -i * 0.12, sx: (i - (errs.length - 1) / 2) * 0.16 }));
+      }
+    },
+    get mode() { return S.mode; },
+    level(v) { S.level = v; },
+    dim(on) { S.dim = on; },
+    // 你说的话：只放实词，像墨滴落进去
+    say(text, stagger = 260) {
+      contentWords(text).slice(0, 12).forEach((w, i) => setTimeout(() => addWord(w, "you"), i * stagger));
+    },
+    // 纠错标出的词：已经落进去的变成微光；没找到就补一个
+    markError(text) {
+      const words = contentWords(text).concat((text.match(/\b[a-z]{1,2}\b/gi) || []));
+      if (!words.length) return;
+      const recent = S.words.filter((w) => w.kind === "you").slice(-14);
+      let hitAny = false;
+      for (const word of words) {
+        const w = recent.find((x) => x.text.toLowerCase() === word.toLowerCase());
+        if (w) { w.kind = "error"; hitAny = true; }
+      }
+      if (!hitAny) addWord(text.slice(0, 24), "error");
+    },
+    rise(text) { contentWords(text).slice(0, 8).forEach((w, i) => setTimeout(() => addWord(w, "ai", "rise"), i * 220)); },
+    // 沉睡时沉在液体里的：今天早些时候说过的词
+    seed(words, errors = []) {
+      S.words = [];
+      const unique = [...new Map(words.map((w) => [w.toLowerCase(), w])).values()]; // 同一个词只留一个
+      unique.slice(-24).forEach((w) => addWord(w, "you", "flow"));
+      errors.slice(-6).forEach((w) => addWord(w, "error", "flow"));
+    },
+    contentWords,
+    onTap(fn) { tapHandler = fn; },
+  };
+})();

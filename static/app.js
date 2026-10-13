@@ -42,34 +42,40 @@ const fmtDate = (iso) => iso.slice(0, 16).replace("T", " ");
 // 对话列表按内容显示图标：有截图 📷、有录音 🎙、附了资料 📚，都没有就是 💬
 const convIcons = (c) => [c.has_image && "📷", c.has_audio && "🎙", c.has_material && "📚"].filter(Boolean).join("") || "💬";
 
-// mode：chat 打字（可以语音输入、发截图、附资料）| voice 全屏语音对话（回复会读出来）
-// convId 为 null 时是还没发消息的新对话：发第一条消息时才真正创建（开了不说话就不留）
-// draftMaterial：新对话里选了“我来问”附上的资料，和第一条消息一起存
-const state = { convId: null, mode: "chat", image: null, status: {}, sending: false, materialId: null,
-  title: null, pending: false, draftMaterial: null, due: 0 };
+// mode：voice 首页（Iris，说话）| chat 打字页。两边是同一个会话：今天的会话（凌晨 4 点为界，见 /api/today）
+// awake：Iris 醒着（点过她、还没结束或睡着）；captions：显示字幕（默认不显示，练听力）
+const state = { convId: null, mode: "voice", image: null, status: {}, sending: false, materialId: null,
+  title: null, day: null, awake: false, captions: false, organizing: false, reviewCard: null, reviewRevealed: false };
 
 // ---------- 页面与侧边栏 ----------
 
-// 对话是主界面；GAP、复习、模板、资料、搜索从侧边栏打开，占满主区域
+// 首页是 Iris；打字页、GAP 库、资料、库状态、历史、设置从侧边栏或首页按钮打开
 const PAGES = {
-  chat: { title: null, load: () => {} },
-  search: { title: "搜索对话", load: () => loadSearch() },
-  gaps: { title: "我的 GAP", load: () => loadGaps() },
-  review: { title: "复习", load: () => loadReview() },
-  export: { title: "模板与导出", load: () => loadExportTab() },
+  home: { title: null, load: () => {} },
+  chat: { title: null, load: () => renderToday() },
+  gaps: { title: "GAP 库", load: () => loadGaps() },
   materials: { title: "学习资料", load: () => loadMaterials() },
+  library: { title: "库状态", load: () => loadLibrary() },
+  history: { title: "历史", load: () => loadHistory() },
+  settings: { title: "设置", load: () => loadSettings() },
+  export: { title: "导出", load: () => loadExportTab() },
+  review: { title: "复习", load: () => loadReview() },
 };
-let currentPage = "chat";
+let currentPage = null;
 
 function showPage(name) {
-  if (name !== "chat") leaveConversation();
+  if (currentPage === "home" && name !== "home") closeVoiceScreen();
   currentPage = name;
+  state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
   document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   document.body.classList.toggle("on-chat", name === "chat");
+  document.body.classList.toggle("on-home", name === "home");
+  $("#home").classList.toggle("hidden", name !== "home");
+  Iris.show(name === "home");
   if (name !== "chat") toggleAttachMenu(false);
+  if (name === "home") enterHome();
   setTopbar();
-  highlightConversation();
   closeDrawerOnNarrow();
   window.scrollTo(0, 0);
   PAGES[name].load();
@@ -77,16 +83,12 @@ function showPage(name) {
 // materials.js / templates.js 里还用旧名字
 const showTab = (name) => showPage(name === "learn" ? "chat" : name);
 
-// 顶栏：左边 ☰，中间是对话标题或页面名；对话里右边是“记录”和“更多”
+// 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
 function setTopbar() {
-  const chat = currentPage === "chat";
-  $("#top-title").textContent = chat ? (state.title || "MindGap") : PAGES[currentPage].title;
+  $("#top-title").textContent = currentPage === "chat" ? (state.title || "今天") : PAGES[currentPage]?.title || "MindGap";
   const actions = [];
-  if (chat && state.convId != null) {
-    if (state.pending) {
-      actions.push(h("button", { class: "ghost top-btn", title: "把这段对话整理进 GAP", onclick: recordCurrent }, "📌 记录"));
-    }
-    actions.push(h("button", { class: "ghost icon", title: "更多", onclick: conversationMenu }, "⋯"));
+  if (currentPage === "chat") {
+    actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
   $("#top-actions").replaceChildren(...actions);
 }
@@ -104,116 +106,14 @@ function closeDrawerOnNarrow() {
   if (!isWide()) document.body.classList.remove("drawer-open");
 }
 $("#menu-btn").addEventListener("click", toggleDrawer);
+$("#home-menu").addEventListener("click", toggleDrawer);
 $("#drawer-close").addEventListener("click", () => (isWide() ? toggleDrawer() : document.body.classList.remove("drawer-open")));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
-$("#nav-new").addEventListener("click", newConversation);
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
 
-// 侧边栏的角标：今天到期几张复习
-async function refreshOverview() {
-  const res = await api("/api/overview").catch(() => null);
-  if (!res) return;
-  state.due = res.due;
-  $("#due-badge").textContent = res.due;
-  $("#due-badge").classList.toggle("hidden", !res.due);
-  if (state.convId == null && currentPage === "chat") renderWelcomeChips();
-}
-
-// ---------- 对话记录：侧边栏列表、搜索页 ----------
-
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-function dayLabel(iso) {
-  const day = iso.slice(0, 10);
-  const d = new Date();
-  if (day === ymd(d)) return "今天";
-  d.setDate(d.getDate() - 1);
-  return day === ymd(d) ? "昨天" : day;
-}
-
-// 侧边栏：最近的对话按天分组；有没记录的内容时标个小点
-async function loadConversations() {
-  refreshPendingRecord();
-  const convs = await api("/api/conversations").catch(() => null);
-  if (!convs) return;
-  const items = [];
-  let lastDay = null;
-  for (const c of convs) {
-    const day = dayLabel(c.created_at);
-    if (day !== lastDay) items.push(h("li", { class: "day" }, (lastDay = day)));
-    items.push(h("li", { class: "conv", "data-id": c.id, onclick: () => openConversation(c.id) },
-      h("span", { class: "conv-title" }, c.title),
-      c.pending > 0 && h("span", { class: "dot", title: `${c.pending} 条未记录` }),
-      h("button", { class: "ghost conv-more", title: "重命名、删除",
-        onclick: (e) => { e.stopPropagation(); conversationMenu(c); } }, "⋯")));
-  }
-  if (!convs.length) items.push(h("li", { class: "drawer-empty" }, "还没有对话"));
-  $("#conv-list").replaceChildren(...items);
-  highlightConversation();
-  if (currentPage === "search") loadSearch();
-}
-
-function highlightConversation() {
-  document.querySelectorAll("#conv-list li.conv").forEach((li) =>
-    li.classList.toggle("active", currentPage === "chat" && Number(li.dataset.id) === state.convId));
-}
-
-// 搜索页：搜标题和内容，可以多选删除
-async function loadSearch() {
-  const q = $("#conv-search").value.trim();
-  const convs = await api(`/api/conversations${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-  const items = [];
-  let lastDay = null;
-  convList.items = convs;
-  for (const c of convs) {
-    const day = dayLabel(c.created_at);
-    if (day !== lastDay) items.push(h("li", { class: "day" }, (lastDay = day)));
-    const picked = convList.selected.has(c.id);
-    items.push(h("li", { class: picked ? "picked" : null, onclick: () => (convList.selecting ? togglePick(c.id) : openConversation(c.id)) },
-      h("div", {}, convList.selecting && h("span", { class: "pick" }, picked ? "☑" : "☐"), `${convIcons(c)} ${c.title}`),
-      h("div", { class: "sub" }, c.created_at.slice(11, 16),
-        c.pending > 0 && h("span", { class: "badge" }, `${c.pending} 条未记录`))));
-  }
-  $("#search-list").replaceChildren(...items);
-  if (!convs.length) $("#search-list").append(h("div", { class: "empty" }, q ? "没有找到相关对话。" : "还没有对话。"));
-}
-// ---------- 学习：选择、批量删除对话 ----------
-
-const convList = { items: [], selecting: false, selected: new Set() };
-
-function setSelecting(on) {
-  convList.selecting = on;
-  convList.selected.clear();
-  $("#conv-select-bar").classList.toggle("hidden", !on);
-  $("#conv-delete-bar").classList.toggle("hidden", !on);
-  $("#conv-select-btn").classList.toggle("hidden", on);
-  updatePickCount();
-  loadSearch();
-}
-
-function togglePick(id) {
-  if (convList.selected.has(id)) convList.selected.delete(id);
-  else convList.selected.add(id);
-  updatePickCount();
-  loadSearch();
-}
-
-function updatePickCount() {
-  const n = convList.selected.size;
-  $("#conv-select-count").textContent = n ? `已选 ${n} 段` : "点对话来选择";
-  $("#conv-delete-btn").disabled = !n;
-  $("#conv-delete-btn").textContent = n ? `删除（${n} 段）` : "删除";
-  $("#conv-select-all").textContent = n && n === convList.items.length ? "全不选" : "全选";
-}
-
-$("#conv-select-btn").addEventListener("click", () => setSelecting(true));
-$("#conv-select-cancel").addEventListener("click", () => setSelecting(false));
-$("#conv-select-all").addEventListener("click", () => {
-  const all = convList.selected.size === convList.items.length;
-  convList.selected = new Set(all ? [] : convList.items.map((c) => c.id));
-  updatePickCount();
-  loadSearch();
-});
+const todayKey = () => ymd(new Date(Date.now() - 4 * 3600 * 1000)); // 凌晨 4 点前算前一天
 
 // 简单的选择对话框：返回点中的按钮的 value，点遮罩或按 Esc 返回 null
 function chooseDialog(message, buttons) {
@@ -233,199 +133,61 @@ function chooseDialog(message, buttons) {
   });
 }
 
-// 删除选中的对话：有未记录的内容时先问要不要先记录
-async function deleteConversations(ids) {
-  const picked = convList.items.filter((c) => ids.includes(c.id));
-  const unrecorded = picked.filter((c) => c.pending > 0);
-  let choice;
-  if (unrecorded.length) {
-    const msgs = unrecorded.reduce((n, c) => n + c.pending, 0);
-    choice = await chooseDialog(
-      `删除 ${ids.length} 段对话？\n\n其中 ${unrecorded.length} 段还有未记录的内容（共 ${msgs} 条消息），直接删除的话这些内容不会进 GAP。\n截图和录音文件会一起删掉，已经记下的 GAP 保留。`,
-      [{ label: "先记录再删除", value: "record", class: "primary" },
-        { label: "直接删除", value: "delete", class: "btn-danger" },
-        { label: "取消", value: null }]);
-  } else {
-    choice = await chooseDialog(`删除 ${ids.length} 段对话？\n\n截图和录音文件会一起删掉，已经记下的 GAP 保留。`,
-      [{ label: "删除", value: "delete", class: "btn-danger" }, { label: "取消", value: null }]);
-  }
-  if (!choice) return false;
-  try {
-    if (choice === "record") {
-      const res = await api("/api/conversations/delete", jsonBody("POST", { ids, record_first: true }));
-      $("#record-all-result").replaceChildren();
-      updateRecordAllButton(null, res.job);
-      pollRecordAll();
-      toast("正在整理，整理完自动删除");
-    } else {
-      const res = await api("/api/conversations/delete", jsonBody("POST", { ids }));
-      toast(`已删除 ${res.deleted} 段对话`);
-      if (ids.includes(state.convId)) {
-        state.convId = null; // 已经删了，离开时不用再删
-        newConversation();
-      }
-    }
-  } catch (err) {
-    toast(err.message, 5000);
-    return false;
-  }
-  loadConversations();
-  return true;
-}
+// ---------- 今天的会话 ----------
 
-$("#conv-delete-btn").addEventListener("click", async () => {
-  if (await deleteConversations([...convList.selected])) setSelecting(false);
-});
-
-let convSearchTimer;
-$("#conv-search").addEventListener("input", () => {
-  clearTimeout(convSearchTimer);
-  convSearchTimer = setTimeout(loadSearch, 300);
-});
-
-// ---------- 对话：新对话、打开、离开 ----------
-
-// 新对话只是一个空白的欢迎页，发第一条消息时才创建（见 ensureConversation）
-function newConversation() {
-  leaveConversation();
-  if (currentPage !== "chat") showPage("chat");
-  closeDrawerOnNarrow();
-  state.title = null;
-  state.pending = false;
-  setLatestMaterial(null);
-  $("#messages").replaceChildren();
-  $("#welcome").classList.remove("hidden");
-  renderWelcomeChips();
-  setTopbar();
-  highlightConversation();
-  updateActionBtn();
-  if (finePointer) $("#text-input").focus();
-}
-
-// 新对话的欢迎页：几个一点就能开始的入口
-function renderWelcomeChips() {
-  const chips = [
-    ["📷 拍照提问", () => $("#image-input").click()],
-    ["💬 陪我聊一份资料", () => showFileDialog("discuss")],
-    ["🗣 语音对话练口语", () => enterVoice()],
-  ];
-  if (state.due) chips.push([`↻ 今天还有 ${state.due} 张待复习`, () => showPage("review")]);
-  $("#welcome-chips").replaceChildren(...chips.map(([label, fn]) => h("button", { type: "button", class: "chip-btn", onclick: fn }, label)));
-}
-
-// 离开当前对话（打开别的对话、新对话、去别的页面）：一句话都没说过的对话不保留
-function leaveConversation() {
-  const id = state.convId;
-  if (voiceOpen()) closeVoiceScreen();
-  if (hf.on) hfStop();
-  stopRecording(false);
-  stopPlayback();
-  clearTimeout(chipPoll);
-  clearImage();
-  $("#sel-bar").classList.add("hidden");
-  if (id != null && !state.sending && !$("#messages .msg")) {
-    api(`/api/conversations/${id}`, { method: "DELETE" }).catch(() => null);
-  }
-  state.convId = null;
-  state.draftMaterial = null;
-  discussWait.materialId = null;
-}
-
-// 发第一条消息（或开始语音、选“陪我聊”）时创建对话；新对话里附上的“我来问”资料一起存进去
-async function ensureConversation() {
-  if (state.convId != null) return state.convId;
-  const body = { source: state.mode === "voice" ? "voice" : "chat" };
-  if (state.draftMaterial) Object.assign(body, { material_id: state.draftMaterial.id, material_mode: "ask" });
-  const conv = await api("/api/conversations", jsonBody("POST", body));
+// 打开 app 就接上今天的会话；过了凌晨 4 点自动换成新的一天
+async function loadToday() {
+  const conv = await api("/api/today");
   state.convId = conv.id;
-  state.draftMaterial = null;
-  if (body.material_id) setLatestMaterial(body.material_id);
   state.title = conv.title;
-  setTopbar();
-  return conv.id;
+  state.day = conv.day;
+  setLatestMaterial(conv.materials.at(-1)?.id ?? null);
+  $("#home-date").textContent = conv.title;
+  seedIris(conv.messages);
+  return conv;
 }
 
-async function openConversation(id) {
-  if (state.convId != null && state.convId !== id) leaveConversation();
-  if (currentPage !== "chat") showPage("chat");
-  closeDrawerOnNarrow();
-  const conv = await api(`/api/conversations/${id}`);
-  state.convId = id;
+async function ensureConversation() {
+  if (state.convId == null || (state.day && state.day !== todayKey())) await loadToday();
+  return state.convId;
+}
+
+// 沉睡时液体里沉着今天说过的词；说错过的带微光
+function seedIris(messages) {
+  const mine = messages.filter((m) => m.role === "user" && m.text);
+  const words = mine.flatMap((m) => Iris.contentWords(m.text));
+  const errors = mine.flatMap((m) => (m.correction?.edits || []).filter((e) => e.type === "error").map((e) => e.original));
+  Iris.seed(words, errors);
+}
+
+// 打字页：今天的会话，所有消息（包括语音说的）
+async function renderToday() {
+  const conv = await api(`/api/conversations/${await ensureConversation()}`).catch((err) => toast(err.message, 4000));
+  if (!conv) return;
   state.title = conv.title;
-  if (!voiceOpen()) {
-    state.mode = "chat";
-    // 上次停在语音对话：打开时回到文字界面（要说话点右下角进入语音对话）
-    if (conv.source === "voice") api(`/api/conversations/${id}`, jsonBody("PATCH", { source: "chat" })).catch(() => null);
-  }
-  state.pending = conv.messages.some((m) => m.role === "user" && !m.recorded);
-  setLatestMaterial(conv.materials.at(-1)?.id ?? null);
-  $("#welcome").classList.add("hidden");
-  $("#messages").replaceChildren();
-  const batches = new Map(conv.batches.map((b) => [b.id, b]));
-  conv.messages.forEach((m, i) => {
-    // 语音对话里 AI 的回复带合成好的语音，显示成“语音回复”；其他回复照常显示文字
-    appendMessage(m, { spoken: m.role === "assistant" && !!m.audio_url });
-    const next = conv.messages[i + 1];
-    if (m.batch_id && next?.batch_id !== m.batch_id && batches.has(m.batch_id)) {
-      $("#messages").append(renderRecordCard(batches.get(m.batch_id)));
-    }
-  });
   setTopbar();
-  highlightConversation();
-  updateActionBtn();
+  $("#messages").replaceChildren(...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url })));
+  if (!conv.messages.some((m) => m.role !== "material")) {
+    $("#messages").append(h("div", { class: "empty" }, "今天还没聊。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
+  }
   watchMaterialChips();
+  updateActionBtn();
   scrollToBottom();
+}
+
+// 历史、GAP 里点“查看对话”：今天的回到打字页，往天的在历史页里只读查看
+function openConversation(id) {
+  if (id === state.convId) return showPage("chat");
+  openDay(id);
 }
 
 function setLatestMaterial(id) {
   state.materialId = id;
 }
 
-// 顶栏的“⋯”：查看资料、重命名、删除。侧边栏里每段对话的“⋯”也用它（传入那段对话）
-async function conversationMenu(c = null) {
-  const id = c?.id ?? state.convId;
-  const current = id === state.convId;
-  const title = c?.title ?? state.title;
-  const choice = await chooseDialog(`「${title}」`, [
-    current && state.materialId && { label: "❐ 查看附上的资料", value: "material" },
-    { label: "✎ 重命名", value: "rename" },
-    { label: "删除对话", value: "delete", class: "btn-danger" },
-    { label: "取消", value: null },
-  ].filter(Boolean));
-  if (choice === "material") return openMaterial(state.materialId);
-  if (choice === "rename") {
-    const name = prompt("给这段对话起个名字", title)?.trim();
-    if (!name) return;
-    try {
-      await api(`/api/conversations/${id}`, jsonBody("PATCH", { title: name }));
-    } catch (err) {
-      return toast(err.message, 4000);
-    }
-    if (current) {
-      state.title = name;
-      setTopbar();
-    }
-    loadConversations();
-  } else if (choice === "delete") {
-    const convs = await api("/api/conversations").catch(() => []);
-    convList.items = convs.some((x) => x.id === id) ? convs : [...convs, { id, pending: 0 }];
-    await deleteConversations([id]);
-  }
-}
-
-// 只记录当前这段对话
-async function recordCurrent() {
-  const id = state.convId;
-  toast("正在整理这段对话…", 60000);
-  try {
-    const res = await api(`/api/conversations/${id}/record`, { method: "POST" });
-    toast(res.gaps.length ? `记下了 ${res.gaps.length} 项` : "这次没有提炼出 GAP", 3000);
-  } catch (err) {
-    return toast(err.message, 5000);
-  }
-  if (state.convId === id) await openConversation(id);
-  loadConversations();
-  refreshOverview();
+// 历史页按天显示，没有单独的对话列表了
+function loadConversations() {
+  if (currentPage === "history") loadHistory();
 }
 
 // ---------- 对话：附上的资料 ----------
@@ -512,32 +274,18 @@ async function attachMaterial(id, title, mode = null) {
   await useMaterial(id, title, mode);
 }
 
-// 把资料用进对话。新对话里：“我来问”先挂在页面上、和第一条消息一起存；“陪我聊”马上创建对话让 AI 开口
+// 把资料用进今天的会话：“我来问”挂上就行；“陪我聊”让 Iris 先开口
 async function useMaterial(id, title, mode) {
-  if (state.convId == null && mode === "ask") {
-    const m = await api(`/api/materials/${id}`).catch(() => ({ id, title, status: "ready" }));
-    state.draftMaterial = { id, title };
-    setLatestMaterial(id);
-    $("#welcome").classList.add("hidden");
-    $("#messages").replaceChildren(buildMaterialChip({ id: "draft", role: "material",
-      material: { id, title: m.title, status: m.status, progress: m.progress, mode: "ask" } }));
-    return toast(`已附上《${m.title}》，直接描述想问的地方就行`, 3500);
-  }
   let msg;
   try {
-    if (state.convId == null) {
-      const conv = await api("/api/conversations", jsonBody("POST", {
-        source: state.mode === "voice" ? "voice" : "chat", material_id: id, material_mode: mode }));
-      await openConversation(conv.id);
-      return startDiscussionWhenReady(id);
-    }
-    msg = await api(`/api/conversations/${state.convId}/materials`, jsonBody("POST", { material_id: id, mode }));
+    const convId = await ensureConversation();
+    msg = await api(`/api/conversations/${convId}/materials`, jsonBody("POST", { material_id: id, mode }));
   } catch (err) {
     return toast(err.message, 4000);
   }
   if (!document.querySelector(`#messages [data-msg-id="${msg.id}"]`)) {
     $("#messages").append(buildMaterialChip(msg));
-    scrollToBottom();
+    if (currentPage === "chat") scrollToBottom();
   }
   setLatestMaterial(msg.material.id);
   watchMaterialChips();
@@ -689,7 +437,6 @@ async function setImage(file) {
   state.image = await shrinkImage(file);
   $("#image-preview img").src = URL.createObjectURL(state.image);
   $("#image-preview").classList.remove("hidden");
-  $("#welcome").classList.add("hidden");
   updateActionBtn();
   $("#text-input").focus();
 }
@@ -757,12 +504,12 @@ function updateActionBtn() {
   btn.disabled = state.sending;
   btn.classList.toggle("send", send || state.sending);
   btn.textContent = state.sending ? "…" : send ? "↑" : "◉";
-  btn.title = state.sending ? "AI 正在回答" : send ? "发送" : "语音对话";
+  btn.title = state.sending ? "Iris 正在回答" : send ? "发送" : "回到 Iris";
 }
 $("#action-btn").addEventListener("click", () => {
   if (state.sending) return;
   if (composerHasContent()) $("#composer").requestSubmit();
-  else enterVoice();
+  else showPage("home");
 });
 
 // 语音输入：点一下开始说，再点一下发送。AI 听原声回答，照常用文字回复
@@ -950,6 +697,9 @@ function pcmContext() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
     pcm.ctx = new Ctx();
+    pcm.analyser = pcm.ctx.createAnalyser();
+    pcm.analyser.fftSize = 512;
+    pcm.analyser.connect(pcm.ctx.destination);
   }
   if (pcm.ctx.state === "suspended") pcm.ctx.resume().catch(() => {});
   return pcm.ctx;
@@ -971,7 +721,7 @@ function playPcm(b64, rate, turn) {
   }
   const src = ctx.createBufferSource();
   src.buffer = buffer;
-  src.connect(ctx.destination);
+  src.connect(pcm.analyser || ctx.destination);
   const at = Math.max(ctx.currentTime + 0.05, pcm.next);
   src.start(at);
   pcm.next = at + buffer.duration;
@@ -984,6 +734,13 @@ function playPcm(b64, rate, turn) {
 }
 
 const isIdle = () => !speech.playing && !speech.queue.length && !pcm.sources.size && !pcm.streaming;
+// Iris 正在说的音量（服务器合成的语音才有；设备自带朗读时 Iris 按节奏自己动）
+const pcmBuf = new Float32Array(512);
+function pcmLevel() {
+  if (!pcm.analyser || !pcm.sources.size) return 0;
+  pcm.analyser.getFloatTimeDomainData(pcmBuf);
+  return Math.min(1, Math.sqrt(pcmBuf.reduce((s, x) => s + x * x, 0) / pcmBuf.length) * 5);
+}
 function checkIdle() {
   if (isIdle()) speech.idleWaiters.splice(0).forEach((resolve) => resolve());
 }
@@ -1064,7 +821,7 @@ function replayMessage(m, rate = 1) {
 // ---------- 语音对话：发送一轮 ----------
 
 // “隐藏 AI 文字”只在语音对话里生效；回到打字后语音回复也显示文字
-const textHidden = () => state.mode === "voice" && $("#hide-text-toggle").checked;
+const textHidden = () => state.mode === "voice" && !state.captions;
 
 function renderVoicePending(reply) {
   if (!reply) return [h("span", { class: "muted" }, "AI 正在听你说…")];
@@ -1084,7 +841,6 @@ async function sendVoice(wav) {
     setVoiceBusy(false);
     return toast(err.message, 5000);
   }
-  $("#welcome").classList.add("hidden");
   const userEl = appendMessage({ role: "user", text: "", audio_url: URL.createObjectURL(wav) });
   const heard = h("div", { class: "muted" }, "识别中…");
   userEl.append(heard);
@@ -1111,13 +867,22 @@ async function sendVoice(wav) {
         heard.textContent = ev.text;
         heard.className = "";
         caption("you", ev.text);
+        Iris.say(ev.text); // 你说的词像墨滴一样落进去
+        if (state.reviewCard && !state.reviewRevealed) { // 答过了：卡片展开
+          state.reviewRevealed = true;
+          renderReviewCard();
+        }
       } else if (ev.type === "correction") {
         heard.replaceChildren(...renderCorrected(ev.text, ev.correction));
         caption("you", ...renderCorrected(ev.text, ev.correction));
+        (ev.correction?.edits || []).filter((e) => e.type === "error").forEach((e) => Iris.markError(e.original));
+      } else if (ev.type === "marker") {
+        handleMarker(ev, turn);
       } else if (ev.type === "sentence") {
         reply += (reply && !/[一-鿿]$/.test(reply) ? " " : "") + ev.text;
         aiEl.replaceChildren(...renderVoicePending(reply));
         captionAi(reply);
+        if (state.captions) Iris.rise(ev.text);
         if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
         if (nearBottom()) scrollToBottom();
       } else if (ev.type === "pcm") {
@@ -1127,8 +892,6 @@ async function sendVoice(wav) {
       } else if (ev.type === "done") {
         userEl.replaceWith(buildMessage(ev.user));
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: true }));
-        state.pending = true;
-        setTopbar();
       } else if (ev.type === "error") {
         throw new Error(ev.detail);
       }
@@ -1175,7 +938,6 @@ async function startDiscussion() {
   const convId = state.convId;
   const voiceMode = state.mode === "voice";
   const turn = ++speech.turn;
-  $("#welcome").classList.add("hidden");
   if (voiceMode) captionAi("");
   const aiEl = h("div", { class: "msg assistant" },
     ...(voiceMode ? renderVoicePending("") : [h("span", { class: "muted" }, "AI 在读资料，想想从哪儿聊起…")]));
@@ -1199,10 +961,13 @@ async function startDiscussion() {
         reply += ev.text;
         aiEl.replaceChildren(h("div", { class: "md" }, ...renderMarkdown(reply)));
         if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "marker") {
+        handleMarker(ev, turn);
       } else if (ev.type === "sentence") {
         reply += (reply && !/[一-鿿]$/.test(reply) ? " " : "") + ev.text;
         aiEl.replaceChildren(...renderVoicePending(reply));
         captionAi(reply);
+        if (state.captions) Iris.rise(ev.text);
         if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
         if (nearBottom()) scrollToBottom();
       } else if (ev.type === "pcm") {
@@ -1259,8 +1024,6 @@ function materialDialog(list) {
   });
 }
 
-$("#voice-mat-btn").addEventListener("click", () => showFileDialog());
-
 function markVoiceFailed(userEl, heard, wav) {
   userEl.classList.add("failed");
   heard.remove();
@@ -1272,107 +1035,177 @@ function markVoiceFailed(userEl, heard, wav) {
 
 function setVoiceBusy(on) {
   state.sending = on;
-  $("#mic-btn").disabled = on && !hf.on; // 免按键时 AI 想的时候也能点麦克风结束
   updateActionBtn();
   voiceVisual();
 }
 
-// 按键模式：点一下开始录，再点一下发送；AI 说话时点一下会打断它
-$("#mic-btn").addEventListener("click", async () => {
-  const btn = $("#mic-btn");
-  if (btn.disabled) return;
-  if ($("#hf-toggle").checked) return hf.on ? hfStop() : hfStart();
-  stopPlayback();
-  const wav = await toggleRecording(btn, "🎙", "", true);
-  voiceVisual();
-  if (wav) sendVoice(wav);
-});
+// ● 暂停 / 继续听（醒着时）；睡着时点它和点 Iris 一样是唤醒
+$("#mic-btn").addEventListener("click", () => (hf.on ? pauseMic() : wakeIris()));
 
-// ---------- 语音对话：全屏界面 ----------
+// ---------- 首页：Iris ----------
 
-// 进入语音对话是同一段对话换个界面：说的话照样记在对话里，退出后都在。新对话里第一次开口时才创建
-const voiceOpen = () => !$("#voice-screen").classList.contains("hidden");
+const voiceOpen = () => currentPage === "home";
 let voiceTimer;
 
-async function enterVoice() {
-  unlockAudio();
-  if (state.sending) return toast("等 AI 回答完再进入语音对话");
-  toggleAttachMenu(false);
-  if (recorder.btn === $("#composer-mic")) stopRecording(false);
-  stopPlayback();
+// 别处（资料页“陪我聊”）要进入语音：就是回到首页
+function enterVoice() {
+  showPage("home");
+}
+
+function enterHome() {
   state.mode = "voice";
-  if (state.convId != null) api(`/api/conversations/${state.convId}`, jsonBody("PATCH", { source: "voice" })).catch(() => null);
-  $("#vs-you").replaceChildren();
-  $("#vs-ai").replaceChildren();
-  $("#vs-mode-menu").classList.add("hidden");
-  $("#voice-screen").classList.remove("hidden");
-  document.body.classList.add("voice-on");
   clearInterval(voiceTimer);
-  voiceTimer = setInterval(voiceVisual, 150);
+  voiceTimer = setInterval(voiceVisual, 120);
+  applyCaptions();
+  if (state.awake && !hf.on) wakeIris(); // 从打字页回来：接着听
   voiceVisual();
 }
 
-// 只收起全屏界面（离开对话时用）；exitVoice 还会切回文字、刷新对话
+// 离开首页：麦克风、播放都停下（Iris 还算醒着，回来接着听）
 function closeVoiceScreen() {
   if (hf.on) hfStop();
-  if (recorder.btn === $("#mic-btn")) stopRecording(false);
   stopPlayback();
   clearInterval(voiceTimer);
-  $("#voice-screen").classList.add("hidden");
-  document.body.classList.remove("voice-on");
   state.mode = "chat";
 }
 
-async function exitVoice() {
-  closeVoiceScreen();
-  if (state.convId == null) return;
-  api(`/api/conversations/${state.convId}`, jsonBody("PATCH", { source: "chat" })).catch(() => null);
-  await openConversation(state.convId); // 语音回复在文字界面里照常显示文字
-  loadConversations();
+// 点一下 Iris：醒来，免按键对话，直接开口说
+async function wakeIris() {
+  unlockAudio();
+  state.awake = true;
+  try {
+    await ensureConversation();
+  } catch (err) {
+    return toast(err.message, 5000);
+  }
+  if (!hf.on) await hfStart();
+  if (!hf.on) state.awake = false; // 没拿到麦克风
+  voiceVisual();
 }
-$("#vs-end").addEventListener("click", exitVoice);
 
-// 中间的圆和下面一行字：在听、在想、在说
+function pauseMic() {
+  hfStop();
+  voiceVisual();
+}
+
+function sleepIris() {
+  state.awake = false;
+  if (hf.on) hfStop();
+  stopPlayback();
+  voiceVisual();
+}
+
+// Iris 的样子和下面一行字：沉睡、醒着、在听、在想、在说、整理中
 function voiceVisual() {
   if (!voiceOpen()) return;
+  const capturing = hf.on && hf.state === "capturing";
+  let mode, text;
+  if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
+  else if (!state.awake) [mode, text] = ["sleep", "点一下 Iris 开始聊"];
+  else if (capturing) [mode, text] = ["listening", "在听你说"];
+  else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
+  else if (!isIdle()) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
+  else if (hf.on) [mode, text] = ["awake", "直接说就行"];
+  else [mode, text] = ["awake", "麦克风已暂停 · 点 ● 继续"];
+  Iris.setMode(mode);
+  Iris.dim(state.awake && !hf.on);
+  if (mode === "speaking") Iris.level(pcmLevel());
+  else if (mode !== "listening") Iris.level(0);
+  $("#home-status").textContent = text;
   const mic = $("#mic-btn");
-  const recording = recorder.btn === mic || (hf.on && hf.state === "capturing");
-  let st, text;
-  if (recording) [st, text] = ["listening", hf.on ? "你在说…" : "在听… 说完点一下麦克风发送"];
-  else if (state.sending) [st, text] = ["thinking", "AI 在想…"];
-  else if (!isIdle()) [st, text] = ["speaking", hf.on ? "AI 在说 · 直接开口可以打断" : "AI 在说 · 点麦克风可以打断"];
-  else if (hf.on) [st, text] = ["ready", "在听，直接说就行"];
-  else [st, text] = ["idle", $("#hf-toggle").checked ? "点麦克风，开始免按键对话" : "点一下麦克风开始说话"];
-  $("#vs-orb").className = `orb ${st}`;
-  $("#voice-status").textContent = text;
-  if (recorder.btn !== mic) mic.textContent = hf.on ? "■" : "🎙";
-  mic.classList.toggle("on", hf.on || recording);
+  mic.setAttribute("aria-pressed", String(state.awake && !hf.on));
+  mic.setAttribute("aria-label", hf.on ? "暂停麦克风" : "打开麦克风");
+  mic.classList.toggle("off", !hf.on);
+  document.body.classList.toggle("iris-awake", state.awake);
 }
 
-// 字幕：语音对话里显示你刚说的话（带改正）和 AI 正在说的话；隐藏 AI 文字时只提示在说
+// 字幕：默认不显示（练听力），点一下屏幕或 Iris 切换；设置里可以改默认
+function applyCaptions() {
+  $("#vs-captions").classList.toggle("hidden", !state.captions);
+}
+function toggleCaptions() {
+  state.captions = !state.captions;
+  applyCaptions();
+  captionAi(state.lastReply);
+  toast(state.captions ? "字幕已打开" : "字幕已关闭，只听", 1500);
+}
+$("#home").addEventListener("click", (e) => {
+  if (e.target.closest(".home-controls, .sheet, #review-float, .home-top, .iris-hit")) return;
+  if (state.awake) toggleCaptions();
+});
 function caption(who, ...nodes) {
   $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes);
 }
 function captionAi(reply) {
   state.lastReply = reply;
-  if (!reply) return caption("ai");
-  caption("ai", textHidden() ? h("span", { class: "muted" }, "🔊 AI 在说（字幕已隐藏，点下面的 💬 显示）") : reply);
+  caption("ai", ...(reply ? [reply] : []));
 }
 
-// 左上角的模式选择：免按键、隐藏 AI 文字
-$("#vs-mode-btn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  $("#vs-mode-menu").classList.toggle("hidden");
-});
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("#vs-mode-menu, #vs-mode-btn")) $("#vs-mode-menu").classList.add("hidden");
-});
-$("#vs-captions-btn").addEventListener("click", () => {
-  const box = $("#hide-text-toggle");
-  box.checked = !box.checked;
-  box.dispatchEvent(new Event("change"));
-  toast(box.checked ? "已隐藏 AI 文字，练听力" : "已显示 AI 文字");
-});
+$("#kbd-btn").addEventListener("click", () => showPage("chat"));
+
+// 结束：确认后后台整理，Iris 把说错的词沉到底，回到沉睡
+$("#end-btn").addEventListener("click", () => $("#end-sheet").classList.remove("hidden"));
+$("#end-no").addEventListener("click", () => $("#end-sheet").classList.add("hidden"));
+$("#end-yes").addEventListener("click", endToday);
+async function endToday() {
+  $("#end-sheet").classList.add("hidden");
+  sleepIris();
+  state.reviewCard = null;
+  renderReviewCard();
+  state.organizing = true;
+  voiceVisual();
+  try {
+    await api(`/api/conversations/${await ensureConversation()}/end`, { method: "POST" });
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+  setTimeout(() => {
+    state.organizing = false;
+    voiceVisual();
+  }, 5200);
+}
+
+// Iris 回复里的暗号：[确认结束?] 弹出确认；[复习:编号] 浮出卡片；[播放:编号] 播放原音
+function handleMarker(ev, turn) {
+  if (ev.kind === "confirm_end") $("#end-sheet").classList.remove("hidden");
+  else if (ev.kind === "review") showReviewCard(ev.gap_id);
+  else if (ev.kind === "play") playGapAudio(ev.gap_id, turn);
+}
+
+async function showReviewCard(id) {
+  const card = await api(`/api/gaps/${id}/card`).catch(() => null);
+  if (!card) return;
+  state.reviewCard = card;
+  state.reviewRevealed = false;
+  renderReviewCard();
+}
+
+// 答之前只露类别和线索，答完展开；点一下打开 GAP 详情
+function renderReviewCard() {
+  const c = state.reviewCard;
+  const box = $("#review-float");
+  if (!c) return box.classList.add("hidden");
+  const open = state.reviewRevealed;
+  box.replaceChildren(h("button", { class: "rc", type: "button", title: "打开详情", onclick: () => openGapDetail(c.unit) },
+    h("div", { class: "rc-tag" }, `${c.category} · ${c.label}`),
+    h("div", { class: "rc-clue" }, c.clue),
+    open && h("div", { class: "rc-answer" }, c.unit + (c.sense ? `（${c.sense}）` : "")),
+    open && c.answer && h("div", { class: "rc-note" }, c.answer),
+    open && c.my_words && h("div", { class: "rc-note" }, `当时你说：${c.my_words}`)));
+  box.classList.remove("hidden");
+}
+
+async function playGapAudio(id, turn) {
+  const card = await api(`/api/gaps/${id}/card`).catch(() => null);
+  if (card?.audio_url) enqueueSpeech({ url: card.audio_url }, turn);
+}
+
+function openGapDetail(unit) {
+  $("#gap-search").value = unit;
+  $("#gap-status").value = "";
+  $("#gap-category").value = "";
+  showPage("gaps");
+}
 
 // ---------- 语音对话：免按键模式 ----------
 
@@ -1381,7 +1214,6 @@ const SILENCE_MS = 1000;
 const hf = { on: false, state: "off", floor: 0.01, preroll: [], chunks: [], speechStart: 0, voiceAt: 0, loud: 0 };
 // 免按键的状态显示在全屏语音界面中间（voiceVisual）；麦克风按钮在开着时显示 ■，点一下结束
 function hfUpdateButton() {
-  $("#mic-btn").disabled = false;
   voiceVisual();
 }
 
@@ -1435,6 +1267,7 @@ function hfFrame(data) {
     }
   } else if (hf.state === "capturing") {
     hf.chunks.push(data);
+    Iris.level(Math.min(1, rms * 14));
     if (rms > threshold) hf.voiceAt = now;
     if (now - hf.voiceAt > SILENCE_MS || now - hf.speechStart > 60000) hfFinish();
   } else if (hf.state === "speaking") {
@@ -1461,27 +1294,6 @@ function hfFinish() {
   sendVoice(encodeWav(downsample(samples, recorder.ctx.sampleRate, 16000), 16000));
 }
 
-$("#hf-toggle").addEventListener("change", (e) => {
-  try { localStorage.setItem("handsFree", e.target.checked ? "1" : ""); } catch {}
-  if (!e.target.checked && hf.on) hfStop();
-  if (e.target.checked) toast("免按键：点一下麦克风开始，之后直接说话即可。\n外放时 AI 的声音可能被当成你在说话，建议戴耳机。", 5000);
-  hfUpdateButton();
-});
-
-$("#hide-text-toggle").addEventListener("change", (e) => {
-  try { localStorage.setItem("showVoiceText", e.target.checked ? "" : "1"); } catch {}
-  if (voiceOpen()) captionAi(state.lastReply);
-  if (state.convId != null) openConversation(state.convId);
-});
-
-(function restoreVoiceOptions() {
-  try {
-    $("#hf-toggle").checked = localStorage.getItem("handsFree") === "1";
-    $("#hide-text-toggle").checked = localStorage.getItem("showVoiceText") !== "1";
-  } catch {}
-  if ($("#hf-toggle").checked) hfUpdateButton();
-})();
-
 // ---------- 语音对话：AI 回复的听力按钮 ----------
 
 const revealed = new Set(); // 本次打开后点过“显示文字”的消息
@@ -1493,100 +1305,15 @@ function renderSpokenReply(m, el) {
   const reveal = h("button", {
     onclick: () => { revealed.add(m.id); textBox.classList.remove("hidden"); reveal.remove(); },
   }, "显示文字");
-  const misheard = h("button", {
-    class: m.misheard ? "on" : null,
-    title: m.recorded ? "这段已经记录过，标记后会直接记成“听不出”的 GAP" : "点“记录”时，这句会被整理成“听不出”的 GAP",
-    onclick: async () => {
-      let res;
-      try {
-        res = await api(`/api/messages/${m.id}/misheard`, jsonBody("POST", { value: !m.misheard }));
-        m.misheard = res.misheard;
-      } catch (err) {
-        return toast(err.message, 4000);
-      }
-      misheard.classList.toggle("on", m.misheard);
-      misheard.textContent = m.misheard ? "✓ 没听懂" : "没听懂";
-      if (res.recorded?.length) toast("已记成“听不出”的 GAP");
-      else if (m.misheard) toast("已标记，点“记录”时会整理成听力 GAP");
-      else if (m.recorded) toast("已取消标记；已经记下的 GAP 可以在 GAP 页删除");
-    },
-  }, m.misheard ? "✓ 没听懂" : "没听懂");
   el.append(...[
     hidden && h("div", { class: "muted" }, "🔊 语音回复"),
     textBox,
     h("div", { class: "voice-actions" },
       h("button", { onclick: () => replayMessage(m, 1) }, "重播"),
       h("button", { onclick: () => replayMessage(m, 0.75) }, "慢速"),
-      hidden && reveal,
-      misheard),
+      hidden && reveal),
   ].filter(Boolean));
 }
-
-// ---------- 记录 ----------
-
-// 总的“记录”：一次整理所有还有未记录内容的对话（包括以前记录过、后来又接着聊的）
-let recordPoll;
-
-function updateRecordAllButton(pending, job) {
-  const btn = $("#record-all-btn");
-  if (job?.running) {
-    btn.disabled = true;
-    btn.textContent = `整理中 ${job.done}/${job.total}…`;
-    return;
-  }
-  btn.disabled = !pending?.conversations;
-  btn.textContent = pending?.conversations ? `📌 记录全部（${pending.conversations} 段对话）` : "📌 都记录好了";
-}
-
-async function refreshPendingRecord() {
-  const res = await api("/api/record/pending").catch(() => null);
-  if (!res) return;
-  updateRecordAllButton(res, res.job);
-  if (res.job.running) pollRecordAll();
-}
-
-function pollRecordAll() {
-  clearTimeout(recordPoll);
-  recordPoll = setTimeout(async () => {
-    const job = await api("/api/record/status").catch(() => null);
-    if (!job) return pollRecordAll();
-    if (job.running) {
-      updateRecordAllButton(null, job);
-      return pollRecordAll();
-    }
-    showRecordSummary(job);
-    loadConversations();
-    refreshOverview();
-    if (state.convId != null && currentPage === "chat") openConversation(state.convId); // 正在看的对话也刷新出记录卡片
-  }, 1500);
-}
-
-function showRecordSummary(job) {
-  const s = job.summary || {};
-  const parts = [["new", "新增"], ["observing", "观察中"], ["upgraded", "升级"], ["again", "再次遇到"], ["merged", "补充"],
-    ["reviewed", "对话中复习"]]
-    .filter(([k]) => s[k]).map(([k, name]) => `${name} ${s[k]} 项`);
-  const text = `✅ 整理了 ${job.total} 段对话：${parts.length ? parts.join(" · ") : "没有发现新的 GAP"}`
-    + (job.delete_after ? `；删除了 ${job.deleted} 段` : "");
-  const failed = job.failed.length
-    ? `；${job.failed.length} 段整理失败${job.delete_after ? "，没有删除" : ""}，可以再点一次「记录」重试` : "";
-  $("#record-all-result").replaceChildren(h("div", { class: "notice" },
-    h("span", {}, text + failed),
-    parts.length ? h("button", { onclick: () => showTab("gaps") }, "去 GAP 页看") : null,
-    h("button", { class: "ghost", onclick: () => $("#record-all-result").replaceChildren() }, "✕")));
-  toast(text, 4000);
-}
-
-$("#record-all-btn").addEventListener("click", async () => {
-  try {
-    $("#record-all-result").replaceChildren();
-    const job = await api("/api/record/all", { method: "POST" });
-    updateRecordAllButton(null, job);
-    pollRecordAll(); // 很快就整理完时，下一次查询会直接拿到结果并显示汇总
-  } catch (err) {
-    toast(err.message, 5000);
-  }
-});
 
 // ---------- GAP 渲染（列表与复习共用） ----------
 
@@ -1640,8 +1367,7 @@ function renderGapHead(g) {
   return [
     h("span", { class: "anchor" }, g.unit.display),
     g.unit.sense && h("span", { class: "muted" }, `（${g.unit.sense}）`),
-    h("span", { class: "tag" }, g.gap_type),
-    ...g.skills.map((s) => h("span", { class: "tag" }, s)),
+    h("span", { class: "tag" }, `${g.category} · ${g.label}`),
     g.status !== "active" && h("span", { class: "tag" }, STATUS_NAMES[g.status]),
     g.encounters.length > 1 && h("span", { class: "tag" }, `遇到 ${g.encounters.length} 次`),
     g.unit.possible_dup_of && h("span", { class: "tag warn" }, "可能重复"),
@@ -1653,7 +1379,9 @@ function renderGapHead(g) {
 const GAP_TYPES = ["看不懂", "不会用", "说错写错", "听不出", "分不清"];
 const SKILLS = ["读", "听", "说", "写"];
 const UNIT_TYPE_NAMES = { word: "单词", chunk: "词块", expression: "表达", grammar: "语法", pronunciation: "发音" };
-const MODE_NAMES = { self: "自评", text: "打字", voice: "语音", manual: "手动", chat: "对话中" };
+const MODE_NAMES = { self: "自评", text: "打字", voice: "语音", manual: "手动", chat: "聊天中", drill: "考考我" };
+const CATEGORIES = ["单词", "表达", "语法", "发音", "听力", "语用"];
+const LABELS = ["不懂", "说不出", "说错", "不地道", "分不清"];
 const gapState = { all: [], open: new Set() }; // open：展开着的 GAP，刷新后保持展开
 
 const unitLabel = (u) => (u.sense ? `${u.display}（${u.sense}）` : u.display);
@@ -1688,9 +1416,9 @@ async function loadGaps() {
 
 function renderGaps() {
   const status = $("#gap-status").value;
-  const skill = $("#gap-skill").value;
+  const category = $("#gap-category").value;
   const q = $("#gap-search").value.trim().toLowerCase();
-  const base = gapState.all.filter((g) => (!skill || g.skills.includes(skill)) && matchesSearch(g, q));
+  const base = gapState.all.filter((g) => (!category || g.category === category) && matchesSearch(g, q));
   for (const opt of $("#gap-status").options) {
     opt.textContent = `${opt.dataset.label} (${base.filter((g) => gapInFilter(g, opt.value)).length})`;
   }
@@ -1702,11 +1430,12 @@ function renderGaps() {
   const box = $("#gap-list");
   box.replaceChildren(...[...groups.values()].sort(SORTERS[$("#gap-sort").value]).map(renderUnitGroup));
   if (!groups.size) {
-    box.append(h("div", { class: "empty" }, gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。在对话里提问或聊天，然后点右上角的「📌 记录」。"));
+    box.append(h("div", { class: "empty" }, gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。和 Iris 聊完点「结束」，整理好的会出现在这里。"));
   }
 }
 $("#gap-search").addEventListener("input", renderGaps);
-["#gap-status", "#gap-skill", "#gap-sort"].forEach((sel) => $(sel).addEventListener("change", renderGaps));
+["#gap-status", "#gap-category", "#gap-sort"].forEach((sel) => $(sel).addEventListener("change", renderGaps));
+$("#gap-export-btn").addEventListener("click", () => showPage("export"));
 
 function renderUnitGroup({ unit, gaps }) {
   const tools = h("div", { class: "unit-tools hidden" });
@@ -1800,11 +1529,10 @@ function renderGapItem(g) {
   };
   return h("div", { class: "gap-item" },
     h("div", { class: "head", onclick: toggle },
-      h("span", { class: "tag" }, g.gap_type),
-      ...g.skills.map((s) => h("span", { class: "tag" }, s)),
+      h("span", { class: "tag" }, `${g.category} · ${g.label}`),
       h("span", { class: `tag status-${g.status}` }, STATUS_NAMES[g.status]),
       g.encounters.length > 1 && h("span", { class: "tag" }, `遇到 ${g.encounters.length} 次`),
-      g.status === "active" && h("span", { class: "muted" }, `${g.streak}/${g.solve_streak} · ${describeDue(g)}复习`)),
+      g.status === "active" && h("span", { class: "muted" }, `${describeDue(g)}复习`)),
     h("div", { class: "question", onclick: toggle }, g.recall_question),
     detail);
 }
@@ -1816,8 +1544,9 @@ function renderGapDetail(g) {
     solved: ["重新学习", "active"],
   }[g.status];
   const editArea = h("div");
+  const stable = g.stability ? `记得住约 ${g.stability < 1 ? "不到 1" : Math.round(g.stability)} 天 · ` : "";
   const progress = g.status === "active"
-    ? `连续答对 ${g.streak}/${g.solve_streak} · 下次复习：${describeDue(g)} · 程度：${g.mastery}`
+    ? `${stable}下次复习：${describeDue(g)} · 程度：${g.mastery}`
     : `程度：${g.mastery}`;
   return [
     h("div", { class: "core" }, g.answer),
@@ -1835,7 +1564,8 @@ function renderGapDetail(g) {
 function describeReview(r) {
   if (r.verdict === "solved") return "标为已解决";
   if (r.mode === "self") return r.verdict === "pass" ? "想起来了" : "没想起来";
-  if (r.mode === "chat") return { pass: "✅ 自己用对了", used: "📝 自己用对了（还没到期，只记一笔）", fail: "❌ 又没用对" }[r.verdict] || r.verdict;
+  if (r.mode === "chat") return { pass: "✅ 自己用对了", used: "📝 自己用对了", fail: "❌ 又没用对" }[r.verdict] || r.verdict;
+  if (r.mode === "drill") return { pass: "✅ 直接答对", partial: "🟡 提示后答对", fail: "❌ 没答对" }[r.verdict] || r.verdict;
   return VERDICTS[r.verdict] || r.verdict;
 }
 
@@ -1847,40 +1577,32 @@ function renderReviewHistory(reviews) {
       describeReview(r),
       r.disputed && h("span", { class: "muted" }, "（纠正过 AI）"),
       r.answer_text && h("span", { class: "muted" }, `　“${r.answer_text}”`),
-      r.mode === "chat" && r.conversation_id && h("button", { class: "ghost small-link",
+      ["chat", "drill"].includes(r.mode) && r.conversation_id && h("button", { class: "ghost small-link",
         onclick: () => openConversationFromGap(r.conversation_id) }, "查看对话 ›"))));
 }
 
 function renderGapEditor(g, area) {
   const question = h("textarea", { class: "answer-input", rows: "2" }, g.recall_question);
   const answer = h("textarea", { class: "answer-input", rows: "3" }, g.answer);
-  const type = h("select", {}, ...GAP_TYPES.map((t) => h("option", { value: t, selected: t === g.gap_type ? "" : null }, t)));
-  const boxes = SKILLS.map((s) => h("input", { type: "checkbox", value: s, checked: g.skills.includes(s) ? "" : null }));
+  const category = h("select", {}, ...CATEGORIES.map((t) => h("option", { value: t, selected: t === g.category ? "" : null }, t)));
+  const label = h("select", {}, ...LABELS.map((t) => h("option", { value: t, selected: t === g.label ? "" : null }, t)));
   const save = async () => {
-    const checked = boxes.filter((b) => b.checked).map((b) => b.value);
-    // 第一项是主类别：原来的主类别仍勾选时保持在最前
-    const skills = [...g.skills.filter((s) => checked.includes(s)), ...checked.filter((s) => !g.skills.includes(s))];
-    if (!skills.length) return toast("至少选一个类别");
-    const merging = type.value !== g.gap_type && g.unit.gap_types.includes(type.value);
-    if (merging && !confirm(`这个单元已经有「${type.value}」卡片，改类型后两张会合成一张（复习进度取较慢的一边），继续？`)) return;
     let res;
     try {
       res = await api(`/api/gaps/${g.id}`, jsonBody("PATCH", {
-        recall_question: question.value, answer: answer.value, gap_type: type.value, skills,
+        recall_question: question.value, answer: answer.value, category: category.value, label: label.value,
       }));
     } catch (e) {
       return toast(e.message, 4000);
     }
-    toast(res.merged ? `已和原有的「${type.value}」卡片合并` : "已保存");
+    toast(res.merged ? "这个单元已经有同类的卡片，已经合成一张" : "已保存");
     gapState.open.add(res.id);
     loadGaps();
   };
   return h("div", { class: "editor" },
     h("div", { class: "label" }, "回忆问题（卡片正面）"), question,
     h("div", { class: "label" }, "答案（卡片背面）"), answer,
-    h("div", { class: "edit-row" },
-      h("label", {}, "类型 ", type),
-      ...SKILLS.map((s, i) => h("label", { class: "check" }, boxes[i], s))),
+    h("div", { class: "edit-row" }, h("label", {}, "类别 ", category), h("label", {}, "卡在哪 ", label)),
     h("div", { class: "actions" },
       h("button", { class: "primary", onclick: save }, "保存"),
       h("button", { onclick: () => area.replaceChildren() }, "取消")));
@@ -1893,14 +1615,13 @@ async function setGapStatus(g, status) {
 }
 
 async function deleteGap(g) {
-  if (!confirm(`删除「${g.unit.display}（${g.gap_type}）」及其所有遭遇记录？`)) return;
+  if (!confirm(`删除「${g.unit.display}（${g.category} · ${g.label}）」及其所有遭遇记录？`)) return;
   await api(`/api/gaps/${g.id}`, { method: "DELETE" });
   gapState.open.delete(g.id);
   loadGaps();
 }
 
 function openConversationFromGap(convId) {
-  showTab("learn");
   openConversation(convId);
 }
 
@@ -2221,7 +1942,6 @@ async function sendText(text, image = null, audio = null, { check = true } = {})
     setSending(false);
     return toast(err.message, 5000);
   }
-  $("#welcome").classList.add("hidden");
   let userEl = appendMessage({ role: "user", text, image_url: image ? URL.createObjectURL(image) : null,
     audio_url: audio ? URL.createObjectURL(audio) : null });
   let saved = null; // 服务器存好的这条消息
@@ -2350,33 +2070,13 @@ $("#sel-bar").addEventListener("click", (e) => {
   }
 });
 
-// ---------- 对话：记录卡片 ----------
-
-function renderRecordCard(b) {
-  return h("div", { class: "record-card" },
-    h("div", { class: "record-title" }, `📌 已记录 · ${fmtDate(b.created_at).slice(5)}`),
-    b.results.length
-      ? b.results.map((g) => h("button", { class: "record-item", onclick: () => openGapFromRecord(g) }, describeResult(g)))
-      : h("div", { class: "muted" }, "这次没有提炼出 GAP"),
-    b.undoable && h("button", { class: "ghost small-link", onclick: () => undoRecord(b) }, "撤销本次记录"));
-}
+// ---------- 记录过的 GAP：从资料页、历史里跳过去 ----------
 
 function openGapFromRecord(g) {
   $("#gap-search").value = g.unit;
   $("#gap-status").value = "";
   gapState.open.add(g.gap_id);
   showTab("gaps");
-}
-
-async function undoRecord(b) {
-  if (!confirm("撤销本次记录？\n\n本次新增的 GAP 会删除，被本次升级的恢复原状；这段消息变回“未记录”，可以继续聊完再记。")) return;
-  try {
-    await api(`/api/record-batches/${b.id}/undo`, { method: "POST" });
-  } catch (err) {
-    return toast(err.message, 4000);
-  }
-  toast("已撤销本次记录");
-  await openConversation(state.convId);
 }
 
 // ---------- 登录 ----------
@@ -2389,17 +2089,177 @@ async function logout(allDevices) {
   await api(`/api/logout${allDevices ? "?all_devices=true" : ""}`, { method: "POST" }).catch(() => null);
   location.href = "/login";
 }
-$("#logout-btn").addEventListener("click", () => logout(false));
-$("#logout-all-btn").addEventListener("click", () => logout(true));
+
+// ---------- 库状态：日历 ----------
+
+const cal = { month: null };
+const DAY_DOT = { done: "done", pending: "pending", failed: "pending", running: "running" };
+
+function describeDay(d) {
+  if (d.status === "running") return "正在整理…";
+  if (d.status === "failed") return `整理失败${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  if (d.status === "pending") return `还有 ${d.pending} 条消息没整理${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  return d.gaps ? `已入库 ${d.gaps} 个 GAP` : "已整理，这天没有新的 GAP";
+}
+
+async function loadLibrary(month = cal.month) {
+  const res = await api(`/api/library/calendar${month ? `?month=${month}` : ""}`).catch((err) => toast(err.message, 4000));
+  if (!res) return;
+  cal.month = res.month;
+  const [y, m] = res.month.split("-").map(Number);
+  $("#cal-title").textContent = `${y} 年 ${m} 月`;
+  const byDay = new Map(res.days.map((d) => [d.day, d]));
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // 周一开头
+  const cells = ["一", "二", "三", "四", "五", "六", "日"].map((w) => h("div", { class: "cal-w" }, w));
+  for (let i = 0; i < lead; i++) cells.push(h("div", { class: "cal-cell blank" }));
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const key = `${res.month}-${String(d).padStart(2, "0")}`;
+    const info = byDay.get(key);
+    cells.push(h("button", {
+      type: "button", class: `cal-cell ${info ? DAY_DOT[info.status] : ""}${key === res.today ? " today" : ""}`,
+      disabled: info ? null : "", title: info ? describeDay(info) : null, onclick: () => info && showDayInfo(info),
+    }, h("span", { class: "cal-d" }, d), info && h("span", { class: "cal-n" }, info.status === "running" ? "…" : info.gaps)));
+  }
+  $("#calendar").replaceChildren(...cells);
+  $("#cal-detail").replaceChildren();
+}
+
+function shiftMonth(delta) {
+  const [y, m] = cal.month.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  loadLibrary(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+}
+$("#cal-prev").addEventListener("click", () => shiftMonth(-1));
+$("#cal-next").addEventListener("click", () => shiftMonth(1));
+
+function showDayInfo(d) {
+  const red = d.status === "pending" || d.status === "failed";
+  $("#cal-detail").replaceChildren(h("div", { class: "card day-card" },
+    h("b", {}, d.title), h("div", { class: "muted" }, describeDay(d)),
+    d.error && h("div", { class: "muted" }, `原因：${d.error}`),
+    h("div", { class: "actions" },
+      red && h("button", { class: "primary", onclick: () => retryDay(d) }, d.status === "failed" ? "重新整理" : "现在整理"),
+      h("button", { onclick: () => openDay(d.conversation_id) }, "查看这天的对话"),
+      d.gaps > 0 && h("button", { onclick: () => showPage("gaps") }, "去 GAP 库"))));
+}
+
+async function retryDay(d) {
+  try {
+    await api(`/api/days/${d.day}/organize`, { method: "POST" });
+  } catch (err) {
+    return toast(err.message, 4000);
+  }
+  toast("开始整理，好了日历会变绿");
+  for (const wait of [1500, 5000, 15000]) setTimeout(() => currentPage === "library" && loadLibrary(), wait);
+  loadLibrary();
+}
+
+// ---------- 历史：按天 ----------
+
+async function loadHistory() {
+  $("#day-view").classList.add("hidden");
+  $("#day-list").classList.remove("hidden");
+  const days = await api("/api/days").catch((err) => toast(err.message, 4000));
+  if (!days) return;
+  $("#day-list").replaceChildren(...days.map((d) => h("li", { onclick: () => openDay(d.conversation_id) },
+    h("div", {}, h("span", { class: `cal-dot ${DAY_DOT[d.status]}` }), ` ${d.title}${d.day === state.day ? "（今天）" : ""}`),
+    h("div", { class: "sub" }, describeDay(d)))));
+  if (!days.length) $("#day-list").append(h("div", { class: "empty" }, "还没聊过。回到 Iris，点一下她就能开始。"));
+}
+
+// 往天的会话只能查看；今天的回到打字页
+async function openDay(convId) {
+  if (convId === state.convId) return showPage("chat");
+  if (currentPage !== "history") showPage("history");
+  const conv = await api(`/api/conversations/${convId}`).catch((err) => toast(err.message, 4000));
+  if (!conv) return;
+  $("#day-list").classList.add("hidden");
+  const view = $("#day-view");
+  view.classList.remove("hidden");
+  view.replaceChildren(
+    h("div", { class: "page-row" }, h("button", { class: "ghost", onclick: loadHistory }, "‹ 返回"),
+      h("b", {}, conv.title), h("span", { class: "muted" }, "往天的对话只能查看")),
+    h("div", { class: "day-messages" },
+      ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
+}
+
+// ---------- 设置：长期记忆、字幕、账号 ----------
+
+const VERSION_SOURCES = { user: "我改的", ai: "Iris 整理时更新", restore: "退回" };
+
+async function loadSettings() {
+  const mem = await api("/api/memory").catch((err) => toast(err.message, 4000));
+  if (!mem) return;
+  const agent = h("textarea", { class: "mem-input", rows: "14", "aria-label": "Iris 的人设和教学原则" }, mem.agent);
+  const mine = h("textarea", { class: "mem-input", rows: "4", "aria-label": "关于我（我写的）",
+    placeholder: "比如：目标是明年出国交流；别纠正我的口音，除非影响理解" }, mem.profile_user);
+  const seen = h("textarea", { class: "mem-input", rows: "6", "aria-label": "关于我（Iris 观察到的）" }, mem.profile_ai);
+  const versions = h("div");
+  const save = (key, el, msg) => async () => {
+    try {
+      await api(`/api/memory/${key}`, jsonBody("PUT", { content: el.value }));
+      toast(msg);
+    } catch (err) {
+      toast(err.message, 4000);
+    }
+  };
+  const captions = h("input", { type: "checkbox", id: "captions-default", checked: state.captions ? "" : null,
+    onchange: (e) => {
+      state.captions = e.target.checked;
+      try { localStorage.setItem("captions", state.captions ? "1" : ""); } catch {}
+    } });
+  $("#settings").replaceChildren(
+    h("h3", {}, "Iris 的人设和教学原则"),
+    h("p", { class: "muted" }, "相当于 agent.md：每次对话 Iris 都会完整读到。改完点保存，下一句起生效。"),
+    agent,
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: save("agent", agent, "已保存") }, "保存"),
+      h("button", { onclick: () => { agent.value = mem.agent_default; toast("已换成默认内容，点保存才生效"); } }, "恢复默认"),
+      h("button", { onclick: () => showVersions("agent", versions) }, "历史版本")),
+    h("h3", {}, "关于我（我写的）"),
+    h("p", { class: "muted" }, "Iris 每次都会读到；整理时 AI 不会改动这部分。"),
+    mine,
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: save("profile_user", mine, "已保存") }, "保存")),
+    h("h3", {}, "关于我（Iris 观察到的）"),
+    h("p", { class: "muted" }, "每次结束、整理完自动更新，约 500 字。写得不对可以直接改。保留最近 30 版，可以退回。"),
+    seen,
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: save("profile_ai", seen, "已保存") }, "保存"),
+      h("button", { onclick: () => showVersions("profile_ai", versions) }, "历史版本")),
+    versions,
+    h("h3", {}, "语音"),
+    h("label", { class: "check", for: "captions-default" }, captions, " 默认显示字幕（Iris 说的话）。不显示时只听，练听力；点一下屏幕可以临时打开"),
+    state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
+      h("button", { onclick: () => logout(false) }, "退出登录"),
+      h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))],
+    h("p", { class: "muted small" }, `聊天模型：${state.status.model}`));
+}
+
+async function showVersions(key, box) {
+  const list = await api(`/api/memory/${key}/versions`).catch((err) => toast(err.message, 4000));
+  if (!list) return;
+  box.replaceChildren(h("div", { class: "card versions" },
+    h("b", {}, key === "agent" ? "人设的历史版本" : "画像的历史版本"),
+    ...list.map((v) => h("details", {},
+      h("summary", {}, `${v.created_at.slice(0, 16).replace("T", " ")} · ${VERSION_SOURCES[v.source] || v.source}`),
+      h("pre", { class: "ver-text" }, v.content || "（空）"),
+      h("button", { onclick: async () => {
+        await api(`/api/memory/versions/${v.id}/restore`, { method: "POST" }).catch((err) => toast(err.message, 4000));
+        toast("已退回到这一版");
+        loadSettings();
+      } }, "退回到这一版"))),
+    !list.length && h("div", { class: "muted" }, "还没有历史版本"),
+    h("button", { class: "ghost", onclick: () => box.replaceChildren() }, "收起")));
+}
 
 // ---------- 启动 ----------
 
 (async function init() {
   state.status = await api("/api/status");
   $("#mock-banner").classList.toggle("hidden", !state.status.mock);
-  $("#account-box").classList.toggle("hidden", !state.status.auth);
-  showPage("chat");
-  newConversation(); // 打开就是一个新对话，像 ChatGPT 一样
-  loadConversations();
-  refreshOverview();
+  try { state.captions = localStorage.getItem("captions") === "1"; } catch {}
+  Iris.mount($("#iris-stage"));
+  Iris.onTap(() => (state.awake && hf.on ? toggleCaptions() : wakeIris()));
+  await loadToday().catch((err) => toast(err.message, 5000));
+  showPage("home");
 })();

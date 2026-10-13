@@ -3,39 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#2f6fed">
+<meta name="theme-color" content="#0e0c12">
 <title>MindGap</title>
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
 
-<!-- 左侧栏：功能入口 + 对话记录。手机上从左边滑出，宽屏上常驻 -->
+<!-- 左侧栏：GAP 库、资料、库状态、历史、设置 -->
 <aside id="drawer">
   <div class="drawer-head">
-    <span class="brand">mind<b>g</b>ap</span>
+    <span class="brand"><img src="/static/icons/icon.svg" alt="" class="brand-mark">MindGap</span>
     <button id="drawer-close" class="ghost icon" title="收起">✕</button>
   </div>
   <nav class="drawer-nav">
-    <button id="nav-new" class="nav-item"><span class="nav-icon">✎</span>发起新对话</button>
-    <button data-page="search" class="nav-item"><span class="nav-icon">⌕</span>搜索对话</button>
-    <button data-page="gaps" class="nav-item"><span class="nav-icon">◎</span>GAP</button>
-    <button data-page="review" class="nav-item"><span class="nav-icon">↻</span>复习<span id="due-badge" class="count hidden"></span></button>
-    <button data-page="export" class="nav-item"><span class="nav-icon">▤</span>模板</button>
+    <button data-page="home" class="nav-item"><span class="nav-icon">◉</span>Iris</button>
+    <button data-page="gaps" class="nav-item"><span class="nav-icon">◎</span>GAP 库</button>
     <button data-page="materials" class="nav-item"><span class="nav-icon">❐</span>资料</button>
+    <button data-page="library" class="nav-item"><span class="nav-icon">▦</span>库状态</button>
+    <button data-page="history" class="nav-item"><span class="nav-icon">☷</span>历史</button>
+    <button data-page="settings" class="nav-item"><span class="nav-icon">⚙</span>设置</button>
   </nav>
-  <div class="drawer-label">对话记录</div>
-  <ul id="conv-list" class="drawer-convs"></ul>
-  <div class="drawer-foot">
-    <button id="record-all-btn" disabled>📌 记录</button>
-    <div id="record-all-result"></div>
-    <div id="account-box" class="account-box hidden">
-      <button id="logout-btn" class="ghost">退出登录</button>
-      <button id="logout-all-btn" class="ghost">退出所有设备</button>
-    </div>
-  </div>
 </aside>
 <div id="drawer-backdrop"></div>
+
+<!-- 首页：沉睡的 Iris。点一下她醒来，直接开口说话 -->
+<section id="home" class="hidden" aria-label="Iris">
+  <div class="home-top">
+    <button id="home-menu" class="ghost icon" type="button" aria-label="菜单">☰</button>
+    <span id="home-date"></span>
+  </div>
+  <div id="iris-stage"></div>
+  <div id="home-status" role="status"></div>
+  <div id="vs-captions">
+    <div id="vs-you" class="vs-line you"></div>
+    <div id="vs-ai" class="vs-line ai"></div>
+  </div>
+  <div id="review-float" class="hidden"></div>
+  <div class="home-controls">
+    <button id="kbd-btn" class="hctl" type="button" aria-label="打字或引用资料" title="打字、发图片、引用资料">⌨</button>
+    <button id="mic-btn" class="hctl mic" type="button" aria-pressed="false" aria-label="暂停麦克风">●</button>
+    <button id="end-btn" class="hctl end" type="button">结束</button>
+  </div>
+  <div id="end-sheet" class="sheet hidden">
+    <p>结束今天的对话，开始整理？<br><small>同一天点一下 Iris 还能接着聊</small></p>
+    <div class="sheet-row"><button id="end-no" type="button">继续聊</button><button id="end-yes" class="primary" type="button">结束</button></div>
+  </div>
+</section>
 
 <div id="main">
   <header id="topbar">
@@ -44,63 +62,47 @@
     <span id="top-actions"></span>
   </header>
 
-  <!-- 对话 -->
-  <section id="page-chat" class="page">
-    <div id="welcome" class="hidden">
-      <h1 class="welcome-title">今天想学点什么？</h1>
-      <p class="muted">截图、打字、说话、附上资料都可以混着用。你的英文有问题会直接标在原句上。</p>
-      <div id="welcome-chips" class="welcome-chips"></div>
-    </div>
+  <!-- 打字：今天的会话，文字、截图、语音输入、资料 -->
+  <section id="page-chat" class="page hidden">
     <div id="messages"></div>
     <form id="composer">
       <div id="attach-menu" class="card hidden">
         <button type="button" data-attach="image">🖼 图片<small>截图、照片，和这条消息一起发</small></button>
-        <button type="button" data-attach="file">📄 文件<small>从资料库选，或上传文本、PDF、Word、图片、音频、录屏</small></button>
+        <button type="button" data-attach="file">📄 资料<small>从资料库选，或上传文本、PDF、Word、图片、音频、录屏</small></button>
       </div>
       <div id="image-preview" class="hidden"><img alt=""><button type="button" id="image-clear">×</button></div>
       <div class="composer-box">
-        <button type="button" id="attach-btn" class="cbtn" title="添加图片或文件">＋</button>
+        <button type="button" id="attach-btn" class="cbtn" title="添加图片或资料">＋</button>
         <input type="file" id="image-input" accept="image/*" hidden>
         <input type="file" id="mat-file-input" accept=".txt,.md,.srt,.vtt,.pdf,.docx,.doc,image/*,audio/*,video/*" multiple hidden>
-        <textarea id="text-input" rows="1" placeholder="打字提问或聊天"></textarea>
+        <textarea id="text-input" rows="1" placeholder="打字和 Iris 聊"></textarea>
         <button type="button" id="composer-mic" class="cbtn" title="语音输入：点一下开始说，再点一下发送">🎙</button>
-        <button type="button" id="action-btn" class="cbtn action" title="语音对话">◉</button>
+        <button type="button" id="action-btn" class="cbtn action" title="回到 Iris">◉</button>
       </div>
     </form>
-  </section>
-
-  <!-- 搜索对话（可多选删除） -->
-  <section id="page-search" class="page hidden">
-    <div class="filters"><input id="conv-search" type="search" placeholder="搜索对话（标题或内容）"></div>
-    <div class="page-row">
-      <button id="conv-select-btn" class="ghost">选择</button>
-      <div id="conv-select-bar" class="hidden">
-        <button id="conv-select-all">全选</button>
-        <span id="conv-select-count" class="muted"></span>
-        <button id="conv-select-cancel" class="ghost">取消</button>
-      </div>
-    </div>
-    <ul id="search-list" class="list"></ul>
-    <div id="conv-delete-bar" class="hidden"><button id="conv-delete-btn" class="btn-danger" disabled>删除</button></div>
   </section>
 
   <!-- 学习资料 -->
   <section id="page-materials" class="page hidden">
     <div id="mat-list-view">
       <div class="page-row"><button id="mat-new-btn" class="primary">＋ 新建资料</button></div>
-      <p class="muted">课程的文稿、字幕、录音，或者文章、小说、报纸照片，都可以交给 AI 先读一遍。之后可以让它陪你用英语聊这份资料，也可以边看边问。</p>
+      <p class="muted">文章、小说、报纸照片、课程录音，都可以交给 Iris 先读一遍。之后可以让她陪你用英语聊这份资料，也可以边看边问。</p>
       <div id="mat-form"></div>
       <ul id="mat-list" class="list"></ul>
     </div>
     <div id="mat-detail-view" class="hidden"></div>
   </section>
 
-  <!-- GAP 列表 -->
+  <!-- GAP 库 -->
   <section id="page-gaps" class="page hidden">
     <div class="filters">
-      <input id="gap-search" type="search" placeholder="搜索单元、原句、情景、我的原话">
+      <input id="gap-search" type="search" placeholder="搜索单词、表达、原句、我的原话">
     </div>
     <div class="filters">
+      <select id="gap-category">
+        <option value="">全部类别</option>
+        <option>单词</option><option>表达</option><option>语法</option><option>发音</option><option>听力</option><option>语用</option>
+      </select>
       <select id="gap-status">
         <option value="active" data-label="学习中">学习中</option>
         <option value="observing" data-label="观察中">观察中</option>
@@ -108,23 +110,40 @@
         <option value="ignored" data-label="已忽略">已忽略</option>
         <option value="" data-label="全部">全部</option>
       </select>
-      <select id="gap-skill"><option value="">全部类别</option><option>读</option><option>听</option><option>说</option><option>写</option></select>
       <select id="gap-sort">
         <option value="recent">最近遇到</option>
         <option value="due">即将复习</option>
         <option value="count">遇到次数</option>
       </select>
+      <button id="gap-export-btn" type="button">导出</button>
     </div>
     <div id="gap-list"></div>
   </section>
 
-  <!-- 复习 -->
-  <section id="page-review" class="page hidden">
-    <p id="review-remaining" class="muted"></p>
-    <div id="review-card"></div>
+  <!-- 库状态：日历 -->
+  <section id="page-library" class="page hidden">
+    <div class="cal-head">
+      <button id="cal-prev" class="ghost icon" type="button" aria-label="上个月">‹</button>
+      <span id="cal-title"></span>
+      <button id="cal-next" class="ghost icon" type="button" aria-label="下个月">›</button>
+    </div>
+    <div id="calendar" class="calendar"></div>
+    <p class="muted cal-legend"><span class="cal-dot done"></span>已整理入库　<span class="cal-dot pending"></span>还没整理或整理失败（点一下重试）　<span class="cal-dot running"></span>整理中</p>
+    <div id="cal-detail"></div>
   </section>
 
-  <!-- 模板与导出 -->
+  <!-- 历史：按天 -->
+  <section id="page-history" class="page hidden">
+    <ul id="day-list" class="list"></ul>
+    <div id="day-view" class="hidden"></div>
+  </section>
+
+  <!-- 设置：长期记忆、字幕、账号 -->
+  <section id="page-settings" class="page hidden">
+    <div id="settings"></div>
+  </section>
+
+  <!-- 模板与导出（从 GAP 库进来） -->
   <section id="page-export" class="page hidden">
     <div class="tpl-row">
       <select id="tpl-select"></select>
@@ -137,53 +156,31 @@
       <form id="export-filters" class="form">
         <label>开始日期<input type="date" name="start"></label>
         <label>结束日期<input type="date" name="end"></label>
-        <label>类别<select name="skill"><option value="">全部</option><option>读</option><option>听</option><option>说</option><option>写</option></select></label>
+        <label>类别<select name="category"><option value="">全部</option><option>单词</option><option>表达</option><option>语法</option><option>发音</option><option>听力</option><option>语用</option></select></label>
         <label>状态<select name="status"><option value="">全部</option><option value="active">学习中</option><option value="observing">观察中</option><option value="solved">已解决</option></select></label>
       </form>
     </details>
     <div class="export-actions">
-      <button data-export="copy" class="primary">复制（粘贴到 OneNote / Word）</button>
+      <button data-export="xlsx" class="primary">Excel（每个类别一张表）</button>
+      <button data-export="copy">复制（粘贴到 OneNote / Word）</button>
       <button data-export="html">网页</button>
       <button data-export="pdf">PDF</button>
       <button data-export="md">Markdown</button>
-      <button data-export="xlsx">Excel</button>
     </div>
     <p id="preview-info" class="muted"></p>
     <div id="preview" class="preview"></div>
   </section>
-</div>
 
-<!-- 语音对话：全屏。说的话照样记在当前对话里，退出后能看到 -->
-<div id="voice-screen" class="hidden">
-  <div class="vs-top">
-    <button id="vs-mode-btn" class="vs-mode" type="button">语音对话 <span class="caret">▾</span></button>
-    <div id="vs-mode-menu" class="card hidden">
-      <label class="vs-opt"><input type="checkbox" id="hf-toggle"><span><b>免按键</b><small>麦克风一直开着，说完停一下自动发送，AI 说话时开口可以打断。建议戴耳机</small></span></label>
-      <label class="vs-opt"><input type="checkbox" id="hide-text-toggle" checked><span><b>隐藏 AI 文字</b><small>只听不看，练听力；没听懂可以点“显示文字”</small></span></label>
-    </div>
-  </div>
-  <div class="vs-stage">
-    <div id="vs-orb" class="orb"><span></span></div>
-    <div id="voice-status" class="vs-status"></div>
-    <div id="vs-captions">
-      <div id="vs-you" class="vs-line you"></div>
-      <div id="vs-ai" class="vs-line ai"></div>
-    </div>
-  </div>
-  <div class="vs-controls">
-    <div class="vs-left">
-      <button id="voice-mat-btn" class="vs-side" type="button" title="附上或换一份资料，围绕它聊">❐<small>资料</small></button>
-      <button id="vs-captions-btn" class="vs-side" type="button" title="显示或隐藏 AI 的文字">💬<small>字幕</small></button>
-    </div>
-    <button id="mic-btn" class="vs-mic" type="button" title="点一下开始说，再点一下发送">🎙</button>
-    <div class="vs-right">
-      <button id="vs-end" class="vs-side vs-end" type="button" title="结束语音对话，回到文字">✕<small>结束</small></button>
-    </div>
-  </div>
+  <!-- 复习卡片页：已改成语音复习（说“考考我”），这里保留给以后可能的入口 -->
+  <section id="page-review" class="page hidden">
+    <p id="review-remaining" class="muted"></p>
+    <div id="review-card"></div>
+  </section>
 </div>
 
 <div id="toast" class="hidden"></div>
 <div id="sel-bar" class="hidden"><button type="button" data-act="ask">问这个</button><button type="button" data-act="read">🔊 朗读</button></div>
+<script src="/static/iris.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/templates.js"></script>
 <script src="/static/materials.js"></script>

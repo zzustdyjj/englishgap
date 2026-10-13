@@ -244,14 +244,11 @@ async function renderMaterialDetail() {
 
 // 从资料页开始：陪我聊直接进入全屏语音对话、AI 先开口；我来问打开文字对话，资料先挂上，发第一句时才创建对话
 async function startMaterialChat(id, mode, title) {
-  unlockAudio(); // 点按钮时先解锁声音，AI 开场白才能直接播出来
-  try {
-    newConversation();
-    if (mode === "discuss") await enterVoice();
-    await useMaterial(id, title, mode);
-  } catch (err) {
-    toast(err.message, 4000);
-  }
+  // 陪我聊：回到 Iris，她读过资料先开口；我来问：打字页里挂上资料，描述想问的地方
+  unlockAudio();
+  showPage(mode === "discuss" ? "home" : "chat");
+  if (mode === "discuss") await wakeIris();
+  await useMaterial(id, title, mode);
 }
 
 async function retryMaterial(id) {
