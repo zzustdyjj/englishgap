@@ -169,3 +169,74 @@ def test_edit_category_and_label():
     assert (out["category"], out["label"], out["gap_type"]) == ("语用", "不地道", "不会用")
     with SessionLocal() as db:
         assert db.get(Gap, out["id"]).skills == ["说"]
+
+
+# ---------- 第 2 阶段：长期记忆 ----------
+
+from app import memory  # noqa: E402
+from app.models import MemoryVersion  # noqa: E402
+
+
+def test_agent_defaults_and_is_editable_with_versions():
+    m = client.get("/api/memory").json()
+    assert m["agent"].startswith("# Iris") and m["agent_default"].startswith("# Iris")
+    client.put("/api/memory/agent", json={"content": "# Iris\n你叫 Iris，说话很简短。"})
+    client.put("/api/memory/agent", json={"content": "# Iris\n第二版"})
+    versions = client.get("/api/memory/agent/versions").json()
+    assert versions[0]["content"].endswith("第二版")
+    client.post(f"/api/memory/versions/{versions[1]['id']}/restore")
+    assert client.get("/api/memory").json()["agent"].endswith("说话很简短。")
+    assert client.put("/api/memory/nope", json={"content": "x"}).status_code == 404
+    client.put("/api/memory/agent", json={"content": memory.DEFAULT_AGENT})
+
+
+def test_memory_goes_into_iris_prompt(monkeypatch):
+    client.put("/api/memory/profile_user", json={"content": "目标：明年出国交流"})
+    seen = {}
+    real = llm.stream
+
+    def spy(msgs, model=None):
+        seen["system"] = msgs[0]["content"]
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "stream", spy)
+    cid = _fresh_today()
+    client.post(f"/api/conversations/{cid}/messages/stream", data={"text": "hi"})
+    assert "你是 Iris" in seen["system"] and "目标：明年出国交流" in seen["system"]
+    client.put("/api/memory/profile_user", json={"content": ""})
+
+
+def test_profile_updated_after_organize_and_keeps_30_versions():
+    cid = _fresh_today()
+    _say(cid, "I go to gym yesterday")
+    organize.start(cid, wait=True)
+    assert "演示数据" in client.get("/api/memory").json()["profile_ai"]
+    versions = client.get("/api/memory/profile_ai/versions").json()
+    assert versions[0]["source"] == "ai"
+    with SessionLocal() as db:
+        for i in range(40):
+            memory.save(db, "profile_ai", f"第 {i} 版", source="ai")
+        db.commit()
+        assert db.query(MemoryVersion).filter(MemoryVersion.key == "profile_ai").count() == 30
+
+
+def test_long_day_is_compacted_into_a_summary(monkeypatch):
+    monkeypatch.setattr(memory, "COMPACT_AT", 6)
+    monkeypatch.setattr(memory, "KEEP_RECENT", 4)
+    cid = _fresh_today()
+    for i in range(4):
+        _say(cid, f"sentence number {i}")
+    memory.compact(cid)
+    with SessionLocal() as db:
+        conv = db.get(Conversation, cid)
+        assert conv.summary and conv.summary_upto
+        assert len([m for m in memory.visible_messages(conv) if m.role != "material"]) == 4
+    seen = {}
+    real = llm.stream
+
+    def spy(msgs, model=None):
+        seen["msgs"] = msgs
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "stream", spy)
+    client.post(f"/api/conversations/{cid}/messages/stream", data={"text": "and now?"})
+    assert "今天早些时候聊过的（摘要）" in seen["msgs"][0]["content"]
+    assert len(seen["msgs"]) == 1 + 4 + 1  # 系统 + 最近 4 条原话 + 这一句

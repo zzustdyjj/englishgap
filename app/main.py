@@ -18,10 +18,10 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-from . import (auth, clips, config, correct, daily, extract, llm, manage, materials, organize, record_all, review, schedule,
-               taxonomy, templating, tts, voice, weave)
+from . import (auth, clips, config, correct, daily, extract, llm, manage, materials, memory, organize, record_all, review,
+               schedule, taxonomy, templating, tts, voice, weave)
 from .db import SessionLocal, get_db, init_db
-from .models import (Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Template,
+from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
 from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES)
@@ -661,9 +661,12 @@ def _generate_title(conv_id: int):
 
 
 def _schedule_title(conv: Conversation):
+    """每轮对话保存后：起标题；聊得太长时在后台把较早的部分压成摘要。"""
     # 演示模式不起标题（假数据没有意义，也让测试结果稳定）
     if not conv.auto_titled and not llm.is_mock():
         _pool.submit(_generate_title, conv.id)
+    if memory.needs_compact(conv):
+        _pool.submit(memory.compact, conv.id)
 
 
 def _set_title(conv: Conversation, text: str):
@@ -701,13 +704,18 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
     db = object_session(conv)
-    system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "") + _materials_context(conv)
+    system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
+              + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
+              + _materials_context(conv)
               + (weave.rules(weave.targets(db, conv)) if db is not None else ""))  # 话题自然经过时顺带复习
+    if conv.summary:
+        system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     history: list[dict] = [{"role": "system", "content": system}]
-    with_images = [m.id for m in conv.messages if m.role == "user" and m.image_path]
+    shown = memory.visible_messages(conv)  # 太长时较早的部分只给摘要
+    with_images = [m.id for m in shown if m.role == "user" and m.image_path]
     recent_images = set(with_images[-MAX_HISTORY_IMAGES:])
     attached: list[str] = []  # 附上资料不单独成一条消息，提示并进下一条用户消息，免得连着两条 user
-    for m in conv.messages:
+    for m in shown:
         if m.role == "material":
             attached.append(f"（我附上了学习资料《{m.text}》）")
         elif m.role == "user":
@@ -1267,6 +1275,50 @@ def delete_gap(gap_id: int, db: Session = Depends(get_db)):
     db.commit()
     _unlink(clip_paths)
     return {"ok": True}
+
+
+# ---------- 长期记忆 ----------
+
+def _memory_key(key: str) -> str:
+    if key not in memory.KEYS:
+        raise HTTPException(404, "没有这份记忆")
+    return key
+
+
+@app.get("/api/memory")
+def get_memory(db: Session = Depends(get_db)):
+    """agent（Iris 的人设和教学原则）、profile_user（我写的画像）、profile_ai（AI 观察到的画像）。"""
+    return {**{k: memory.get(db, k) for k in memory.KEYS}, "agent_default": memory.DEFAULT_AGENT}
+
+
+class MemoryIn(BaseModel):
+    content: str
+
+
+@app.put("/api/memory/{key}")
+def put_memory(key: str, body: MemoryIn, db: Session = Depends(get_db)):
+    doc = memory.save(db, _memory_key(key), body.content)
+    db.commit()
+    return {"key": doc.key, "content": doc.content}
+
+
+def _version_out(v: MemoryVersion) -> dict:
+    return {"id": v.id, "key": v.key, "content": v.content, "source": v.source, "created_at": v.created_at.isoformat()}
+
+
+@app.get("/api/memory/{key}/versions")
+def memory_versions(key: str, db: Session = Depends(get_db)):
+    return [_version_out(v) for v in memory.versions(db, _memory_key(key))]
+
+
+@app.post("/api/memory/versions/{version_id}/restore")
+def restore_memory(version_id: int, db: Session = Depends(get_db)):
+    v = db.get(MemoryVersion, version_id)
+    if v is None:
+        raise HTTPException(404, "这个版本不存在")
+    doc = memory.save(db, v.key, v.content, source="restore")
+    db.commit()
+    return {"key": doc.key, "content": doc.content}
 
 
 # ---------- 语言单元 ----------
