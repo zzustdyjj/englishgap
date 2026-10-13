@@ -1,0 +1,1790 @@
+import asyncio
+import base64
+import hashlib
+import json
+import queue
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, object_session
+
+from . import (auth, clips, config, correct, extract, llm, manage, materials, record_all, review, schedule, templating, tts,
+               voice, weave)
+from .db import SessionLocal, get_db, init_db
+from .models import (Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Template,
+                     TemplateVersion, Unit)
+from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
+                      TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES)
+
+MaterialMode = Literal["ask", "discuss"]  # 附资料时选的用法：我来问 | 陪我聊
+
+# 对话只有一种：截图、打字、语音输入、资料随时混用；voice 表示切到了“语音对话”（回复会被读出来）
+Mode = Literal["chat", "voice"]
+DEFAULT_TITLES = {"chat": "新对话", "voice": "语音对话", "screenshot": "截图提问", "text": "文字对话"}
+MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 约 5 分钟 16kHz 录音
+MAX_HISTORY_IMAGES = 2  # 每次只把最近的几张截图原图发给模型，更早的截图靠 AI 当时的回答
+
+MAX_MATERIAL_IMAGE_BYTES = 10 * 1024 * 1024  # 图片资料每张上限（前端会先缩小到 2000 像素左右）
+ALLOWED_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+init_db()
+with SessionLocal() as _db:
+    clips.remove_orphans(_db)  # 上次没清掉的原声片段
+    manage.remove_empty_conversations(_db)  # 开了没说话就关掉浏览器留下的空对话
+app = FastAPI(title="Personal English Agent")
+app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
+app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
+
+
+# ---------- 访问密码 ----------
+
+LOGIN_PAGE = config.BASE_DIR / "static" / "login.html"  # 访问密码登录，见 auth.py
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    path = request.url.path
+    if auth.enabled() and path != "/login" and not path.startswith("/static/"):
+        if not await run_in_threadpool(auth.valid, request.cookies.get(auth.COOKIE)):
+            if path.startswith("/api/"):
+                return JSONResponse({"detail": "请先登录"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
+    resp = await call_next(request)
+    # 常见的浏览器安全头：不许别的网站用框架嵌入、不猜文件类型、跳到别的网站时不带完整地址
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
+
+
+def _https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+@app.get("/login")
+def login_page():
+    return FileResponse(LOGIN_PAGE)
+
+
+@app.post("/login")
+async def login(request: Request, password: str = Form("")):
+    if not auth.enabled():
+        return RedirectResponse("/", status_code=303)
+    ip = auth.client_ip(request)
+    if wait := auth.locked_for(ip):
+        return RedirectResponse(f"/login?locked={(wait + 59) // 60}", status_code=303)
+    if not auth.check_password(password):
+        auth.note_failure(ip)
+        await asyncio.sleep(auth.FAIL_DELAY)  # 拖慢暴力猜密码
+        return RedirectResponse("/login?error=1", status_code=303)
+    auth.clear_failures(ip)
+    token = await run_in_threadpool(auth.create_session, request.headers.get("user-agent", ""))
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 24 * 3600, httponly=True, samesite="lax",
+                    secure=_https(request))
+    return resp
+
+
+@app.post("/api/logout")
+def logout(request: Request, all_devices: bool = False):
+    """退出登录；all_devices=true 时所有设备上的登录都作废（比如手机丢了）。"""
+    n = auth.revoke_all() if all_devices else (auth.revoke(request.cookies.get(auth.COOKIE)) or 1)
+    resp = JSONResponse({"ok": True, "revoked": n})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
+@app.get("/")
+def index():
+    return FileResponse(config.BASE_DIR / "static" / "index.html")
+
+
+@app.get("/api/status")
+def status():
+    return {
+        "model": config.LLM_MODEL,
+        "voice_model": config.VOICE_MODEL,
+        "mock": llm.is_mock(),
+        "tts": "server" if tts.enabled() else "browser",
+        "auth": auth.enabled(),
+    }
+
+
+# ---------- 序列化 ----------
+
+def _image_url(path: str | None) -> str | None:
+    return f"/uploads/{path}" if path else None
+
+
+def message_out(m: Message) -> dict:
+    return {
+        "id": m.id,
+        "role": m.role,
+        "text": m.text,
+        "image_url": _image_url(m.image_path),
+        "audio_url": _image_url(m.audio_path),
+        "recorded": m.record_batch_id is not None,
+        "batch_id": m.record_batch_id,
+        "misheard": m.misheard,
+        "material": _attached_material(m) if m.role == "material" else None,
+        "correction": m.correction,
+        "created_at": m.created_at.isoformat(),
+    }
+
+
+def _attached_material(m: Message) -> dict:
+    mat = m.material
+    if mat is None:  # 资料已删除
+        return {"id": None, "title": m.text, "status": "deleted", "progress": None, "mode": m.material_mode or "ask"}
+    return {"id": mat.id, "title": mat.title, "status": mat.status, "progress": mat.progress,
+            "mode": m.material_mode or "ask"}
+
+
+def _mastery(g: Gap) -> str:
+    """掌握程度：在对话里自己用对过 → 新场景用对；复习中独立作答通过过 → 独立说出；否则取最近一次遭遇的程度。"""
+    if any(r.mode == "chat" and r.verdict in ("pass", "used") for r in g.reviews):
+        return "新场景用对"
+    if any(r.mode in ("text", "voice") and r.verdict == "pass" for r in g.reviews):
+        return "独立说出"
+    return g.encounters[-1].level if g.encounters else "已解释"
+
+
+def attempt_out(r: ReviewAttempt) -> dict:
+    return {
+        "id": r.id,
+        "mode": r.mode,
+        "answer_text": r.answer_text,
+        "audio_url": _image_url(r.audio_path),
+        "verdict": r.verdict,
+        "ai_verdict": r.ai_verdict,
+        "feedback": r.feedback,
+        "disputed": r.disputed,
+        "dispute_reason": r.dispute_reason,
+        "conversation_id": r.conversation_id,
+        "created_at": r.created_at.isoformat(),
+    }
+
+
+def _unit_label(db: Session | None, unit_id: int | None) -> str | None:
+    unit = db.get(Unit, unit_id) if db is not None and unit_id else None
+    return f"{unit.display}（{unit.sense}）" if unit and unit.sense else unit.display if unit else None
+
+
+def _conversation_exists(db: Session | None, conv_id: int | None) -> bool:
+    return bool(db is not None and conv_id and db.get(Conversation, conv_id))
+
+
+def _material_ref(e: Encounter) -> dict | None:
+    if e.material is None:
+        return None
+    pos = materials.segment_label(e.material.segments, e.material_seg) if e.material_seg is not None else None
+    return {"id": e.material.id, "title": e.material.title, "seg": e.material_seg, "pos": pos}
+
+
+def gap_out(g: Gap) -> dict:
+    u = g.unit
+    return {
+        "id": g.id,
+        "unit": {
+            "id": u.id,
+            "type": u.unit_type,
+            "key": u.key,
+            "display": u.display,
+            "sense": u.sense,
+            "note": u.note,
+            "ignored": u.ignored,
+            "possible_dup_of": u.possible_dup_of,
+            "possible_dup_display": _unit_label(object_session(g), u.possible_dup_of),
+            "gap_types": [x.gap_type for x in u.gaps],
+        },
+        "gap_type": g.gap_type,
+        "skills": g.skills,
+        "recall_question": g.recall_question,
+        "answer": g.answer,
+        "status": g.status,
+        "review_count": g.review_count,
+        "streak": g.streak,
+        "solve_streak": schedule.SOLVE_STREAK,
+        "due_at": g.due_at.isoformat() if g.due_at else None,
+        "mastery": _mastery(g),
+        "created_at": g.created_at.isoformat(),
+        "updated_at": g.updated_at.isoformat(),
+        "reviews": [attempt_out(r) for r in g.reviews[-10:]],
+        "encounters": [
+            {
+                "id": e.id,
+                "conversation_id": e.conversation_id if _conversation_exists(object_session(g), e.conversation_id) else None,
+                "material": _material_ref(e),
+                "strength": e.strength,
+                "evidence_kind": e.evidence_kind,
+                "scene": e.scene,
+                "source_text": e.source_text,
+                "question": e.question,
+                "attempts": e.attempts,
+                "clarified": e.clarified,
+                "level": e.level,
+                "image_url": _image_url(e.image_path),
+                "audio_url": _image_url(e.audio_path),
+                "clip_url": _image_url(e.clip_path),
+                "created_at": e.created_at.isoformat(),
+            }
+            for e in g.encounters
+        ],
+    }
+
+
+def _get_conv(db: Session, conv_id: int) -> Conversation:
+    conv = db.get(Conversation, conv_id)
+    if conv is None:
+        raise HTTPException(404, "对话不存在")
+    return conv
+
+
+def _get_gap(db: Session, gap_id: int) -> Gap:
+    gap = db.get(Gap, gap_id)
+    if gap is None:
+        raise HTTPException(404, "GAP 不存在")
+    return gap
+
+
+# ---------- 对话 ----------
+
+class ConversationIn(BaseModel):
+    # voice：一进来就是语音对话；旧版的 screenshot / text 当作 chat
+    source: Literal["chat", "voice", "screenshot", "text"] = "chat"
+    material_id: int | None = None  # 从资料页开始：先附上这份资料
+    material_mode: MaterialMode = "ask"
+
+
+@app.post("/api/conversations")
+def create_conversation(body: ConversationIn | None = None, db: Session = Depends(get_db)):
+    source = "voice" if body and body.source == "voice" else "chat"
+    conv = Conversation(source=source, title=DEFAULT_TITLES[source])
+    db.add(conv)
+    if body and body.material_id:
+        m = _attachable_material(db, body.material_id)
+        conv.title, conv.auto_titled = m.title, True  # 标题就用资料名，不再让 AI 起
+        db.flush()
+        db.add(Message(conversation_id=conv.id, role="material", material_id=m.id, text=m.title,
+                       material_mode=body.material_mode))
+    db.commit()
+    return {"id": conv.id, "title": conv.title, "source": conv.source}
+
+
+class ConversationPatch(BaseModel):
+    source: Mode | None = None
+    title: str | None = None
+
+
+@app.patch("/api/conversations/{conv_id}")
+def update_conversation(conv_id: int, body: ConversationPatch, db: Session = Depends(get_db)):
+    """切换语音对话 / 打字（下次打开回到这个方式），或改标题。"""
+    conv = _get_conv(db, conv_id)
+    if body.source:
+        conv.source = body.source
+    if body.title is not None and body.title.strip():
+        conv.title, conv.auto_titled = body.title.strip()[:200], True
+    db.commit()
+    return {"id": conv.id, "title": conv.title, "source": conv.source}
+
+
+class AttachIn(BaseModel):
+    material_id: int
+    mode: MaterialMode = "ask"
+
+
+def _attachable_material(db: Session, material_id: int) -> Material:
+    m = _get_material(db, material_id)
+    if m.status == "failed":
+        raise HTTPException(400, "这份资料处理出错了，先去资料页重试")
+    return m
+
+
+@app.post("/api/conversations/{conv_id}/materials")
+def attach_material(conv_id: int, body: AttachIn, db: Session = Depends(get_db)):
+    """在对话里附上一份资料；再次附上较早的资料，它就成为“最近附上的”（AI 能看到全文）。
+    mode 是这次的用法：ask 我来问（答疑）| discuss 陪我聊（AI 主动围绕资料展开对话）。"""
+    conv = _get_conv(db, conv_id)
+    m = _attachable_material(db, body.material_id)
+    last = next((x for x in reversed(conv.messages) if x.role == "material"), None)
+    if last is not None and last.material_id == m.id and (last.material_mode or "ask") == body.mode:
+        return message_out(last)
+    msg = Message(conversation_id=conv.id, role="material", material_id=m.id, text=m.title, material_mode=body.mode)
+    db.add(msg)
+    db.commit()
+    return message_out(msg)
+
+
+@app.get("/api/conversations")
+def list_conversations(q: str | None = None, db: Session = Depends(get_db)):
+    """对话列表。还没说过一句话的对话（只开了个头、或只附了资料）不列出来：新对话发了消息才算数。"""
+    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")))
+    stmt = select(Conversation).where(Conversation.id.in_(spoken))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(Conversation.title.like(like)
+                          | Conversation.id.in_(select(Message.conversation_id).where(Message.text.like(like))))
+    convs = db.scalars(stmt.order_by(Conversation.id.desc()).limit(100)).all()
+    return [
+        {
+            "id": c.id,
+            "title": c.title,
+            "source": c.source,
+            "created_at": c.created_at.isoformat(),
+            "pending": extract.pending_count(c),
+            # 对话里有什么：列表按内容显示图标
+            "has_image": any(m.image_path for m in c.messages),
+            "has_audio": any(m.audio_path and m.role == "user" for m in c.messages),
+            "has_material": bool(c.material_id) or any(m.role == "material" for m in c.messages),
+        }
+        for c in convs
+    ]
+
+
+@app.get("/api/overview")
+def overview(db: Session = Depends(get_db)):
+    """侧边栏用：今天到期要复习几张。"""
+    now = datetime.now()
+    return {"due": sum(1 for g in db.scalars(select(Gap).where(Gap.status == "active")) if schedule.is_due(g, now))}
+
+
+@app.get("/api/conversations/{conv_id}")
+def get_conversation(conv_id: int, db: Session = Depends(get_db)):
+    conv = _get_conv(db, conv_id)
+    return {
+        "id": conv.id,
+        "title": conv.title,
+        "source": conv.source,
+        "messages": [message_out(m) for m in conv.messages],
+        "batches": _batches_out(db, conv),
+        # 挂着的资料，按附上的先后；最后一份是“最近附上的”
+        "materials": [{"id": m.id, "title": m.title, "status": m.status}
+                      for m in materials.conversation_materials(db, conv)],
+    }
+
+
+def _batches_out(db: Session, conv: Conversation) -> list[dict]:
+    batches = db.scalars(select(RecordBatch).where(RecordBatch.conversation_id == conv.id).order_by(RecordBatch.id)).all()
+    return [
+        {
+            "id": b.id,
+            "created_at": b.created_at.isoformat(),
+            "results": b.results or [],
+            # 只能撤销最近一次；升级前的老记录没有进度快照，不能撤销
+            "undoable": b is batches[-1] and b.before is not None,
+        }
+        for b in batches
+    ]
+
+
+@app.post("/api/conversations/{conv_id}/messages")
+def send_message(
+    conv_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    check: bool = Form(True),
+    db: Session = Depends(get_db),
+):
+    conv = _get_conv(db, conv_id)
+    context = _last_ai_text(conv)
+    user_msg = _add_user_message(db, conv, text, image)
+    db.flush()
+    f_corr = _pool.submit(correct.check, user_msg.text if check else None, context)
+
+    try:
+        reply = llm.complete(_chat_history(conv))
+    except llm.LLMError as e:
+        db.rollback()
+        raise HTTPException(502, str(e))
+
+    user_msg.correction = f_corr.result()
+    ai_msg = Message(conversation_id=conv.id, role="assistant", text=reply)
+    db.add(ai_msg)
+    db.commit()
+    _schedule_title(conv)
+    return {"user": message_out(user_msg), "assistant": message_out(ai_msg)}
+
+
+def _last_ai_text(conv: Conversation) -> str | None:
+    """纠错时给模型看的上下文：AI 上一句话。"""
+    return next((m.text for m in reversed(conv.messages) if m.role == "assistant"), None)
+
+
+def _correction_of(f) -> dict | None:
+    try:
+        return f.result(timeout=20)
+    except Exception:  # noqa: BLE001  纠错失败或太慢都不影响对话
+        return None
+
+
+def _add_user_message(db: Session, conv: Conversation, text: str, image: UploadFile | None,
+                      audio_path: str | None = None) -> Message:
+    text = text.strip()
+    image_path = None
+    if image is not None and image.filename:
+        ext = ALLOWED_IMAGE_TYPES.get(image.content_type or "")
+        if ext is None:
+            raise HTTPException(400, "只支持 PNG / JPEG / WebP / GIF 图片")
+        image_path = f"{uuid.uuid4().hex}{ext}"
+        (config.UPLOAD_DIR / image_path).write_bytes(image.file.read())
+    if not text and not image_path and not audio_path:
+        raise HTTPException(400, "请输入问题或选择截图")
+    user_msg = Message(conversation_id=conv.id, role="user", text=text, image_path=image_path, audio_path=audio_path)
+    conv.messages.append(user_msg)  # 同时放进已加载的消息列表，组装上下文时才包含这一条
+    _set_title(conv, text)
+    return user_msg
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/conversations/{conv_id}/messages/stream")
+def send_message_stream(
+    conv_id: int,
+    text: str = Form(""),
+    image: UploadFile | None = File(None),
+    audio: UploadFile | None = File(None),
+    check: bool = Form(True),  # 点改正自动发出的追问不用再纠错
+    db: Session = Depends(get_db),
+):
+    """发一条消息（文字、截图、语音输入可以一起发），回复边生成边返回（Server-Sent Events）。
+    语音输入：模型直接听原声回答（照常是文字回复），同时转写成文字存进消息。
+    事件：user（已保存的用户消息）→ 若干 delta（回复片段）→ transcript（语音转写，可能在 delta 之间）
+    → done（已保存的回复）；出错时为 error。"""
+    conv = _get_conv(db, conv_id)
+    context = _last_ai_text(conv)
+    audio_path = _save_wav(audio) if audio is not None and audio.filename else None
+    user_msg = _add_user_message(db, conv, text, image, audio_path)
+    db.commit()
+    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None)
+    user_out, user_id, typed = message_out(user_msg), user_msg.id, user_msg.text
+    f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL) if audio_path else None
+    model = config.VOICE_MODEL if audio_path else None
+
+    def transcript_of() -> str:
+        try:
+            return f_text.result().strip()
+        except llm.LLMError:
+            return ""  # 没转写出来不影响回答；记录时模型还会听原声
+
+    def full_text() -> str:
+        heard = transcript_of() if f_text is not None else ""
+        return f"{typed}\n{heard}" if typed and heard else typed or heard
+
+    # 纠错：文字直接查；语音输入等转写出来再查（查的是存进消息的完整文字）
+    f_corr = _pool.submit(lambda: (lambda t: (t, correct.check(t, context) if check else None))(full_text()))
+
+    voice_only = f_text is not None and not typed and user_msg.image_path is None
+
+    def events():
+        yield _sse({"type": "user", "message": user_out})
+        parts: list[str] = []
+        finished = False
+        heard = None
+        fixed = None  # (完整文字, 改正)，发给前端后记下
+        deltas = _in_background(llm.stream(history, model)) if voice_only else llm.stream(history, model)
+        if voice_only:  # 回答已经在后台生成；先等原话转写，没人说话就撤回这条消息
+            try:
+                heard, failed = f_text.result().strip(), False
+            except llm.LLMError:
+                heard, failed = "", True  # 没转写出来不影响回答；记录时模型还会听原声
+            if not failed and voice.is_no_speech(heard):
+                deltas.close()
+                with SessionLocal() as s:
+                    s.query(Message).filter(Message.id == user_id).delete()
+                    s.commit()
+                (config.UPLOAD_DIR / audio_path).unlink(missing_ok=True)
+                yield _sse({"type": "error", "detail": voice.NO_SPEECH})
+                return
+            yield _sse({"type": "transcript", "text": heard})
+        try:
+            for delta in deltas:
+                if f_text is not None and heard is None and f_text.done():
+                    heard = transcript_of()
+                    yield _sse({"type": "transcript", "text": heard})
+                if fixed is None and f_corr.done():  # 纠错先出来了（语音输入时它已等到转写）
+                    fixed = _correction_of(f_corr) or (None, None)
+                    if fixed[1]:
+                        yield _sse({"type": "correction", "text": fixed[0], "correction": fixed[1]})
+                parts.append(delta)
+                yield _sse({"type": "delta", "text": delta})
+            finished = True
+        except llm.LLMError as e:
+            yield _sse({"type": "error", "detail": str(e)})
+        finally:
+            late = f_text is not None and heard is None
+            if late:
+                heard = transcript_of()
+            late_fix = fixed is None and (finished or parts)
+            if late_fix:  # 回答写完了纠错还没出来：再等一会儿（最多 20 秒）
+                fixed = _correction_of(f_corr) or (None, None)
+            # 自己开会话：请求作用域的会话此时可能已关闭
+            with SessionLocal() as s:
+                reply = "".join(parts).strip()
+                if finished or reply:  # 中途断开时保存已生成的部分
+                    conv2 = s.get(Conversation, conv_id)
+                    user = s.get(Message, user_id)
+                    if heard:
+                        user.text = f"{typed}\n{heard}" if typed else heard
+                        _set_title(conv2, user.text)
+                    if fixed and fixed[0] == user.text:
+                        user.correction = fixed[1]
+                    ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply)
+                    s.add(ai_msg)
+                    s.commit()
+                    _schedule_title(conv2)
+                    done = _sse({"type": "done", "message": message_out(ai_msg)})
+                else:  # 一个字都没生成：撤回这条用户消息，前端可以重试
+                    s.query(Message).filter(Message.id == user_id).delete()
+                    s.commit()
+                    done = None
+        if late:
+            yield _sse({"type": "transcript", "text": heard})
+        if late_fix and fixed and fixed[1] and done:
+            yield _sse({"type": "correction", "text": fixed[0], "correction": fixed[1]})
+        if done:
+            yield done
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _generate_title(conv_id: int):
+    """用第一轮对话让 AI 起一个简短标题。失败就保留原标题。"""
+    with SessionLocal() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv is None or conv.auto_titled:
+            return
+        user = next((m for m in conv.messages if m.role == "user"), None)
+        reply = next((m for m in conv.messages if m.role == "assistant"), None)
+        if user is None or reply is None:
+            return
+        prompt = f"用户：{user.text or '（发来一张截图）'}\nAI：{reply.text[:600]}"
+        try:
+            title = llm.complete([{"role": "system", "content": TITLE_SYSTEM}, {"role": "user", "content": prompt}])
+        except llm.LLMError:
+            return
+        title = title.strip().strip("\"“”「」《》。.").splitlines()[0][:30] if title.strip() else ""
+        if title:
+            conv.title = title
+            conv.auto_titled = True
+            s.commit()
+
+
+def _schedule_title(conv: Conversation):
+    # 演示模式不起标题（假数据没有意义，也让测试结果稳定）
+    if not conv.auto_titled and not llm.is_mock():
+        _pool.submit(_generate_title, conv.id)
+
+
+def _set_title(conv: Conversation, text: str):
+    if conv.title in DEFAULT_TITLES.values() and text:
+        conv.title = text[:30]
+
+
+def _materials_context(conv: Conversation) -> str:
+    """对话挂着的资料：最近附上的那份给备课笔记和原文全文，更早的只给备课笔记（省费用）。"""
+    db = object_session(conv)
+    mats = materials.conversation_materials(db, conv) if db is not None else []
+    if not mats:
+        return ""
+    last = next((x for x in reversed(conv.messages) if x.role == "material"), None)
+    out = [MATERIAL_DISCUSS_RULES if last is not None and last.material_mode == "discuss" else MATERIAL_CHAT_RULES]
+    for m in mats:
+        latest = m is mats[-1]
+        notes = materials.notes_text(m) or "（还在备课，暂时没有笔记）"
+        out.append(f"\n\n### 资料《{m.title}》{'（最近附上的）' if latest else '（较早附上的，只有备课笔记）'}\n"
+                   f"来源：{m.source_note or '未填写'}\n备课笔记：\n{notes}")
+        if latest:
+            text = materials.full_text(m) if m.segments else "（还在转写，暂时没有原文）"
+            out.append(f"\n原文：\n{text}")
+    return "".join(out)
+
+
+def _opener_turn(attached: list[str]) -> dict:
+    """“陪我聊”时 AI 先开口：在 AI 的开场白前补一条用户消息，请它开个头。"""
+    return {"role": "user", "content": [{"type": "text", "text": t} for t in attached + [DISCUSS_OPENER]]}
+
+
+def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
+                  live_audio_id: int | None = None, opener: bool = False) -> list[dict]:
+    """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
+    本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
+    语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
+    db = object_session(conv)
+    system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "") + _materials_context(conv)
+              + (weave.rules(weave.targets(db, conv)) if db is not None else ""))  # 话题自然经过时顺带复习
+    history: list[dict] = [{"role": "system", "content": system}]
+    with_images = [m.id for m in conv.messages if m.role == "user" and m.image_path]
+    recent_images = set(with_images[-MAX_HISTORY_IMAGES:])
+    attached: list[str] = []  # 附上资料不单独成一条消息，提示并进下一条用户消息，免得连着两条 user
+    for m in conv.messages:
+        if m.role == "material":
+            attached.append(f"（我附上了学习资料《{m.text}》）")
+        elif m.role == "user":
+            live = m.id == live_audio_id and m.audio_path
+            parts: list[dict] = [{"type": "text", "text": t} for t in attached]
+            attached = []
+            if m.text or not live:
+                parts.append({"type": "text", "text": m.text or ("（语音）" if m.audio_path else "（请看截图）")})
+            if fixes := correct.summary(m.correction):
+                parts.append({"type": "text", "text": f"（系统已在这句上标出：{fixes}）"})
+            if m.image_path and m.id in recent_images:
+                parts.append(llm.image_part(config.UPLOAD_DIR / m.image_path))
+            elif m.image_path:
+                parts.append({"type": "text", "text": "（这里有一张较早的截图，已不再附上，请参考你当时的回答）"})
+            if live:
+                parts.append(llm.audio_part(config.UPLOAD_DIR / m.audio_path))
+            history.append({"role": "user", "content": parts})
+        else:
+            if attached:  # 附上资料后紧跟着 AI 的话：那是讨论模式的开场白
+                history.append(_opener_turn(attached))
+                attached = []
+            history.append({"role": "assistant", "content": m.text})
+    if opener:
+        history.append(_opener_turn(attached))
+    if current_audio:
+        parts = [{"type": "text", "text": t} for t in attached]
+        history.append({"role": "user", "content": parts + [llm.audio_part(config.UPLOAD_DIR / current_audio)]})
+    return history
+
+
+# ---------- 语音对话 ----------
+
+_pool = ThreadPoolExecutor(max_workers=8)
+if not llm.is_mock():
+    # LiteLLM 第一次导入要好几秒；启动时先导入，免得第一条消息等太久。
+    # 不能放到后台线程：导入过程中会给日志装过滤器，和服务器启动日志并发时会崩溃
+    import litellm  # noqa: F401
+
+
+@app.post("/api/conversations/{conv_id}/voice")
+def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depends(get_db)):
+    """一轮语音对话：用户录音（16kHz WAV）→ 同时转写和生成回复 → 合成语音。"""
+    conv = _get_conv(db, conv_id)
+    audio_path = _save_wav(audio)
+
+    # 先组装历史（不含本轮），再并行：转写本轮原话 + 听原声生成回复
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True)
+    f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
+    f_reply = _pool.submit(llm.complete, history, config.VOICE_MODEL)
+    try:
+        transcript = f_text.result().strip()
+        reply = f_reply.result().strip()
+    except llm.LLMError as e:
+        raise HTTPException(502, str(e))
+    if voice.is_no_speech(transcript):
+        raise HTTPException(400, voice.NO_SPEECH)
+
+    reply_audio = None
+    if tts.enabled():
+        try:
+            reply_audio = tts.synthesize(reply)
+        except tts.TTSError:
+            reply_audio = None  # 前端退回设备自带朗读
+
+    user_msg = Message(conversation_id=conv.id, role="user", text=transcript, audio_path=audio_path)
+    ai_msg = Message(conversation_id=conv.id, role="assistant", text=reply, audio_path=reply_audio)
+    db.add_all([user_msg, ai_msg])
+    _set_title(conv, transcript)
+    db.commit()
+    _schedule_title(conv)
+    return {"user": message_out(user_msg), "assistant": message_out(ai_msg)}
+
+
+class _in_background:
+    """在后台线程里先把生成器跑起来（比如模型的流式回答），前台随后再按顺序取；close() 让后台停下。"""
+
+    def __init__(self, gen):
+        self._q: queue.Queue = queue.Queue()
+        self._stop = threading.Event()
+        _pool.submit(self._run, gen)
+
+    def _run(self, gen):
+        try:
+            for item in gen:
+                if self._stop.is_set():
+                    break
+                self._q.put(("item", item))
+            self._q.put(("end", None))
+        except Exception as e:  # noqa: BLE001  原样交给前台抛出
+            self._q.put(("error", e))
+
+    def __iter__(self):
+        while True:
+            kind, value = self._q.get()
+            if kind == "item":
+                yield value
+            elif kind == "end":
+                return
+            else:
+                raise value
+
+    def close(self):
+        self._stop.set()
+
+
+def _save_wav(audio: UploadFile) -> str:
+    data = audio.file.read()
+    if not data.startswith(b"RIFF") or len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(400, "录音格式不对或太长")
+    audio_path = f"{uuid.uuid4().hex}.wav"
+    (config.UPLOAD_DIR / audio_path).write_bytes(data)
+    _require_speech(audio_path)
+    return audio_path
+
+
+def _require_speech(audio_path: str):
+    """录音里没有说话的声音（静音、只有底噪）就不交给模型：模型听到静音会编出一句话来。"""
+    if not voice.has_speech(config.UPLOAD_DIR / audio_path):
+        (config.UPLOAD_DIR / audio_path).unlink(missing_ok=True)
+        raise HTTPException(400, voice.NO_SPEECH)
+
+
+def _transcribe_messages(audio_path: str) -> list[dict]:
+    return [
+        {"role": "system", "content": TRANSCRIBE_SYSTEM},
+        {"role": "user", "content": [llm.audio_part(config.UPLOAD_DIR / audio_path)]},
+    ]
+
+
+_tts_pool = ThreadPoolExecutor(max_workers=3)  # 逐句合成，和模型调用分开，互不占用
+
+
+def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None) -> bool:
+    """生成回复并按句切开、逐句流式合成。往 out 里放 sentence / pcm / audio_fail / reply_done / tts_done / error。
+    stop 被设置后不再生成、不再合成（比如发现用户其实没说话）。返回是否在服务器上合成语音（否则前端用设备自带的朗读）。"""
+    stop = stop or threading.Event()
+    use_tts = tts.enabled()
+    to_speak: queue.Queue = queue.Queue()  # 待合成的句子
+
+    def run_reply():
+        parts, buf, count = [], "", 0
+
+        def emit(found):
+            nonlocal count
+            for s in found:
+                out.put(("sentence", count, s))
+                to_speak.put((count, s))
+                count += 1
+
+        try:
+            for delta in llm.stream(history, config.VOICE_MODEL):
+                if stop.is_set():
+                    break
+                parts.append(delta)
+                found, buf = voice.split_sentences(buf + delta)
+                emit(found)
+            emit(voice.split_sentences(buf, final=True)[0])
+            out.put(("reply_done", "".join(parts).strip()))
+        except llm.LLMError as e:
+            out.put(("error", str(e)))
+        finally:
+            to_speak.put(None)
+
+    def run_tts():
+        pcm = bytearray()
+        while (item := to_speak.get()) is not None:
+            index, sentence = item
+            if stop.is_set():
+                continue
+            try:
+                for chunk in tts.stream_pcm(sentence):
+                    pcm.extend(chunk)
+                    out.put(("pcm", index, chunk))
+            except tts.TTSError:
+                out.put(("audio_fail", index, sentence))
+        out.put(("tts_done", bytes(pcm)))
+
+    _pool.submit(run_reply)
+    if use_tts:
+        _tts_pool.submit(run_tts)
+    return use_tts
+
+
+@app.post("/api/conversations/{conv_id}/voice/stream")
+def send_voice_stream(conv_id: int, audio: UploadFile = File(...), db: Session = Depends(get_db)):
+    """一轮语音对话（流式）。三件事同时进行：转写原话、生成回复并按句切开、逐句流式合成语音。
+    事件：transcript（原话）、sentence（回复的一句）、pcm（一小段语音，24kHz 单声道 16 位，base64）、
+    audio_fail（这一句合成失败）、done（保存好的两条消息）；出错时为 error。"""
+    conv = _get_conv(db, conv_id)
+    audio_path = _save_wav(audio)
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True)
+    context = _last_ai_text(conv)
+    out: queue.Queue = queue.Queue()  # 各线程产生的事件，按到达顺序发给前端
+    f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
+    f_text.add_done_callback(lambda f: out.put(("transcript", f)))
+    stop = threading.Event()
+    use_tts = _spoken_reply(history, out, stop)
+
+    def events():
+        waiting = {"transcript", "reply"} | ({"tts"} if use_tts else set())
+        transcript, reply, pcm, fix = "", "", b"", None
+        held: list[str] = []  # 原话转写出来之前生成的句子和声音：确认有人说话才发出去
+        while waiting:
+            kind, *rest = out.get()
+            if kind == "transcript":
+                waiting.discard("transcript")
+                try:
+                    transcript = rest[0].result().strip()
+                except llm.LLMError as e:
+                    yield _sse({"type": "error", "detail": str(e)})
+                    return
+                if voice.is_no_speech(transcript):  # 模型说没人说话：这一轮的回答不要了，后台也停下
+                    stop.set()
+                    (config.UPLOAD_DIR / audio_path).unlink(missing_ok=True)
+                    yield _sse({"type": "error", "detail": voice.NO_SPEECH})
+                    return
+                yield _sse({"type": "transcript", "text": transcript})
+                yield from held
+                held = None
+                if correct.needs_check(transcript):  # 转写出来后纠错，和回答、合成同时进行
+                    waiting.add("correction")
+                    f_corr = _pool.submit(correct.check, transcript, context)
+                    f_corr.add_done_callback(lambda f: out.put(("correction", f)))
+            elif kind == "correction":
+                waiting.discard("correction")
+                fix = _correction_of(rest[0])
+                if fix and fix["edits"]:
+                    yield _sse({"type": "correction", "text": transcript, "correction": fix})
+            elif kind in ("sentence", "pcm", "audio_fail"):
+                if kind == "sentence":
+                    ev = _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
+                elif kind == "pcm":
+                    ev = _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE,
+                               "data": base64.b64encode(rest[1]).decode()})
+                else:
+                    ev = _sse({"type": "audio_fail", "index": rest[0], "text": rest[1]})
+                if held is None:
+                    yield ev
+                else:
+                    held.append(ev)
+            elif kind == "reply_done":
+                waiting.discard("reply")
+                reply = rest[0]
+            elif kind == "tts_done":
+                waiting.discard("tts")
+                pcm = rest[0]
+            elif kind == "error":
+                yield _sse({"type": "error", "detail": rest[0]})
+                return
+
+        with SessionLocal() as s:
+            user_msg = Message(conversation_id=conv_id, role="user", text=transcript, audio_path=audio_path, correction=fix)
+            ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply,
+                             audio_path=voice.write_wav(pcm, tts.PCM_RATE) if pcm else None)
+            s.add_all([user_msg, ai_msg])
+            conv2 = s.get(Conversation, conv_id)
+            _set_title(conv2, transcript)
+            s.commit()
+            _schedule_title(conv2)
+            done = _sse({"type": "done", "user": message_out(user_msg), "assistant": message_out(ai_msg)})
+        yield done
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/conversations/{conv_id}/opener")
+def stream_opener(conv_id: int, db: Session = Depends(get_db)):
+    """“陪我聊”：附上资料后由 AI 先开个头。打字时逐段流式（delta）；
+    语音对话里逐句合成（sentence / pcm / audio_fail），和语音对话的回复一样。最后是 done（保存好的消息）。"""
+    conv = _get_conv(db, conv_id)
+    if not any(m.role == "material" for m in conv.messages):
+        raise HTTPException(400, "先附上一份资料")
+    spoken = conv.source == "voice"
+    history = _chat_history(conv, voice_mode=spoken, opener=True)
+
+    def save(text: str, pcm: bytes = b"") -> str:
+        with SessionLocal() as s:
+            msg = Message(conversation_id=conv_id, role="assistant", text=text,
+                          audio_path=voice.write_wav(pcm, tts.PCM_RATE) if pcm else None)
+            s.add(msg)
+            s.commit()
+            return _sse({"type": "done", "assistant": message_out(msg)})
+
+    def text_events():
+        parts = []
+        try:
+            for delta in llm.stream(history):
+                parts.append(delta)
+                yield _sse({"type": "delta", "text": delta})
+        except llm.LLMError as e:
+            yield _sse({"type": "error", "detail": str(e)})
+            return
+        yield save("".join(parts).strip())
+
+    def voice_events():
+        out: queue.Queue = queue.Queue()
+        waiting = {"reply"} | ({"tts"} if _spoken_reply(history, out) else set())
+        reply, pcm = "", b""
+        while waiting:
+            kind, *rest = out.get()
+            if kind == "sentence":
+                yield _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
+            elif kind == "pcm":
+                yield _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE,
+                            "data": base64.b64encode(rest[1]).decode()})
+            elif kind == "audio_fail":
+                yield _sse({"type": "audio_fail", "index": rest[0], "text": rest[1]})
+            elif kind == "reply_done":
+                waiting.discard("reply")
+                reply = rest[0]
+            elif kind == "tts_done":
+                waiting.discard("tts")
+                pcm = rest[0]
+            elif kind == "error":
+                yield _sse({"type": "error", "detail": rest[0]})
+                return
+        yield save(reply, pcm)
+
+    return StreamingResponse(voice_events() if spoken else text_events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache"})
+
+
+class MisheardIn(BaseModel):
+    value: bool = True
+
+
+@app.post("/api/messages/{message_id}/misheard")
+def mark_misheard(message_id: int, body: MisheardIn, db: Session = Depends(get_db)):
+    """在 AI 的语音回复上标记“没听懂”，下次点“记录”时作为听不出的强证据。"""
+    msg = db.get(Message, message_id)
+    if msg is None or msg.role != "assistant":
+        raise HTTPException(404, "消息不存在")
+    newly = body.value and not msg.misheard
+    msg.misheard = body.value
+    db.commit()
+    gaps = []
+    if newly and msg.record_batch_id is not None:  # 已经记录过了：直接补记一张“听不出”的卡
+        gaps = extract.record_misheard(db, msg.conversation, msg)
+    return {**message_out(msg), "recorded": gaps}
+
+
+@app.delete("/api/conversations/{conv_id}")
+def delete_conversation(conv_id: int, db: Session = Depends(get_db)):
+    """删一段对话和它的截图、录音文件；已记录的 GAP 和文字上下文保留。"""
+    manage.delete_conversations(db, [_get_conv(db, conv_id).id])
+    return {"ok": True}
+
+
+class DeleteConversationsIn(BaseModel):
+    ids: list[int]
+    record_first: bool = False  # 先把其中未记录的内容整理进 GAP，再删
+
+
+@app.post("/api/conversations/delete")
+def delete_conversations(body: DeleteConversationsIn, db: Session = Depends(get_db)):
+    """批量删除对话。record_first 时在后台先记录再删，进度和结果用 /api/record/status 查。"""
+    if not body.ids:
+        raise HTTPException(400, "没有选中对话")
+    if body.record_first:
+        try:
+            return {"job": record_all.start(body.ids, delete_after=True)}
+        except record_all.Busy:
+            raise HTTPException(409, "正在整理别的对话，等它整理完再删")
+    return {"deleted": manage.delete_conversations(db, body.ids)}
+
+
+@app.post("/api/conversations/{conv_id}/record")
+def record_conversation(conv_id: int, db: Session = Depends(get_db)):
+    conv = _get_conv(db, conv_id)
+    try:
+        results = extract.record(db, conv)
+    except extract.NothingToRecord:
+        raise HTTPException(400, "上次记录之后没有新的对话")
+    except llm.LLMError as e:
+        db.rollback()
+        raise HTTPException(502, str(e))
+    return {"gaps": results}
+
+
+@app.get("/api/record/pending")
+def record_pending(db: Session = Depends(get_db)):
+    """还有多少对话、多少条消息没记录（包括以前记录过、后来又接着聊的对话）。"""
+    items = record_all.pending(db)
+    return {"conversations": len(items), "messages": sum(i["pending"] for i in items), "job": record_all.status()}
+
+
+@app.post("/api/record/all")
+def record_everything():
+    """总的“记录”：后台一次整理所有未记录的内容，进度用 /api/record/status 查。"""
+    return record_all.start()
+
+
+@app.get("/api/record/status")
+def record_status():
+    return record_all.status()
+
+
+@app.post("/api/record-batches/{batch_id}/undo")
+def undo_record(batch_id: int, db: Session = Depends(get_db)):
+    batch = db.get(RecordBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "记录不存在")
+    latest = db.scalars(select(RecordBatch.id).where(RecordBatch.conversation_id == batch.conversation_id)
+                        .order_by(RecordBatch.id.desc())).first()
+    if latest != batch.id or batch.before is None:
+        raise HTTPException(400, "只能撤销这段对话最近一次的记录")
+    clip_paths = [e.clip_path for e in db.query(Encounter).filter(Encounter.record_batch_id == batch.id) if e.clip_path]
+    manage.undo_batch(db, batch)
+    db.commit()
+    _unlink(clip_paths)
+    return {"ok": True}
+
+
+# ---------- 朗读 ----------
+
+MAX_TTS_CHARS = 5000
+
+
+class TTSIn(BaseModel):
+    text: str
+
+
+def _tts_cache_name(text: str) -> str:
+    """同样的文字、模型、音色只合成一次。"""
+    return "tts-" + hashlib.sha1(f"{config.TTS_MODEL}|{config.TTS_VOICE}|{text}".encode()).hexdigest()[:20] + ".wav"
+
+
+@app.post("/api/tts")
+def text_to_speech(body: TTSIn):
+    """把一段文字合成语音（整段合成完才返回）。服务端不能合成时返回空，前端用设备朗读。"""
+    text = body.text.strip()[:MAX_TTS_CHARS]
+    if not text or not tts.enabled():
+        return {"audio_url": None}
+    name = _tts_cache_name(text)
+    if not (config.UPLOAD_DIR / name).exists():
+        try:
+            tts.synthesize(text, name)
+        except tts.TTSError:
+            return {"audio_url": None}
+    return {"audio_url": _image_url(name)}
+
+
+@app.post("/api/tts/stream")
+def text_to_speech_stream(body: TTSIn):
+    """「朗读」：边合成边返回声音，约半秒出声；合成完存起来，同样的文字再读直接播文件。
+    事件：cached（已经合成过，给文件地址）或若干 pcm（一小段 24kHz 单声道 16 位，base64）→ done；出错时为 error。"""
+    text = body.text.strip()[:MAX_TTS_CHARS]
+    if not text:
+        raise HTTPException(400, "没有要朗读的文字")
+    if not tts.enabled():
+        raise HTTPException(400, "没有配置服务端语音合成，用设备朗读")
+    name = _tts_cache_name(text)
+
+    def events():
+        if (config.UPLOAD_DIR / name).exists():
+            yield _sse({"type": "cached", "audio_url": _image_url(name)})
+            return
+        pcm = bytearray()
+        try:
+            for chunk in tts.stream_long(text):
+                pcm.extend(chunk)
+                yield _sse({"type": "pcm", "rate": tts.PCM_RATE, "data": base64.b64encode(chunk).decode()})
+        except tts.TTSError as e:
+            yield _sse({"type": "error", "detail": str(e)})
+            return
+        if pcm:
+            voice.write_wav(bytes(pcm), tts.PCM_RATE, name)
+        yield _sse({"type": "done", "audio_url": _image_url(name) if pcm else None})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+# ---------- GAP ----------
+
+def _query_gaps(db: Session, start: date | None, end: date | None, skill: str | None, status: str | None,
+                hide_ignored: bool = False):
+    stmt = select(Gap)
+    if hide_ignored:  # 被忽略单元下还在观察中的 GAP 不导出
+        ignored = select(Unit.id).where(Unit.ignored.is_(True))
+        stmt = stmt.where(~((Gap.status == "observing") & Gap.unit_id.in_(ignored)))
+    if start or end:
+        occ = select(Encounter.gap_id)
+        if start:
+            occ = occ.where(Encounter.created_at >= datetime.combine(start, datetime.min.time()))
+        if end:
+            occ = occ.where(Encounter.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()))
+        stmt = stmt.where(Gap.id.in_(occ))
+    if status:
+        stmt = stmt.where(Gap.status == status)
+    gaps = db.scalars(stmt.order_by(Gap.updated_at.desc())).all()
+    if skill:  # skills 是 JSON 列，在 Python 里过滤更直观
+        gaps = [g for g in gaps if skill in g.skills]
+    return gaps
+
+
+@app.get("/api/gaps")
+def list_gaps(
+    start: date | None = None,
+    end: date | None = None,
+    skill: str | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    return [gap_out(g) for g in _query_gaps(db, start, end, skill, status)]
+
+
+class GapPatch(BaseModel):
+    recall_question: str | None = None
+    answer: str | None = None
+    status: Literal["observing", "active", "solved"] | None = None
+    gap_type: Literal["看不懂", "不会用", "说错写错", "听不出", "分不清"] | None = None
+    skills: list[Literal["读", "听", "说", "写"]] | None = None
+
+
+@app.patch("/api/gaps/{gap_id}")
+def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
+    gap = _get_gap(db, gap_id)
+    merged = False
+    if patch.gap_type is not None and patch.gap_type != gap.gap_type:
+        # 同一单元已有这种类型的 GAP：两张卡合成一张
+        gap, merged = manage.change_gap_type(db, gap, patch.gap_type)
+    if patch.skills is not None:
+        if not patch.skills:
+            raise HTTPException(400, "至少选一个类别")
+        gap.skills = list(dict.fromkeys(patch.skills))
+    if patch.recall_question is not None:
+        gap.recall_question = patch.recall_question.strip()
+    if patch.answer is not None:
+        gap.answer = patch.answer.strip()
+    if patch.status is not None and patch.status != gap.status:
+        if patch.status == "active":
+            schedule.reset(gap)
+        if patch.status == "solved":
+            db.add(ReviewAttempt(gap_id=gap.id, mode="manual", verdict="solved"))
+        gap.status = patch.status
+    gap.updated_at = datetime.now()
+    db.commit()
+    return {**gap_out(gap), "merged": merged}
+
+
+@app.delete("/api/gaps/{gap_id}")
+def delete_gap(gap_id: int, db: Session = Depends(get_db)):
+    gap = _get_gap(db, gap_id)
+    clip_paths = [e.clip_path for e in gap.encounters if e.clip_path]
+    manage.delete_gap(db, gap)
+    db.commit()
+    _unlink(clip_paths)
+    return {"ok": True}
+
+
+# ---------- 语言单元 ----------
+
+def _get_unit(db: Session, unit_id: int) -> Unit:
+    unit = db.get(Unit, unit_id)
+    if unit is None:
+        raise HTTPException(404, "单元不存在")
+    return unit
+
+
+class UnitPatch(BaseModel):
+    display: str | None = None
+    sense: str | None = None
+    note: str | None = None
+    ignored: bool | None = None
+    not_duplicate: bool = False  # 用户确认“不是重复”
+
+
+@app.patch("/api/units/{unit_id}")
+def update_unit(unit_id: int, patch: UnitPatch, db: Session = Depends(get_db)):
+    unit = _get_unit(db, unit_id)
+    if patch.display is not None or patch.sense is not None:
+        try:
+            manage.rename_unit(db, unit, patch.display, patch.sense)
+        except manage.UnitClash as e:
+            raise HTTPException(409, f"已经有单元「{e.unit.display}」，请用“合并到…”把两者合起来")
+    if patch.note is not None:
+        unit.note = patch.note.strip()
+    if patch.ignored is not None:
+        unit.ignored = patch.ignored
+    if patch.not_duplicate:
+        unit.possible_dup_of = None
+    unit.updated_at = datetime.now()
+    db.commit()
+    return {"ok": True}
+
+
+class UnitMerge(BaseModel):
+    into: int
+
+
+@app.post("/api/units/{unit_id}/merge")
+def merge_unit(unit_id: int, body: UnitMerge, db: Session = Depends(get_db)):
+    source, target = _get_unit(db, unit_id), _get_unit(db, body.into)
+    if source.id == target.id:
+        raise HTTPException(400, "不能合并到自己")
+    manage.merge_units(db, source, target)
+    db.commit()
+    return {"ok": True, "unit_id": target.id}
+
+
+# ---------- 复习 ----------
+
+@app.get("/api/review/next")
+def review_next(ahead: bool = False, db: Session = Depends(get_db)):
+    """今天到期的卡片（立即到期的最先）；ahead=true 时，没有到期的就提前取最早到期的一张。"""
+    active = _query_gaps(db, None, None, None, "active")
+    now = datetime.now()
+    due = sorted((g for g in active if schedule.is_due(g, now)),
+                 key=lambda g: (g.due_at is not None, g.due_at or g.created_at))
+    pick = due[0] if due else None
+    if pick is None and ahead and active:
+        pick = min(active, key=lambda g: g.due_at or g.created_at)
+    return {"gap": gap_out(pick) if pick else None, "due": len(due), "active": len(active)}
+
+
+def _finish_attempt(db: Session, gap: Gap, attempt: ReviewAttempt) -> dict:
+    attempt.before = schedule.snapshot(gap)
+    schedule.apply(gap, attempt.verdict)
+    gap.review_count += 1
+    db.add(attempt)
+    db.flush()
+    return attempt_out(attempt)
+
+
+class SelfReviewIn(BaseModel):
+    result: Literal["remembered", "forgot"]
+
+
+@app.post("/api/review/{gap_id}/self")
+def review_self(gap_id: int, body: SelfReviewIn, db: Session = Depends(get_db)):
+    """自评：想起来了 = 通过，没想起来 = 未通过。"""
+    gap = _get_gap(db, gap_id)
+    verdict = "pass" if body.result == "remembered" else "fail"
+    out = _finish_attempt(db, gap, ReviewAttempt(gap_id=gap.id, mode="self", verdict=verdict))
+    db.commit()
+    return {"attempt": out, "gap": gap_out(gap)}
+
+
+@app.post("/api/review/{gap_id}/answer")
+def review_answer(
+    gap_id: int,
+    text: str = Form(""),
+    audio: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    """打字或语音作答，由 AI 判卷；作答中出现的新错误会留下观察。"""
+    gap = _get_gap(db, gap_id)
+    audio_path = None
+    if audio is not None and audio.filename:
+        data = audio.file.read()
+        if not data.startswith(b"RIFF") or len(data) > MAX_AUDIO_BYTES:
+            raise HTTPException(400, "录音格式不对或太长")
+        audio_path = f"{uuid.uuid4().hex}.wav"
+        (config.UPLOAD_DIR / audio_path).write_bytes(data)
+        _require_speech(audio_path)
+    try:
+        answer = review.transcribe(audio_path) if audio_path else text.strip()
+        if audio_path and voice.is_no_speech(answer):
+            raise HTTPException(400, voice.NO_SPEECH)
+        if not answer:
+            raise HTTPException(400, "请先作答")
+        result = review.judge(gap, answer, audio_path)
+    except llm.LLMError as e:
+        raise HTTPException(502, str(e))
+
+    attempt = ReviewAttempt(
+        gap_id=gap.id,
+        mode="voice" if audio_path else "text",
+        answer_text=answer,
+        audio_path=audio_path,
+        verdict=result["verdict"],
+        ai_verdict=result["verdict"],
+        feedback={k: result[k] for k in ("comment", "corrected", "natural", "issues")},
+    )
+    out = _finish_attempt(db, gap, attempt)
+    new_errors = review.record_new_errors(db, gap, result["issues"], answer, audio_path)
+    attempt.feedback = {**attempt.feedback, "observation_ids": [e["encounter_id"] for e in new_errors]}
+    db.commit()
+    return {"attempt": out, "gap": gap_out(gap), "new_errors": new_errors}
+
+
+class DisputeIn(BaseModel):
+    verdict: Literal["pass", "partial", "fail"]
+    reason: str | None = None
+
+
+@app.post("/api/review/attempts/{attempt_id}/dispute")
+def dispute_attempt(attempt_id: int, body: DisputeIn, db: Session = Depends(get_db)):
+    """用户认为 AI 判错了：按用户的判定重新计算进度，并把这条存为待审核的争议案例。"""
+    attempt = db.get(ReviewAttempt, attempt_id)
+    if attempt is None or attempt.mode not in ("text", "voice"):
+        raise HTTPException(404, "作答记录不存在")
+    gap = attempt.gap
+    if gap.reviews[-1].id != attempt.id or not attempt.before:
+        raise HTTPException(400, "只能纠正这张卡最近一次的判定")
+    schedule.restore(gap, attempt.before)
+    attempt.verdict = body.verdict
+    attempt.disputed = body.verdict != attempt.ai_verdict
+    attempt.dispute_reason = (body.reason or "").strip() or None
+    attempt.dispute_reviewed = False
+    schedule.apply(gap, body.verdict)
+    if body.verdict == "pass" and attempt.feedback:  # 判为通过：AI 当时指出的“新错误”不成立，撤掉观察
+        review.undo_new_errors(db, attempt.feedback.get("observation_ids") or [])
+        attempt.feedback = {**attempt.feedback, "observation_ids": []}
+    db.commit()
+    return {"attempt": attempt_out(attempt), "gap": gap_out(gap)}
+
+
+@app.get("/api/review/disputes")
+def list_disputes(reviewed: bool = False, db: Session = Depends(get_db)):
+    """争议案例（用户点了“AI 判错了”），供开发者审核后整理进判卷范例。"""
+    rows = db.scalars(
+        select(ReviewAttempt)
+        .where(ReviewAttempt.disputed.is_(True), ReviewAttempt.dispute_reviewed.is_(reviewed))
+        .order_by(ReviewAttempt.id)
+    ).all()
+    return [
+        {**attempt_out(r), "gap_type": r.gap.gap_type, "recall_question": r.gap.recall_question,
+         "unit": r.gap.unit.display, "answer": r.gap.answer}
+        for r in rows
+    ]
+
+
+# ---------- 学习资料 ----------
+
+MAX_SUBTITLE_BYTES = 2 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # PDF / Word
+
+
+def _get_material(db: Session, material_id: int) -> Material:
+    m = db.get(Material, material_id)
+    if m is None:
+        raise HTTPException(404, "资料不存在")
+    return m
+
+
+def _material_brief(db: Session, m: Material) -> dict:
+    gap_count = db.scalar(select(func.count(func.distinct(Encounter.gap_id))).where(Encounter.material_id == m.id)) or 0
+    return {
+        "id": m.id, "title": m.title, "source_note": m.source_note, "link": m.link, "kind": m.kind,
+        "status": m.status, "progress": m.progress, "error": m.error, "segments": len(m.segments or []),
+        "gap_count": gap_count, "created_at": m.created_at.isoformat(),
+    }
+
+
+@app.get("/api/materials")
+def list_materials(db: Session = Depends(get_db)):
+    return [_material_brief(db, m) for m in db.scalars(select(Material).order_by(Material.id.desc())).all()]
+
+
+@app.get("/api/materials/{material_id}")
+def get_material(material_id: int, db: Session = Depends(get_db)):
+    m = _get_material(db, material_id)
+    gap_ids = db.scalars(select(Encounter.gap_id).where(Encounter.material_id == m.id).distinct()).all()
+    gaps = [gap_out(g) for g in db.scalars(select(Gap).where(Gap.id.in_(gap_ids))).all()]
+    used_in = select(Message.conversation_id).where(Message.material_id == m.id)
+    convs = db.scalars(select(Conversation).where((Conversation.material_id == m.id) | Conversation.id.in_(used_in))
+                       .order_by(Conversation.id.desc())).all()
+    return {
+        **_material_brief(db, m),
+        "segments": [{"label": materials.segment_label(m.segments, i), "text": s["text"]} for i, s in enumerate(m.segments or [])],
+        "notes": m.notes,
+        "images": [_image_url(p) for p in m.images or []],
+        "gaps": gaps,
+        "conversations": [{"id": c.id, "title": c.title, "created_at": c.created_at.isoformat()} for c in convs],
+    }
+
+
+def _check_material_info(title: str) -> str:
+    title = title.strip()
+    if not title:
+        raise HTTPException(400, "给资料起个标题，例如：XX 博主 第 12 期 · 拒绝邀约")
+    return title[:200]
+
+
+@app.post("/api/materials")
+def create_material(
+    title: str = Form(""),
+    source_note: str = Form(""),
+    link: str = Form(""),
+    text: str = Form(""),
+    file: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    """粘贴文字，或上传字幕/文本/PDF/Word 文件（推荐方式：最快、最准，不花转写费用）。"""
+    has_file = file is not None and bool(file.filename)
+    if has_file and not title.strip():
+        title = Path(file.filename).stem  # 在对话里直接上传时，标题先用文件名，之后可以在资料页改
+    title = _check_material_info(title)
+    kind = "text"
+    segments = None
+    if has_file:
+        ext = Path(file.filename).suffix.lower()
+        if ext in (".pdf", ".docx", ".doc"):
+            data = file.file.read(MAX_DOCUMENT_BYTES + 1)
+            if len(data) > MAX_DOCUMENT_BYTES:
+                raise HTTPException(400, f"PDF / Word 文件不能超过 {MAX_DOCUMENT_BYTES // 1024 // 1024}MB")
+            try:
+                segments, kind = materials.parse_document(data, ext)
+            except materials.DocumentError as e:
+                raise HTTPException(400, str(e))
+            if materials.total_chars(segments) > materials.MAX_TEXT_CHARS:
+                raise HTTPException(400, f"文字太长（超过 {materials.MAX_TEXT_CHARS // 10000} 万字），请分成几份资料")
+        else:
+            data = file.file.read(MAX_SUBTITLE_BYTES + 1)
+            if len(data) > MAX_SUBTITLE_BYTES:
+                raise HTTPException(400, "字幕/文本文件不能超过 2MB")
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = data.decode("gb18030", errors="replace")
+            kind = "subtitle"
+    if segments is None:
+        text = text.strip()
+        if not text:
+            raise HTTPException(400, "请粘贴资料文字，或选择字幕/文本/PDF/Word 文件")
+        if len(text) > materials.MAX_TEXT_CHARS:
+            raise HTTPException(400, f"文字太长（超过 {materials.MAX_TEXT_CHARS // 10000} 万字），请分成几份资料")
+        segments = materials.parse_text(text)
+    if not segments:
+        raise HTTPException(400, "没有读出内容，检查一下文件格式")
+    m = Material(title=title, source_note=source_note.strip(), link=link.strip(), kind=kind,
+                 segments=segments, status="preparing")
+    db.add(m)
+    db.commit()
+    materials.start_prepare(m.id)
+    return _material_brief(db, m)
+
+
+@app.post("/api/materials/audio")
+def create_audio_material(
+    title: str = Form(""),
+    source_note: str = Form(""),
+    link: str = Form(""),
+    chunks: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    """音频或录屏：浏览器先提取声音、切成 1 分钟一段的 WAV 上传，这里逐段转写后再备课。"""
+    if not title.strip() and chunks and chunks[0].filename:
+        title = "录音资料"
+    title = _check_material_info(title)
+    limit = materials.MAX_AUDIO_MINUTES * 60 // materials.AUDIO_CHUNK_SECONDS
+    if not chunks or len(chunks) > limit:
+        raise HTTPException(400, f"音频不能超过 {materials.MAX_AUDIO_MINUTES} 分钟")
+    paths = []
+    for c in chunks:
+        data = c.file.read(MAX_AUDIO_BYTES + 1)
+        if not data.startswith(b"RIFF") or len(data) > MAX_AUDIO_BYTES:
+            raise HTTPException(400, "音频分段格式不对")
+        path = f"mat-{uuid.uuid4().hex}.wav"
+        (config.UPLOAD_DIR / path).write_bytes(data)
+        paths.append(path)
+    m = Material(title=title, source_note=source_note.strip(), link=link.strip(), kind="audio",
+                 segments=[], audio_chunks=paths, status="transcribing", progress={"done": 0, "total": len(paths)})
+    db.add(m)
+    db.commit()
+    materials.start_transcribe(m.id)
+    return _material_brief(db, m)
+
+
+@app.post("/api/materials/images")
+def create_image_material(
+    title: str = Form(""),
+    source_note: str = Form(""),
+    link: str = Form(""),
+    images: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    """图片资料（报纸、书页、讲义的照片或截图）：按顺序逐张抄下文字后再备课。"""
+    title = _check_material_info(title.strip() or "图片资料")
+    if not images or len(images) > materials.MAX_IMAGES:
+        raise HTTPException(400, f"一份资料最多 {materials.MAX_IMAGES} 张图片")
+    paths = []
+    for img in images:
+        ext = ALLOWED_IMAGE_TYPES.get(img.content_type or "")
+        data = img.file.read(MAX_MATERIAL_IMAGE_BYTES + 1)
+        if ext is None or len(data) > MAX_MATERIAL_IMAGE_BYTES:
+            _unlink(paths)
+            raise HTTPException(400, "只支持 10MB 以内的 PNG / JPEG / WebP / GIF 图片")
+        path = f"mat-img-{uuid.uuid4().hex}{ext}"
+        (config.UPLOAD_DIR / path).write_bytes(data)
+        paths.append(path)
+    m = Material(title=title, source_note=source_note.strip(), link=link.strip(), kind="image",
+                 segments=[], images=paths, status="transcribing", progress={"done": 0, "total": len(paths)})
+    db.add(m)
+    db.commit()
+    materials.start_ocr(m.id)
+    return _material_brief(db, m)
+
+
+@app.post("/api/materials/{material_id}/retry")
+def retry_material(material_id: int, db: Session = Depends(get_db)):
+    m = _get_material(db, material_id)
+    if m.status != "failed":
+        raise HTTPException(400, "资料没有出错，不需要重试")
+    if m.kind == "audio" and not m.segments:
+        materials.start_transcribe(m.id)
+    elif m.kind == "image" and not m.segments:
+        materials.start_ocr(m.id)
+    else:
+        materials.start_prepare(m.id)
+    return {"ok": True}
+
+
+class MaterialPatch(BaseModel):
+    title: str | None = None
+    source_note: str | None = None
+    link: str | None = None
+
+
+@app.patch("/api/materials/{material_id}")
+def update_material(material_id: int, body: MaterialPatch, db: Session = Depends(get_db)):
+    m = _get_material(db, material_id)
+    if body.title is not None:
+        m.title = _check_material_info(body.title)
+    if body.source_note is not None:
+        m.source_note = body.source_note.strip()
+    if body.link is not None:
+        m.link = body.link.strip()
+    db.commit()
+    return _material_brief(db, m)
+
+
+@app.delete("/api/materials/{material_id}")
+def delete_material(material_id: int, db: Session = Depends(get_db)):
+    """删除资料和它的原音频、截下的原声片段；用它记下的 GAP 和对话都保留（只留文字），不再关联这份资料。"""
+    m = _get_material(db, material_id)
+    linked = db.query(Encounter).filter(Encounter.material_id == m.id)
+    paths = [*(m.audio_chunks or []), *(m.images or []), *(e.clip_path for e in linked if e.clip_path)]
+    db.query(Conversation).filter(Conversation.material_id == m.id).update({Conversation.material_id: None})
+    db.query(Message).filter(Message.material_id == m.id).update({Message.material_id: None})  # 对话里留着当时的标题
+    linked.update({Encounter.material_id: None, Encounter.material_seg: None, Encounter.clip_path: None})
+    db.delete(m)
+    db.commit()
+    _unlink(paths)
+    return {"ok": True}
+
+
+def _unlink(paths: list[str]):
+    for p in paths:
+        (config.UPLOAD_DIR / p).unlink(missing_ok=True)
+
+
+# ---------- 模板 ----------
+
+def _template_out(t: Template) -> dict:
+    return {"id": str(t.id), "name": t.name, "builtin": False, "spec": t.spec,
+            "updated_at": t.updated_at.isoformat(), "versions": len(t.versions)}
+
+
+def _get_template(db: Session, ref: str) -> Template:
+    t = db.get(Template, int(ref)) if ref.isdigit() else None
+    if t is None:
+        raise HTTPException(404, "模板不存在（内置模板不能修改，请先复制一份）")
+    return t
+
+
+def _resolve_spec(db: Session, ref: str) -> tuple[str, dict]:
+    if ref in templating.BUILTIN_TEMPLATES:
+        b = templating.BUILTIN_TEMPLATES[ref]
+        return b["name"], templating.normalize_spec(b["spec"])
+    t = _get_template(db, ref)
+    return t.name, templating.normalize_spec(t.spec)
+
+
+def _save_version(t: Template, spec: dict, note: str):
+    t.spec = spec
+    t.updated_at = datetime.now()
+    t.versions.append(TemplateVersion(spec=spec, note=note))
+
+
+@app.get("/api/templates")
+def list_templates(db: Session = Depends(get_db)):
+    builtins = [{"id": k, "name": v["name"], "builtin": True, "spec": templating.normalize_spec(v["spec"])}
+                for k, v in templating.BUILTIN_TEMPLATES.items()]
+    mine = db.scalars(select(Template).order_by(Template.updated_at.desc())).all()
+    return [_template_out(t) for t in mine] + builtins
+
+
+@app.get("/api/templates/options")
+def template_options():
+    """编辑器用：可选的内容来源、样式、分组、排序。"""
+    return {
+        "fields": [{"id": k, "name": v[0], "kind": v[1]} for k, v in templating.FIELDS.items()],
+        "styles": templating.STYLES,
+        "groups": templating.GROUPS,
+        "sorts": templating.SORTS,
+    }
+
+
+class TemplateCopy(BaseModel):
+    source: str  # 要复制的模板（内置或自己的）
+    name: str | None = None
+
+
+@app.post("/api/templates")
+def copy_template(body: TemplateCopy, db: Session = Depends(get_db)):
+    name, spec = _resolve_spec(db, body.source)
+    t = Template(name=(body.name or f"{name}（我的）").strip()[:100], spec=spec)
+    t.versions.append(TemplateVersion(spec=spec, note=f"复制自「{name}」"))
+    db.add(t)
+    db.commit()
+    return _template_out(t)
+
+
+@app.post("/api/templates/import")
+def import_template(
+    text: str = Form(""),
+    name: str = Form(""),
+    image: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    """给一份笔记样例（截图或文字），让 AI 照着设计模板。"""
+    content: list[dict] = [{"type": "text", "text": f"用户的笔记样例或要求：\n{text.strip() or '（见截图）'}"}]
+    if image is not None and image.filename:
+        ext = ALLOWED_IMAGE_TYPES.get(image.content_type or "")
+        if ext is None:
+            raise HTTPException(400, "只支持 PNG / JPEG / WebP / GIF 图片")
+        path = f"{uuid.uuid4().hex}{ext}"
+        (config.UPLOAD_DIR / path).write_bytes(image.file.read())
+        content.append(llm.image_part(config.UPLOAD_DIR / path))
+    elif not text.strip():
+        raise HTTPException(400, "请粘贴一份笔记样例，或上传一张截图")
+    system = TEMPLATE_DESIGN_SYSTEM.replace("{SCHEMA}", templating.schema_description())
+    try:
+        data = llm.parse_json(llm.complete([{"role": "system", "content": system}, {"role": "user", "content": content}]))
+    except llm.LLMError as e:
+        raise HTTPException(502, str(e))
+    spec = templating.normalize_spec(data.get("spec"))
+    if not spec["blocks"]:
+        raise HTTPException(502, "AI 没能从样例里设计出模板，换一张更清楚的截图，或用文字描述一下想要的格式")
+    t = Template(name=(name.strip() or str(data.get("name") or "我的模板")).strip()[:100], spec=spec)
+    t.versions.append(TemplateVersion(spec=spec, note="从样例导入"))
+    db.add(t)
+    db.commit()
+    return {"template": _template_out(t), "notes": str(data.get("notes") or "")}
+
+
+class TemplateUpdate(BaseModel):
+    name: str | None = None
+    spec: dict | None = None
+    note: str | None = None
+
+
+@app.put("/api/templates/{ref}")
+def update_template(ref: str, body: TemplateUpdate, db: Session = Depends(get_db)):
+    """改名，或手动调整模板（每次调整存一版）。"""
+    t = _get_template(db, ref)
+    if body.name is not None and body.name.strip():
+        t.name = body.name.strip()[:100]
+    if body.spec is not None:
+        spec = templating.normalize_spec(body.spec)
+        if spec != t.spec:
+            _save_version(t, spec, body.note or "手动调整")
+    t.updated_at = datetime.now()
+    db.commit()
+    return _template_out(t)
+
+
+class TemplateRevise(BaseModel):
+    instruction: str
+
+
+@app.post("/api/templates/{ref}/revise")
+def revise_template(ref: str, body: TemplateRevise, db: Session = Depends(get_db)):
+    """用一句话让 AI 改模板，改完存为新的一版。"""
+    t = _get_template(db, ref)
+    instruction = body.instruction.strip()
+    if not instruction:
+        raise HTTPException(400, "说说想怎么改")
+    system = TEMPLATE_REVISE_SYSTEM.replace("{SCHEMA}", templating.schema_description())
+    prompt = f"当前模板：\n{templating.spec_json(t.spec)}\n\n用户意见：{instruction}"
+    try:
+        data = llm.parse_json(llm.complete([{"role": "system", "content": system}, {"role": "user", "content": prompt}]))
+    except llm.LLMError as e:
+        raise HTTPException(502, str(e))
+    spec = templating.normalize_spec(data.get("spec"))
+    summary = str(data.get("summary") or "").strip()
+    changed = spec != t.spec and bool(spec["blocks"])
+    if changed:
+        _save_version(t, spec, f"AI 修改：{instruction}")
+        db.commit()
+    return {"template": _template_out(t), "summary": summary or ("已修改" if changed else "模板没有变化"), "changed": changed}
+
+
+@app.get("/api/templates/{ref}/versions")
+def template_versions(ref: str, db: Session = Depends(get_db)):
+    t = _get_template(db, ref)
+    return [{"id": v.id, "note": v.note, "created_at": v.created_at.isoformat(), "current": v.spec == t.spec}
+            for v in reversed(t.versions)]
+
+
+@app.post("/api/templates/{ref}/versions/{version_id}/restore")
+def restore_template_version(ref: str, version_id: int, db: Session = Depends(get_db)):
+    t = _get_template(db, ref)
+    v = next((v for v in t.versions if v.id == version_id), None)
+    if v is None:
+        raise HTTPException(404, "版本不存在")
+    _save_version(t, v.spec, f"退回到 {v.created_at:%m-%d %H:%M} 的版本（{v.note}）")
+    db.commit()
+    return _template_out(t)
+
+
+@app.delete("/api/templates/{ref}")
+def delete_template(ref: str, db: Session = Depends(get_db)):
+    db.delete(_get_template(db, ref))
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- 导出 ----------
+
+def _export_doc(db: Session, template: str, start, end, skill, status, limit=None) -> tuple[dict, dict]:
+    _, spec = _resolve_spec(db, template)
+    gaps = _query_gaps(db, start, end, skill, status, hide_ignored=True)
+    suffix = ""
+    if start or end or skill:
+        suffix = f"（{start or '最早'} 至 {end or '今天'}{'，' + skill if skill else ''}）"
+    return templating.build_doc(db, gaps, spec, limit=limit, title_suffix=suffix), spec
+
+
+@app.get("/api/export/preview")
+def export_preview(
+    template: str = "by_skill",
+    start: date | None = None,
+    end: date | None = None,
+    skill: str | None = None,
+    status: str | None = None,
+    limit: int = 5,
+    db: Session = Depends(get_db),
+):
+    doc, _ = _export_doc(db, template, start, end, skill, status, limit=max(1, min(limit, 50)))
+    return {"html": templating.render_fragment(doc), "total": doc["total"], "shown": doc["shown"],
+            "warnings": doc["warnings"], "title": doc["title"]}
+
+
+@app.get("/api/export")
+def export_gaps(
+    template: str = "by_skill",
+    format: Literal["html", "pdf", "fragment", "md", "xlsx"] = "html",
+    start: date | None = None,
+    end: date | None = None,
+    skill: str | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    doc, spec = _export_doc(db, template, start, end, skill, status)
+    stem = f"gap_notes_{date.today().isoformat()}"
+    if format == "fragment":  # 复制粘贴到 OneNote / Word 用
+        return HTMLResponse(templating.render_fragment(doc))
+    if format == "md":
+        return Response(templating.render_markdown_zip(doc), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
+    if format == "xlsx":
+        return Response(templating.render_xlsx(doc, spec),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{stem}.xlsx"'})
+    return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
+                        headers={"Content-Disposition": f'inline; filename="{stem}.html"'})

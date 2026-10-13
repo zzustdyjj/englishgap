@@ -1,0 +1,83 @@
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from . import config
+
+config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+engine = create_engine(
+    f"sqlite:///{config.DB_PATH}", connect_args={"check_same_thread": False}
+)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# 已有数据库升级时需要补上的列：(表, 列, 类型)
+_ADDED_COLUMNS = [
+    ("messages", "audio_path", "VARCHAR(300)"),
+    ("occurrences", "audio_path", "VARCHAR(300)"),
+    ("gaps", "step", "INTEGER NOT NULL DEFAULT 0"),
+    ("gaps", "due_at", "DATETIME"),
+    ("gaps", "streak", "INTEGER NOT NULL DEFAULT 0"),
+    ("units", "ignored", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("conversations", "auto_titled", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("record_batches", "results", "JSON"),
+    ("record_batches", "before", "JSON"),
+    ("messages", "misheard", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("conversations", "material_id", "INTEGER"),
+    ("encounters", "material_id", "INTEGER"),
+    ("encounters", "material_seg", "INTEGER"),
+    ("messages", "material_id", "INTEGER"),
+    ("messages", "correction", "JSON"),
+    ("encounters", "clip_path", "VARCHAR(300)"),
+    ("materials", "word_times", "JSON"),
+    ("messages", "material_mode", "VARCHAR(10)"),
+    ("materials", "images", "JSON"),
+    ("review_attempts", "record_batch_id", "INTEGER"),
+    ("review_attempts", "conversation_id", "INTEGER"),
+]
+
+
+def _tables(conn) -> set[str]:
+    return {r[0] for r in conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def init_db():
+    from . import migrate, models  # noqa: F401  注册所有表
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+        tables = _tables(conn)
+        for table, column, type_ in _ADDED_COLUMNS:
+            if table not in tables:
+                continue
+            existing = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {type_}")
+        need_migration = migrate.needs_migration(conn)
+
+    if need_migration:
+        with engine.connect() as conn:  # 把 WAL 内容写回主文件，备份才完整
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        migrate.backup()
+        with engine.begin() as conn:
+            migrate.rename_legacy(conn)
+
+    Base.metadata.create_all(engine)
+
+    with engine.begin() as conn:
+        if "legacy_gaps" in _tables(conn):
+            migrate.copy_legacy(conn)
+        if "review_events" in _tables(conn):
+            migrate.move_review_events(conn)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
