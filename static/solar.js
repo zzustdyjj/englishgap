@@ -259,12 +259,17 @@ function updateRocks(t, dt) {
 }
 
 // ---------- 镜头：首页 / 星系 / 飞到某颗行星 ----------
-const view = { mode: "home", focus: null, yaw: 0, tween: null };
+const view = { mode: "home", focus: null, yaw: 0, tween: null, sysYaw: 0, sysPitch: 0.62 };
 const camPos = new THREE.Vector3(0, 0.5, 8), camTarget = new THREE.Vector3();
 camera.position.copy(camPos);
 const HOME = { pos: new THREE.Vector3(0, 0.5, 8), target: new THREE.Vector3(0, 0, 0) };
-const SYSTEM = () => ({ pos: new THREE.Vector3(0, 13 + (innerHeight / innerWidth) * 4, 17 + (innerHeight / innerWidth) * 5),
-  target: new THREE.Vector3(0, -1.2, 0) });
+// 星系：镜头绕着太阳，可以左右转、上下调俯仰
+const SYSTEM = () => {
+  const dist = 21 + (innerHeight / innerWidth) * 6;
+  const pitch = view.sysPitch;
+  return { pos: new THREE.Vector3(Math.sin(view.sysYaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist,
+    Math.cos(view.sysYaw) * Math.cos(pitch) * dist), target: new THREE.Vector3(0, -1.2, 0) };
+};
 
 function focusView(p) {
   const w = new THREE.Vector3();
@@ -302,21 +307,35 @@ $("#back").addEventListener("click", () => setMode(view.mode === "focus" ? "syst
 
 // ---------- 手势：上滑看星系、下滑回去；点行星飞过去；在土星环里拖动转、点石头 ----------
 const pointer = { down: false, x: 0, y: 0, moved: false };
-canvas.addEventListener("pointerdown", (e) => Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false }));
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.setPointerCapture?.(e.pointerId); // 手指滑出画布也照样收到
+  Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false });
+});
 canvas.addEventListener("pointermove", (e) => {
   if (!pointer.down) return;
-  const dx = e.clientX - pointer.x;
+  const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
   if (Math.hypot(e.clientX - pointer.sx, e.clientY - pointer.sy) > 8) pointer.moved = true;
-  if (view.mode === "focus" && pointer.moved) { view.yaw -= dx * 0.008; if (!view.tween) applyFocus(); }
+  if (pointer.moved && !view.tween) {
+    if (view.mode === "focus") { view.yaw -= dx * 0.008; applyFocus(); }
+    if (view.mode === "system") { // 拖着转整个星系
+      view.sysYaw -= dx * 0.006;
+      view.sysPitch = Math.min(1.35, Math.max(0.15, view.sysPitch + dy * 0.004));
+      const d = SYSTEM();
+      camera.position.copy(d.pos);
+      camTarget.copy(d.target);
+    }
+  }
   pointer.x = e.clientX; pointer.y = e.clientY;
 });
-canvas.addEventListener("pointerup", (e) => {
+function endPointer(e, cancelled) {
+  if (!pointer.down) return;
   pointer.down = false;
   const dy = e.clientY - pointer.sy;
-  if (view.mode === "home" && dy < -50) return setMode("system");
-  if (view.mode === "system" && dy > 80) return setMode("home");
-  if (!pointer.moved) tap(e.clientX, e.clientY);
-});
+  if (view.mode === "home" && dy < -40) return setMode("system");
+  if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);
+}
+canvas.addEventListener("pointerup", (e) => endPointer(e, false));
+canvas.addEventListener("pointercancel", (e) => endPointer(e, true));
 
 const ray = new THREE.Raycaster();
 function tap(x, y) {
