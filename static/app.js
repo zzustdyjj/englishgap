@@ -85,7 +85,7 @@ const showTab = (name) => showPage(name === "learn" ? "chat" : name);
 
 // 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
 function setTopbar() {
-  $("#top-title").textContent = currentPage === "chat" ? (state.title || "今天") : PAGES[currentPage]?.title || "MindGap";
+  $("#top-title").textContent = currentPage === "chat" ? (state.title || "今天") : PAGES[currentPage]?.title || "Iris";
   const actions = [];
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
@@ -1522,7 +1522,7 @@ async function askForOverlay() {
   if (go) plugin.requestOverlay().catch(() => {});
 }
 
-// 在安卓 App 里：麦克风开着时启动前台服务（通知栏常驻“MindGap 正在对话”），切到别的应用、关屏也不断；网页里什么都不做
+// 在安卓 App 里：麦克风开着时启动前台服务（通知栏常驻“Iris 正在对话”），切到别的应用、关屏也不断；网页里什么都不做
 function keepAliveInApp(on) {
   const plugin = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
   if (!plugin) return;

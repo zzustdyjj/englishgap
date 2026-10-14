@@ -2,6 +2,7 @@ package com.mindgap.iris;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -10,23 +11,36 @@ import android.graphics.Shader;
 import android.os.SystemClock;
 import android.view.View;
 
-/** 悬浮窗里的小 Iris：渐变圆 + 笑眼，外圈跟着状态动（在听时呼吸、在想时转、在说时一圈圈波纹、暂停时变淡闭眼）。 */
+import androidx.core.graphics.PathParser;
+
+/** 悬浮窗里的小 Iris：渐变圆里一朵白色鸢尾（和 App 图标同一朵），外圈跟着状态动（在听时呼吸、在想时转、在说时一圈圈波纹、暂停时变淡）。 */
 public class BubbleView extends View {
 
     private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint eyes = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint flower = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path path = new Path();
+    private static final String[] IRIS = {
+        "M12 11.2C10.4 8.6 10.6 5.2 12 2.6c1.4 2.6 1.6 6 0 8.6z",
+        "M11.4 10.6C9.2 9.4 7.9 7.2 8.1 4.6c2 .9 3.3 3 3.3 6z",
+        "M12.6 10.6c2.2-1.2 3.5-3.4 3.3-6-2 .9-3.3 3-3.3 6z",
+        "M12 11.2c-2.6-.9-5.6-.2-7.6 2.2 1.1 1.6 2.8 2.1 4.3 1.6 1.5-.6 2.5-2 3.3-3.8z",
+        "M12 11.2c2.6-.9 5.6-.2 7.6 2.2-1.1 1.6-2.8 2.1-4.3 1.6-1.5-.6-2.5-2-3.3-3.8z",
+        "M12 12.5v9",
+        "M12 20.2c1.3-1.8 2.9-2.8 4.6-3.1"
+    };
+    private final Path iris = new Path(), drawn = new Path();
+    private final Matrix fit = new Matrix();
     private final RectF arc = new RectF();
     private final long start = SystemClock.uptimeMillis();
     private String state = "awake";
 
     public BubbleView(Context context) {
         super(context);
-        eyes.setStyle(Paint.Style.STROKE);
-        eyes.setColor(0xFFFFFFFF);
-        eyes.setStrokeCap(Paint.Cap.ROUND);
-        eyes.setStrokeJoin(Paint.Join.ROUND);
+        flower.setStyle(Paint.Style.STROKE);
+        flower.setColor(0xFFFFF7F0);
+        flower.setStrokeCap(Paint.Cap.ROUND);
+        flower.setStrokeJoin(Paint.Join.ROUND);
+        for (String d : IRIS) iris.addPath(PathParser.createPathFromPathData(d));
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeCap(Paint.Cap.ROUND);
     }
@@ -34,16 +48,6 @@ public class BubbleView extends View {
     void setState(String s) {
         state = s == null ? "awake" : s;
         invalidate();
-    }
-
-    private void eye(float s, float ox, float oy, float footX, float apexX, float apexY, float innerX) {
-        float footY = 78, innerY = 72;
-        float p1x = apexX + (footX - apexX) * 0.16f, p1y = apexY + (footY - apexY) * 0.16f;
-        float p2x = apexX + (innerX - apexX) * 0.224f, p2y = apexY + (innerY - apexY) * 0.224f;
-        path.moveTo(ox + footX * s, oy + footY * s);
-        path.lineTo(ox + p1x * s, oy + p1y * s);
-        path.quadTo(ox + apexX * s, oy + apexY * s, ox + p2x * s, oy + p2y * s);
-        path.lineTo(ox + innerX * s, oy + innerY * s);
     }
 
     @Override
@@ -82,16 +86,14 @@ public class BubbleView extends View {
         float breathe = "awake".equals(state) ? 1 + 0.03f * (float) Math.sin(t * 2) : 1;
         c.drawCircle(cx, cy, r * breathe, body);
 
-        // 笑眼（暂停时眯起来）
-        float s = r * 1.15f / 88f;
-        float ox = cx - 60 * s, oy = cy - 63 * s;
-        float apexY = paused ? 70 : 44;
-        path.reset();
-        eye(s, ox, oy, 16, 36, apexY, 52);
-        eye(s, ox, oy, 104, 84, apexY, 68);
-        eyes.setStrokeWidth(12 * s);
-        eyes.setAlpha(paused ? 170 : 255);
-        c.drawPath(path, eyes);
+        // 鸢尾：24×24 的线稿放大到圆里（暂停时淡一点）
+        float k = r * 1.5f / 24f;
+        fit.setScale(k, k);
+        fit.postTranslate(cx - 12 * k, cy - 12 * k);
+        iris.transform(fit, drawn);
+        flower.setStrokeWidth(1.5f * k);
+        flower.setAlpha(paused ? 150 : 240);
+        c.drawPath(drawn, flower);
 
         postInvalidateOnAnimation();
     }

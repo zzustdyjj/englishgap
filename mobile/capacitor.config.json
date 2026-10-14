@@ -1,6 +1,6 @@
 {
   "appId": "com.mindgap.iris",
-  "appName": "MindGap",
+  "appName": "Iris",
   "webDir": "www",
   "server": {
     "url": "https://47.96.26.185:8000",

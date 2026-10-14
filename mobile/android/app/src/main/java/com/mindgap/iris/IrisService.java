@@ -14,7 +14,7 @@ import android.os.PowerManager;
 import androidx.core.app.NotificationCompat;
 
 /**
- * Iris 醒着、麦克风开着时的前台服务：通知栏常驻一条“MindGap 正在对话”，
+ * Iris 醒着、麦克风开着时的前台服务：通知栏常驻一条“Iris 正在对话”，
  * 告诉系统 App 在后台用麦克风，切到别的应用、关屏时别把它停掉。
  */
 public class IrisService extends Service {
@@ -36,8 +36,8 @@ public class IrisService extends Service {
         PendingIntent back = PendingIntent.getActivity(this, 0, open,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher_foreground)
-            .setContentTitle("MindGap 正在对话")
+            .setSmallIcon(R.drawable.ic_stat_iris)
+            .setContentTitle("Iris 正在对话")
             .setContentText("Iris 在听。点这里回到对话")
             .setContentIntent(back)
             .setOngoing(true)

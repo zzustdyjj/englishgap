@@ -1,6 +1,6 @@
 {
-  "name": "MindGap",
-  "short_name": "MindGap",
+  "name": "Iris",
+  "short_name": "Iris",
   "description": "和 Iris 用英语聊天，聊完自动整理你的 GAP",
   "start_url": "/",
   "scope": "/",
