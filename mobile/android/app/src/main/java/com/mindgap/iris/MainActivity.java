@@ -3,6 +3,9 @@ package com.mindgap.iris;
 import android.os.Bundle;
 import android.webkit.WebView;
 
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -11,6 +14,11 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(IrisPlugin.class);
         super.onCreate(savedInstanceState);
+        // 状态栏和底部导航条后面是 App 的深色，上面的图标用白色
+        getWindow().getDecorView().setBackgroundColor(0xFF0E0C12);
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(false);
+        bars.setAppearanceLightNavigationBars(false);
     }
 
     @Override

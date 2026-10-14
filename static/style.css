@@ -239,6 +239,7 @@ body.drawer-open #drawer-backdrop { display: block; }
   .drawer-convs li.conv .conv-more { visibility: hidden; }
   .drawer-convs li.conv:hover .conv-more, .drawer-convs li.conv.active .conv-more { visibility: visible; }
 }
+.drawer-head { padding-top: calc(12px + env(safe-area-inset-top, 0px)) !important; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 8px 18px; }
 .brand { font: 800 21px/1 system-ui, sans-serif; letter-spacing: -.03em; }
 .brand b { color: #d33a2c; }
