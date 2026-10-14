@@ -19,7 +19,7 @@ const Iris = (() => {
     organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, speed: 0.35, gather: 1 },
   };
   const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
-    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true };
+    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0 };
   let host, glCanvas, ov, ctx, hit, gl = null, U = {};
   let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, glScale = 0.7, last = 0;
   let tapHandler = null, recallHandler = null;
@@ -160,7 +160,7 @@ void main(){
     if (gl) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(U.u_res, glCanvas.width, glCanvas.height);
-      gl.uniform2f(U.u_center, CX * glScale, CY * glScale);
+      gl.uniform2f(U.u_center, (CX + S.pan) * glScale, CY * glScale);
       gl.uniform1f(U.u_rad, R * glScale);
       gl.uniform1f(U.u_time, reduce ? t * 0.3 : t);
       gl.uniform1f(U.u_flow, S.flowT);
@@ -174,11 +174,12 @@ void main(){
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else {
       const r = R * (1 + (1 - c.gather) * 2.2);
-      const g = ctx.createRadialGradient(CX - r * 0.3, CY - r * 0.35, r * 0.1, CX, CY, r);
+      const cx = CX + S.pan;
+      const g = ctx.createRadialGradient(cx - r * 0.3, CY - r * 0.35, r * 0.1, cx, CY, r);
       g.addColorStop(0, "#ff9f43"); g.addColorStop(0.6, "#ff6b5a"); g.addColorStop(1, "rgba(232,80,138,0)");
       ctx.globalAlpha = c.bright * (0.4 + 0.6 * c.gather);
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(CX, CY, r, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, CY, r, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
     }
   }
@@ -276,9 +277,12 @@ void main(){
 
   function drawWords() {
     const fs = Math.max(13, R * 0.13);
+    const away = Math.max(0, 1 - Math.abs(S.pan) / (W * 0.12)); // 划走到一半时，雾里的字已经淡没了，只剩雾
+    if (away <= 0.01) return;
+    ctx.globalAlpha = away;
     for (const w of S.words) {
       if (w.alpha <= 0.01) continue;
-      const x = CX + w.x * R, y = CY + w.y * R;
+      const x = CX + S.pan + w.x * R, y = CY + w.y * R;
       ctx.save();
       if (w.phase === "settle" && w.dot > 0.6) {
         ctx.fillStyle = `rgba(${ERR}, ${w.alpha})`;
@@ -312,6 +316,7 @@ void main(){
       ctx.fillText(w.text, x, y);
       ctx.restore();
     }
+    ctx.globalAlpha = 1;
   }
 
   function frame(ms) {
@@ -397,6 +402,8 @@ void main(){
     get mode() { return S.mode; },
     level(v) { S.level = v; },
     dim(on) { S.dim = on; },
+    // 左右划时雾跟着慢慢挪（视差）：前景走多少，雾只走一部分
+    pan(px) { S.pan = px; },
     // 你说的话：只放实词，像墨滴落进去
     say(text, stagger = 260) {
       contentWords(text).slice(0, 12).forEach((w, i) => setTimeout(() => addWord(w, "you"), i * stagger));

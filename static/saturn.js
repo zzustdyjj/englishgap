@@ -1,5 +1,6 @@
 // 土星：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
-// 在 App 里从首页左划进来（嵌在 iframe 里），右划回去；上下拖动换个角度看；点石头看那条 GAP。
+// 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾），右划回去：横着拖的手指交给父页面跟手。
+// 上下拖动换个角度看；点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
 
 const $ = (s) => document.querySelector(s);
@@ -58,7 +59,7 @@ function cloudTexture(seed, rgb) {
 }
 const nebulae = [];
 [[1, "255, 150, 90", -40, 18, -70, 120], [2, "190, 110, 220", 50, -10, -80, 140], [3, "255, 110, 140", 10, 40, -95, 160],
-  [4, "120, 150, 230", -60, -30, -60, 110]].forEach(([seed, rgb, x, y, z, size]) => {
+  [4, "120, 150, 230", -60, -30, -60, 110]].slice(0, embedded ? 0 : 4).forEach(([seed, rgb, x, y, z, size]) => { // App 里底下已经有雾
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTexture(seed * 7 + 3, rgb), transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, opacity: 0.8 }));
   sp.position.set(x, y, z);
@@ -221,7 +222,9 @@ canvas.addEventListener("pointermove", (e) => {
   if (!pointer.moved && Math.hypot(tx, ty) > 8) {
     pointer.moved = true;
     pointer.axis = Math.abs(tx) > Math.abs(ty) ? "x" : "y"; // 横着划是翻页，竖着拖是换角度
+    if (pointer.axis === "x") tell({ type: "saturn:drag-start", x: pointer.sx, y: pointer.sy });
   }
+  if (pointer.axis === "x") tell({ type: "saturn:drag", x: e.clientX, y: e.clientY });
   if (pointer.axis === "y") {
     const dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
     view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + dy * 0.004));
@@ -234,6 +237,7 @@ function endPointer(e, cancelled) {
   if (!pointer.down) return;
   pointer.down = false;
   const dx = e.clientX - pointer.sx, dy = e.clientY - pointer.sy;
+  if (pointer.axis === "x" && embedded) return tell({ type: "saturn:drag-end", x: e.clientX });
   if (pointer.axis === "x" && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
   if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);
 }

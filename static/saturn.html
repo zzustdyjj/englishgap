@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07060b">
 <title>GAP 库</title>
+<script>if (window.parent !== window) document.documentElement.classList.add("embedded");</script>
 <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif+SC:wght@300;400&display=swap">
 <style>
@@ -13,6 +14,7 @@
         --coral: #ff6b5a; --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
         --font-ui: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; --font-word: "Instrument Serif", Georgia, serif; }
 [hidden] { display: none !important; }
+html.embedded body { background: transparent; } /* 在 App 里：背景透明，透出 Iris 的雾 */
 html, body { height: 100%; margin: 0; overscroll-behavior: none; }
 body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); color: var(--fg); font: 15px/1.5 var(--font-ui);
        overflow: hidden; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }

@@ -451,16 +451,29 @@ body[data-iris="thinking"] .mic-ring { opacity: .8; animation: ring-spin 1.2s li
 .theme-pick button { min-height: 40px; padding: 0 16px; border-radius: 999px; }
 .theme-pick button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
 
-/* 首页左右划：右划拉出功能（抽屉），左划进土星。横着的手势交给我们，竖着的留给页面 */
+/* 首页左右划：右划拉出功能（抽屉），左划进土星。三处是同一片雾里的三个位置（app.js 里的 nav）：
+   --fg 是首页前景的横向位移，跟着手指走；雾固定在屏幕上，由 Iris.pan 在里面慢慢挪（视差）；--veil 让雾往土星那边沉进深空 */
 #home { touch-action: pan-y; }
+#drawer { touch-action: pan-y; background: color-mix(in srgb, var(--card) 72%, transparent);
+          -webkit-backdrop-filter: blur(22px) saturate(1.15); backdrop-filter: blur(22px) saturate(1.15); }
 #swipe-hint { position: absolute; left: 0; right: 0; top: 50%; display: flex; justify-content: space-between; padding: 0 14px;
               color: var(--iris-muted); font-size: 12px; letter-spacing: .2em; opacity: 0; pointer-events: none; z-index: 2;
               transition: opacity 1.2s; }
 #swipe-hint.show { opacity: .55; }
-#saturn-layer { position: fixed; inset: 0; z-index: 46; background: #07060b; visibility: hidden;
-                transform: translateX(100%); transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
-body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
-#saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; }
-body.saturn-open #home { transform: translateX(-18%); opacity: .4; }
-#home { transition: transform .55s cubic-bezier(.22,.8,.24,1), opacity .55s; }
-@media (prefers-reduced-motion: reduce) { #saturn-layer, #home { transition: none; } }
+#home-veil { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #05040a; opacity: var(--veil, 0); }
+#saturn-layer { position: fixed; inset: 0; z-index: 46; pointer-events: none; }
+body.saturn-open #saturn-layer { pointer-events: auto; }
+#saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
+@media (max-width: 899px) {
+  #home { transform: translateX(var(--fg, 0px)); background: none; overflow: visible; } /* 雾在它里面，但不能被它的边裁掉 */
+  #iris-stage { transform: translateX(calc(-1 * var(--fg, 0px))); /* 雾不跟着前景走 */
+                background: radial-gradient(circle at 50% 42%, var(--iris-glow), var(--iris-bg) 62%); }
+  #saturn-layer { transform: translateX(calc(100vw + var(--fg, 0px))); }
+  body.on-home #drawer { transform: translateX(calc(-100% + clamp(0px, var(--fg, 0px), var(--dw, 272px)))); transition: none; }
+  body.on-home #drawer-backdrop { background: transparent; }
+}
+@media (min-width: 900px) { /* 宽屏：抽屉常驻，土星整页滑进来 */
+  #saturn-layer { background: #07060b; transform: translateX(100%); visibility: hidden;
+                  transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
+  body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
+}
