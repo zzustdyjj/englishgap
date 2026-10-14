@@ -28,7 +28,7 @@ const Iris = (() => {
 precision highp float;
 uniform vec2 u_res; uniform vec2 u_center; uniform float u_rad; uniform float u_time; uniform float u_flow;
 uniform float u_energy; uniform float u_swirl; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
-uniform float u_gather;
+uniform float u_gather; uniform float u_light;
 uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -89,7 +89,10 @@ void main(){
   float density = mix(mist * 0.55, 1.0, g * g);
   float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d) * g;
   float a = clamp((body * density + glow) * u_bright, 0.0, 1.0);
-  vec3 rgb = col * a * mix(1.35, 1.0, g);  // 雾的颜色提亮一点，像光透过烟
+  // 深色主题：雾提亮一点，像光透过烟；浅色主题：雾更淡、更柔，像晨雾里的霞光
+  vec3 mistCol = mix(col * mix(1.35, 1.0, u_light), mix(col, vec3(1.0, 0.96, 0.93), 0.3), u_light);
+  a *= mix(1.0, mix(0.7, 1.0, g), u_light);
+  vec3 rgb = mix(mistCol, col, g) * a;
   gl_FragColor = vec4(min(rgb, vec3(a)), a);
 }`;
 
@@ -117,7 +120,7 @@ void main(){
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash",
-        "u_gather", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+        "u_gather", "u_light", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform3fv(U.u_c1, COLORS[0]);
       gl.uniform3fv(U.u_c2, COLORS[1]);
       gl.uniform3fv(U.u_c3, COLORS[2]);
@@ -167,6 +170,7 @@ void main(){
       gl.uniform1f(U.u_bright, c.bright);
       gl.uniform1f(U.u_splash, S.splash);
       gl.uniform1f(U.u_gather, c.gather);
+      gl.uniform1f(U.u_light, S.light ? 1 : 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else {
       const r = R * (1 + (1 - c.gather) * 2.2);
@@ -319,8 +323,8 @@ void main(){
       ctx.font = `italic ${size}px "Instrument Serif", Georgia, "Times New Roman", serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       if (memory) {
-        ctx.fillStyle = `rgba(255, 244, 236, ${w.alpha})`;
-        ctx.shadowColor = "rgba(255, 150, 110, 0.7)";
+        ctx.fillStyle = S.light ? `rgba(70, 38, 48, ${w.alpha})` : `rgba(255, 244, 236, ${w.alpha})`;
+        ctx.shadowColor = S.light ? "rgba(255, 255, 255, 0.9)" : "rgba(255, 150, 110, 0.7)";
         ctx.shadowBlur = 14;
         const width = ctx.measureText(w.text).width;
         w.box = { x0: x - width / 2 - 10, x1: x + width / 2 + 10, y0: y - size, y1: y + size }; // 点击范围
@@ -457,6 +461,8 @@ void main(){
     },
     contentWords,
     onTap(fn) { tapHandler = fn; },
+    // 主题：浅色时雾更淡、摘要用深色字
+    setTheme(light) { S.light = !!light; },
     onRecallTap(fn) { recallHandler = fn; },
   };
 })();

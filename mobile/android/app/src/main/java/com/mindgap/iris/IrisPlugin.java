@@ -46,6 +46,20 @@ public class IrisPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void insets(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("top", MainActivity.insetTop);
+        r.put("bottom", MainActivity.insetBottom);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void barStyle(PluginCall call) {
+        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).setBarStyle(call.getBoolean("dark", true));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void overlay(PluginCall call) {
         JSObject r = new JSObject();
         r.put("granted", Settings.canDrawOverlays(getContext()));

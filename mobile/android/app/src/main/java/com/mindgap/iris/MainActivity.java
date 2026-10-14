@@ -1,24 +1,52 @@
 package com.mindgap.iris;
 
+import android.graphics.Color;
 import android.os.Bundle;
 import android.webkit.WebView;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    /** 状态栏、底部导航条的高度（dp）：网页按它留白，内容铺满全屏但不被挡住。 */
+    static volatile float insetTop = 0, insetBottom = 0;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(IrisPlugin.class);
         super.onCreate(savedInstanceState);
-        // 状态栏和底部导航条后面是 App 的深色，上面的图标用白色
-        getWindow().getDecorView().setBackgroundColor(0xFF0E0C12);
-        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-        bars.setAppearanceLightStatusBars(false);
-        bars.setAppearanceLightNavigationBars(false);
+        // 铺满全屏：状态栏、导航条透明，后面就是页面自己的颜色（侧边栏打开时就是侧边栏的颜色）
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        setBarStyle(true);
+        WebView webView = getBridge().getWebView();
+        ViewCompat.setOnApplyWindowInsetsListener(webView, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            float d = getResources().getDisplayMetrics().density;
+            insetTop = bars.top / d;
+            insetBottom = bars.bottom / d;
+            v.post(() -> ((WebView) v).evaluateJavascript(
+                "document.documentElement.style.setProperty('--sat','" + insetTop + "px');"
+                    + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');", null));
+            return insets;
+        });
+    }
+
+    /** 深色主题：状态栏图标用白色；浅色主题：用黑色。 */
+    void setBarStyle(boolean dark) {
+        runOnUiThread(() -> {
+            getWindow().getDecorView().setBackgroundColor(dark ? 0xFF0E0C12 : 0xFFF6F2EE);
+            WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            bars.setAppearanceLightStatusBars(!dark);
+            bars.setAppearanceLightNavigationBars(!dark);
+        });
     }
 
     @Override

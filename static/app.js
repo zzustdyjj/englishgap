@@ -1281,6 +1281,37 @@ function hfStop() {
   keepAliveInApp(false);
 }
 
+// ---------- 主题：深色 / 浅色 / 跟随系统 ----------
+
+const THEMES = [["dark", "深色"], ["light", "浅色"], ["system", "跟随系统"]];
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+const themeChoice = () => { try { return localStorage.getItem("theme") || "dark"; } catch { return "dark"; } };
+
+function applyTheme(choice = themeChoice()) {
+  document.documentElement.dataset.theme = choice;
+  const light = choice === "light" || (choice === "system" && systemLight.matches);
+  Iris.setTheme(light); // 意识流也换成对应的一套颜色
+  $('meta[name="theme-color"]').content = light ? "#f6f2ee" : "#0e0c12";
+  irisPlugin()?.barStyle?.({ dark: !light }).catch(() => {}); // App 里状态栏图标跟着换黑白
+}
+systemLight.addEventListener("change", () => themeChoice() === "system" && applyTheme());
+
+function setTheme(choice) {
+  try { localStorage.setItem("theme", choice); } catch {}
+  applyTheme(choice);
+}
+
+// App 里：状态栏、底部导航条的高度由原生代码告诉网页，页面按它留白（像 ChatGPT 一样铺满全屏）
+async function applyInsets() {
+  const plugin = irisPlugin();
+  if (!plugin?.insets) return;
+  try {
+    const { top, bottom } = await plugin.insets();
+    document.documentElement.style.setProperty("--sat", `${top}px`);
+    document.documentElement.style.setProperty("--sab", `${bottom}px`);
+  } catch {}
+}
+
 // ---------- 安卓 App：悬浮窗 ----------
 // App 切到后台、Iris 醒着时，屏幕边上浮着一个小 Iris（原生代码画的）。点开有三个小圆点：回到对话、暂停/继续、结束。
 const irisPlugin = () => window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
@@ -2306,6 +2337,14 @@ async function loadSettings() {
       h("button", { class: "primary", onclick: save("profile_ai", seen, "已保存") }, "保存"),
       h("button", { onclick: () => showVersions("profile_ai", versions) }, "历史版本")),
     versions,
+    h("h3", {}, "外观"),
+    h("div", { class: "theme-pick", role: "group", "aria-label": "主题" }, ...THEMES.map(([key, name]) =>
+      h("button", { type: "button", "aria-pressed": String(themeChoice() === key),
+        onclick: (e) => {
+          setTheme(key);
+          e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
+        } }, name))),
+    h("p", { class: "muted" }, "Iris 的意识流也有深浅两套颜色，跟着这里变。"),
     h("h3", {}, "语音"),
     h("label", { class: "check", for: "captions-default" }, captions, " 默认显示字幕（Iris 说的话）。不显示时只听，练听力；点一下屏幕可以临时打开"),
     state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
@@ -2338,6 +2377,8 @@ async function showVersions(key, box) {
   $("#mock-banner").classList.toggle("hidden", !state.status.mock);
   try { state.captions = localStorage.getItem("captions") === "1"; } catch {}
   Iris.mount($("#iris-stage"));
+  applyTheme();
+  applyInsets();
   Iris.onTap(() => (state.awake && listeningOn() ? toggleCaptions() : wakeIris()));
   Iris.onRecallTap(recallAsk);
   listenToBubble();
