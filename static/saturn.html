@@ -46,6 +46,12 @@ body.ui-off #legend, body.ui-off .top .heading { opacity: 0 !important; }
 #card p { margin: 6px 0; color: #ddd3cf; }
 #card .meta { font-size: 13px; color: var(--muted); }
 #card .close { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: var(--muted); font-size: 20px; min-width: 40px; min-height: 40px; }
+#back-hint { position: fixed; left: 0; top: 0; bottom: 0; width: 18px; z-index: 2; pointer-events: none; display: none;
+             background: linear-gradient(90deg, rgba(255, 190, 150, .07), transparent); transition: opacity .6s; }
+#back-hint::after { content: "‹"; position: absolute; left: 6px; top: 50%; transform: translateY(-50%); color: var(--muted);
+                    font-size: 18px; opacity: .5; }
+html.embedded #back-hint { display: block; }
+body.ui-off #back-hint { opacity: 0; }
 #card .talk { margin-top: 12px; width: 100%; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,159,106,.45);
               background: rgba(255,159,106,.12); color: #ffd9c2; font: 15px var(--font-ui); letter-spacing: .1em; }
 </style>
@@ -59,6 +65,7 @@ body.ui-off #legend, body.ui-off .top .heading { opacity: 0 !important; }
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16"/></svg>
   </button>
 </div>
+<div id="back-hint" aria-hidden="true"></div>
 <div id="legend"></div>
 <div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
 <script type="module" src="/static/saturn.js"></script>

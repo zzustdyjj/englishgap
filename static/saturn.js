@@ -1,6 +1,6 @@
 // 土星：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
-// 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾），右划回去：横着拖的手指交给父页面跟手。
-// 上下拖动换个角度看；点石头看那条 GAP。
+// 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾）。
+// 左右拖动转土星，上下拖动换俯仰；从屏幕左边那一条往右拖，是回到 Iris（交给父页面跟手）；点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
 
 const $ = (s) => document.querySelector(s);
@@ -15,7 +15,7 @@ const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
 // ---------- 场景 ----------
 const canvas = $("#scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); // 手机上 1.5 倍已经很清楚，省一截 GPU
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
 function resize() {
@@ -184,7 +184,8 @@ function updateRocks(t, dt) {
 
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
 // 角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）
-const view = { yaw: 0.4, pitch: 0.62, pitchT: 0.62, vel: 0, dist: 0 };
+const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0 };
+const EDGE = () => Math.min(90, innerWidth * 0.2); // 左边这一条：从这里往右拖是回 Iris
 const baseDist = () => 4.6 + Math.max(0, innerHeight / innerWidth - 1) * 1.6; // 竖屏离远一点，整道环都在屏幕里
 view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 function placeCamera() {
@@ -214,21 +215,24 @@ canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture?.(e.pointerId);
   Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, st: performance.now(), moved: false,
     axis: null, t: performance.now() });
-  view.vel = 0;
+  view.velX = view.velY = 0;
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!pointer.down) return;
   const tx = e.clientX - pointer.sx, ty = e.clientY - pointer.sy;
   if (!pointer.moved && Math.hypot(tx, ty) > 8) {
     pointer.moved = true;
-    pointer.axis = Math.abs(tx) > Math.abs(ty) ? "x" : "y"; // 横着划是翻页，竖着拖是换角度
-    if (pointer.axis === "x") tell({ type: "saturn:drag-start", x: pointer.sx, y: pointer.sy });
+    // 从左边那一条往右拖：翻回 Iris；别的地方：拖着转土星（左右转、上下换俯仰）
+    pointer.axis = embedded && pointer.sx < EDGE() && tx > 0 && Math.abs(tx) > Math.abs(ty) ? "nav" : "rotate";
+    if (pointer.axis === "nav") tell({ type: "saturn:drag-start", x: pointer.sx, y: pointer.sy });
   }
-  if (pointer.axis === "x") tell({ type: "saturn:drag", x: e.clientX, y: e.clientY });
-  if (pointer.axis === "y") {
-    const dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
+  if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.clientX, y: e.clientY });
+  if (pointer.axis === "rotate") {
+    const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
+    view.yawT -= dx * 0.006;
     view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + dy * 0.004));
-    view.vel = view.vel * 0.6 + (dy / dtp) * 0.4;
+    view.velX = view.velX * 0.6 + (dx / dtp) * 0.4; // 记下手指的速度，松手后接着转一小段
+    view.velY = view.velY * 0.6 + (dy / dtp) * 0.4;
     pointer.t = now;
   }
   pointer.x = e.clientX; pointer.y = e.clientY;
@@ -237,8 +241,8 @@ function endPointer(e, cancelled) {
   if (!pointer.down) return;
   pointer.down = false;
   const dx = e.clientX - pointer.sx, dy = e.clientY - pointer.sy;
-  if (pointer.axis === "x" && embedded) return tell({ type: "saturn:drag-end", x: e.clientX });
-  if (pointer.axis === "x" && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
+  if (pointer.axis === "nav") return tell({ type: "saturn:drag-end", x: e.clientX });
+  if (!embedded && pointer.sx < EDGE() && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
   if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);
 }
 canvas.addEventListener("pointerup", (e) => endPointer(e, false));
@@ -315,14 +319,17 @@ function frame(now) {
   }
   planet.rotation.y += dt * 0.05 * k;
   updateRocks(t * k, dt * k);
-  if (!pointer.down && Math.abs(view.vel) > 1) { // 松手后带一点惯性
-    view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + view.vel * dt * 0.004));
-    view.vel *= Math.exp(-dt * 3.2);
+  if (!pointer.down && (Math.abs(view.velX) > 1 || Math.abs(view.velY) > 1)) { // 松手后带一点惯性
+    view.yawT -= view.velX * dt * 0.006;
+    view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + view.velY * dt * 0.004));
+    const decay = Math.exp(-dt * 3.2);
+    view.velX *= decay; view.velY *= decay;
   }
   const follow = 1 - Math.exp(-dt * (reduce ? 20 : 3.5)); // 平滑滤波：越小越稳越慢
   view.pitch += (view.pitchT - view.pitch) * follow;
+  view.yaw += (view.yawT - view.yaw) * follow;
   view.dist += (baseDist() - view.dist) * (1 - Math.exp(-dt * 1.4));
-  view.yaw += dt * 0.025 * k; // 镜头自己很慢地绕着转
+  if (!pointer.down) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   renderer.render(scene, camera);
   if (running) requestAnimationFrame(frame);

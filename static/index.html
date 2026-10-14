@@ -19,9 +19,9 @@
 <aside id="drawer">
   <div class="drawer-head">
     <span class="brand"><img src="/static/icons/icon.svg" alt="" class="brand-mark">MindGap</span>
-    <button id="drawer-close" class="ghost icon" title="收起">✕</button>
   </div>
   <nav class="drawer-nav">
+    <span id="nav-glow" aria-hidden="true"></span>
     <button data-page="home" class="nav-item"><span class="nav-icon">◉</span>Iris</button>
     <button data-page="gaps" class="nav-item"><span class="nav-icon">◎</span>GAP 库</button>
     <button data-page="materials" class="nav-item"><span class="nav-icon">❐</span>资料</button>
@@ -34,9 +34,6 @@
 
 <!-- 首页：沉睡的 Iris。点一下她醒来，直接开口说话；右划拉出功能，左划进土星（GAP 库） -->
 <section id="home" class="hidden" aria-label="Iris">
-  <div class="home-top">
-    <span id="home-date"></span>
-  </div>
   <div id="iris-stage"><div id="home-veil"></div></div>
   <div id="home-status" role="status"></div>
   <div id="vs-captions">

@@ -69,6 +69,7 @@ function showPage(name) {
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
   document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  placeNavGlow();
   document.body.classList.toggle("on-chat", name === "chat");
   document.body.classList.toggle("on-home", name === "home");
   $("#home").classList.toggle("hidden", name !== "home");
@@ -93,6 +94,14 @@ function setTopbar() {
   $("#top-actions").replaceChildren(...actions);
 }
 
+// 抽屉里选中的那一项：左边一小道暖光，换页时滑过去
+function placeNavGlow() {
+  const item = document.querySelector(".nav-item.active"), glow = $("#nav-glow");
+  if (!item) return (glow.style.opacity = 0);
+  glow.style.opacity = 1;
+  glow.style.transform = `translateY(${item.offsetTop + item.offsetHeight / 2 - 11}px)`;
+}
+
 const isWide = () => matchMedia("(min-width: 900px)").matches;
 function toggleDrawer() {
   if (isWide()) {
@@ -106,7 +115,6 @@ function closeDrawerOnNarrow() {
   if (!isWide()) document.body.classList.remove("drawer-open");
 }
 $("#menu-btn").addEventListener("click", toggleDrawer);
-$("#drawer-close").addEventListener("click", () => (isWide() ? toggleDrawer() : document.body.classList.remove("drawer-open")));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
@@ -141,7 +149,6 @@ async function loadToday() {
   state.title = conv.title;
   state.day = conv.day;
   setLatestMaterial(conv.materials.at(-1)?.id ?? null);
-  $("#home-date").textContent = conv.title;
   seedIris(conv.messages);
   loadRecall();
   return conv;
@@ -1169,7 +1176,7 @@ let swallowClickUntil = 0; // 划完紧跟着的那次 click 吞掉，免得顺�
 addEventListener("click", (e) => {
   if (performance.now() < swallowClickUntil) { e.stopPropagation(); e.preventDefault(); }
 }, true);
-const nav = { x: 0, target: 0, raf: 0, drag: null };
+const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const drawerW = () => $("#drawer").offsetWidth || 272;
 function navTarget() {
@@ -1178,13 +1185,27 @@ function navTarget() {
   if (b.contains("drawer-open") && b.contains("on-home") && !isWide()) return drawerW();
   return 0;
 }
+const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer") };
 function navApply() {
-  const root = document.documentElement.style, x = nav.x;
-  root.setProperty("--fg", `${x}px`);
-  root.setProperty("--dw", `${drawerW()}px`);
-  root.setProperty("--veil", (x < 0 ? 0.72 * Math.min(1, -x / innerWidth) : 0.22 * Math.min(1, x / drawerW())).toFixed(3));
+  const x = nav.x, W = innerWidth, dw = drawerW();
+  if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
+    for (const el of [navEls.home, navEls.stage, navEls.saturn, navEls.drawer]) el.style.transform = "";
+    navEls.veil.style.opacity = 0;
+    Iris.pan(0);
+    return;
+  }
+  // 只写 transform / opacity：合成器直接挪图层，不用重新排版
+  navEls.home.style.transform = x ? `translate3d(${x}px,0,0)` : "";
+  navEls.stage.style.transform = x ? `translate3d(${-x}px,0,0)` : ""; // 雾不跟着前景走，在里面自己挪三成
+  navEls.saturn.style.transform = `translate3d(${W + x}px,0,0)`;
+  navEls.drawer.style.transform = document.body.classList.contains("on-home")
+    ? `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` : "";
+  navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0.22 * Math.min(1, x / dw)).toFixed(3);
   Iris.pan(x * 0.3);
   if (x < 0) saturnShow();
+  // 停在土星上时，底下的雾定格（盖着深色，看不出来），省一半的 GPU；一拖动就接着流
+  const irisOn = currentPage === "home" && !(x <= -W && !nav.drag);
+  if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); } // 只在变化时切（show 会重排画布）
 }
 function navAnimate() {
   if (nav.raf) return;
@@ -1207,7 +1228,8 @@ function navGo() {
   nav.target = navTarget();
   if (nav.target !== nav.x) navAnimate();
 }
-new MutationObserver(navGo).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+new MutationObserver(() => { navGo(); if (!nav.raf && !nav.drag) navApply(); })
+  .observe(document.body, { attributes: true, attributeFilter: ["class"] });
 addEventListener("resize", () => { nav.x = nav.target = navTarget(); navApply(); });
 
 function dragStart(from, x, y, axis = null) {
