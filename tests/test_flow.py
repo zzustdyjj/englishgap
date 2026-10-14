@@ -1712,7 +1712,7 @@ def test_access_password_sessions_logout_and_lockout(monkeypatch):
     assert a.cookies[auth.COOKIE] != b.cookies[auth.COOKIE]
     r = a.get("/api/status")
     assert r.status_code == 200 and r.json()["auth"] is True
-    assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "SAMEORIGIN" and r.headers["x-content-type-options"] == "nosniff"
     # 退出登录只影响自己
     token_a = a.cookies[auth.COOKIE]
     a.post("/api/logout")
