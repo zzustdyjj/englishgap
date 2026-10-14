@@ -349,7 +349,8 @@ def test_first_review_depends_on_how_it_was_learned():
 
 
 def test_stability_grows_by_recall_quality():
-    day1 = datetime.now() + timedelta(days=3)
+    # 固定在中午：下面“同一天再 +2 小时”不能跨过午夜（晚上 10 点后跑会失败）
+    day1 = (datetime.now() + timedelta(days=3)).replace(hour=12, minute=0, second=0, microsecond=0)
     out = {}
     for kind in ("spontaneous", "pass", "hinted", "fail"):
         g = _G(encounters=[_E()])
