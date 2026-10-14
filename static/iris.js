@@ -1,6 +1,6 @@
 // Iris：一片流动的意识（设计方案 v1 第 6.2 节）。
 // 沉睡时整个屏幕是一片缓慢流动的渐变雾，最近几天整理的 GAP 摘要在雾里浮现、淡去；
-// 醒来时雾向中间聚拢，凝成 Iris，笑眼浮现；睡去时再散开。
+// 醒来时雾向中间聚拢，凝成 Iris；睡去时再散开。
 // 用法：Iris.mount(容器)，Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
 // Iris.level(0..1) 喂音量，Iris.say / markError / rise 放词，Iris.recall([{gap_id, text}]) 设置漂浮的摘要，
 // Iris.onTap(fn)（点 Iris 或沉睡时点雾），Iris.onRecallTap(fn)（沉睡时点了某条摘要）。
@@ -183,36 +183,6 @@ void main(){
     }
   }
 
-  // 笑眼：和 logo「笑眼 M · 圆角 ^^」同一双眼睛
-  function eyePath(foot, apex, inner) {
-    const p1 = [apex[0] + (foot[0] - apex[0]) * 0.16, apex[1] + (foot[1] - apex[1]) * 0.16];
-    const p2 = [apex[0] + (inner[0] - apex[0]) * 0.224, apex[1] + (inner[1] - apex[1]) * 0.224];
-    ctx.moveTo(...foot); ctx.lineTo(...p1); ctx.quadraticCurveTo(...apex, ...p2); ctx.lineTo(...inner);
-  }
-  function drawEyes(t) {
-    const open = S.cur.eyes * Math.max(0, (S.cur.gather - 0.6) / 0.4);
-    if (open < 0.02) return;
-    let lift = open, dx = 0, dy = 0;
-    if (S.mode === "listening") lift = open * (1 + S.amp * 0.18);
-    if (S.mode === "thinking" && !reduce) dx = Math.sin(t * 1.3) * 5;
-    if (S.mode === "speaking") dy = -S.amp * 3;
-    if (S.dim) lift *= 0.25; // 暂停时眯起来
-    const s = (R * 0.46) / 44;
-    const apexY = 76 - 32 * lift;
-    ctx.save();
-    ctx.translate(CX - 60 * s + dx * s, CY - 66 * s + dy * s);
-    ctx.scale(s, s);
-    ctx.beginPath();
-    eyePath([16, 78], [36, apexY], [52, 72]);
-    eyePath([104, 78], [84, apexY], [68, 72]);
-    ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 9;
-    ctx.strokeStyle = `rgba(255, 248, 240, ${0.86 * open * Math.min(1, S.cur.bright + 0.2)})`;
-    ctx.shadowColor = "rgba(255, 240, 225, 0.55)";
-    ctx.shadowBlur = 10 * open;
-    ctx.stroke();
-    ctx.restore();
-  }
-
   // ---------- 词语 ----------
   const STOP = new Set(("i a an the to of and or but so is am are was were be been my your me you it its in on at for with " +
     "that this do did does have has had not just really very can could would should will um uh oh yeah ok okay").split(" "));
@@ -369,7 +339,6 @@ void main(){
     ctx.clearRect(0, 0, W, H);
     drawFluid(t);
     drawWords();
-    drawEyes(t);
     requestAnimationFrame(frame);
   }
 

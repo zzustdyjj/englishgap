@@ -178,24 +178,6 @@ float snoise(vec3 v){
 corona.material.depthTest = false; // 日冕也在太阳之前画：边缘化进光里，不留暗圈
 corona.renderOrder = -1;
 sun.add(corona);
-// 笑眼：和 logo 同一双眼睛，总是朝着镜头
-{
-  const c = Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
-  const x = c.getContext("2d");
-  x.translate(128 - 60 * 1.6, 128 - 61 * 1.6); x.scale(1.6, 1.6);
-  x.strokeStyle = "rgba(110, 50, 10, 0.85)"; x.lineWidth = 11; x.lineCap = "round"; x.lineJoin = "round"; // 黄色上用深琥珀
-  x.beginPath();
-  for (const [f, a, i] of [[[16, 78], [36, 44], [52, 72]], [[104, 78], [84, 44], [68, 72]]]) {
-    const p1 = [a[0] + (f[0] - a[0]) * 0.16, a[1] + (f[1] - a[1]) * 0.16], p2 = [a[0] + (i[0] - a[0]) * 0.224, a[1] + (i[1] - a[1]) * 0.224];
-    x.moveTo(...f); x.lineTo(...p1); x.quadraticCurveTo(...a, ...p2); x.lineTo(...i);
-  }
-  x.stroke();
-  const eyes = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
-  eyes.scale.set(1.9, 1.9, 1);
-  eyes.renderOrder = 2;
-  sun.add(eyes);
-}
-
 // ---------- 行星：功能 ----------
 const system = new THREE.Group(); // 轨道平面稍微倾斜，从斜上方看
 system.rotation.x = 0.32;
