@@ -61,6 +61,7 @@ public class IrisService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        BubbleManager.hide();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         wakeLock = null;
         super.onDestroy();

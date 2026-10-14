@@ -4,19 +4,61 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/** 网页里调用：Capacitor.Plugins.Iris.start() / stop()。麦克风开着时启动前台服务，停了就撤掉。 */
+/**
+ * 网页里调用：Capacitor.Plugins.Iris.start() / stop()（前台服务）、setState()（悬浮窗的样子）、
+ * overlay() / requestOverlay()（悬浮窗权限）；悬浮窗上点的操作以 "bubble" 事件发回网页。
+ */
 @CapacitorPlugin(name = "Iris")
 public class IrisPlugin extends Plugin {
+
+    private static IrisPlugin instance;
+
+    @Override
+    public void load() {
+        instance = this;
+    }
+
+    /** 悬浮窗上点了暂停 / 继续 / 结束：告诉网页。 */
+    static void emit(String action) {
+        if (instance == null) return;
+        JSObject data = new JSObject();
+        data.put("action", action);
+        instance.notifyListeners("bubble", data, true);
+    }
+
+    @PluginMethod
+    public void setState(PluginCall call) {
+        BubbleManager.setState(call.getString("state", "awake"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void overlay(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("granted", Settings.canDrawOverlays(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void requestOverlay(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getContext().getPackageName()));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
 
     @PluginMethod
     public void start(PluginCall call) {

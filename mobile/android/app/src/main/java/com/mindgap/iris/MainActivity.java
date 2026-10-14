@@ -21,6 +21,13 @@ public class MainActivity extends BridgeActivity {
             WebView webView = getBridge().getWebView();
             webView.onResume();
             webView.resumeTimers();
+            BubbleManager.show(this); // 屏幕边上浮一个小 Iris：还在通话中
         }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        BubbleManager.hide();
     }
 }

@@ -1054,7 +1054,9 @@ function setVoiceBusy(on) {
 }
 
 // ● 暂停 / 继续听（醒着时）；睡着时点它和点 Iris 一样是唤醒
-$("#mic-btn").addEventListener("click", () => (hf.on ? pauseMic() : wakeIris()));
+// 在听：麦克风开着、没暂停
+const listeningOn = () => hf.on && !hf.muted;
+$("#mic-btn").addEventListener("click", () => (listeningOn() ? pauseMic() : wakeIris()));
 
 // ---------- 首页：Iris ----------
 
@@ -1093,12 +1095,24 @@ async function wakeIris() {
     return toast(err.message, 5000);
   }
   if (!hf.on) await hfStart();
+  else if (hf.muted) unmuteMic();
   if (!hf.on) state.awake = false; // 没拿到麦克风
   voiceVisual();
 }
 
+// 暂停：麦克风保持开着、声音不处理（这样悬浮窗上也能随时继续）；后台服务不停
 function pauseMic() {
-  hfStop();
+  if (!hf.on) return voiceVisual();
+  hf.muted = true;
+  hf.chunks = [];
+  if (hf.state === "capturing") hf.state = "listening";
+  Iris.level(0);
+  voiceVisual();
+}
+
+function unmuteMic() {
+  hf.muted = false;
+  hfListen();
   voiceVisual();
 }
 
@@ -1112,24 +1126,25 @@ function sleepIris() {
 // Iris 的样子和下面一行字：沉睡、醒着、在听、在想、在说、整理中
 function voiceVisual() {
   if (!voiceOpen()) return;
-  const capturing = hf.on && hf.state === "capturing";
+  const capturing = listeningOn() && hf.state === "capturing";
   let mode, text;
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
   else if (!state.awake) [mode, text] = ["sleep", "点一下，唤醒 Iris"];
   else if (capturing) [mode, text] = ["listening", "在听你说"];
   else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
   else if (!isIdle()) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
-  else if (hf.on) [mode, text] = ["awake", "直接说就行"];
+  else if (listeningOn()) [mode, text] = ["awake", "直接说就行"];
   else [mode, text] = ["awake", "麦克风已暂停 · 点麦克风继续"];
   Iris.setMode(mode);
-  Iris.dim(state.awake && !hf.on);
+  Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
   else if (mode !== "listening") Iris.level(0);
   $("#home-status").textContent = text;
   const mic = $("#mic-btn");
-  mic.setAttribute("aria-pressed", String(state.awake && !hf.on));
-  mic.setAttribute("aria-label", hf.on ? "暂停麦克风" : "打开麦克风");
-  mic.classList.toggle("off", !hf.on);
+  mic.setAttribute("aria-pressed", String(state.awake && !listeningOn()));
+  mic.setAttribute("aria-label", listeningOn() ? "暂停麦克风" : "打开麦克风");
+  mic.classList.toggle("off", !listeningOn());
+  bubbleState(!state.awake ? "sleep" : listeningOn() ? mode : "paused");
   document.body.classList.toggle("iris-awake", state.awake);
   document.body.dataset.iris = mode; // 底栏麦克风的光环跟着状态动
 }
@@ -1253,15 +1268,54 @@ async function hfStart() {
   hf.floor = 0.01;
   hfListen();
   keepAliveInApp(true);
+  askForOverlay();
 }
 
 function hfStop() {
   hf.on = false;
+  hf.muted = false;
   hf.state = "off";
   stopRecording(false);
   stopPlayback();
   hfUpdateButton();
   keepAliveInApp(false);
+}
+
+// ---------- 安卓 App：悬浮窗 ----------
+// App 切到后台、Iris 醒着时，屏幕边上浮着一个小 Iris（原生代码画的）。点开有三个小圆点：回到对话、暂停/继续、结束。
+const irisPlugin = () => window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
+let lastBubbleState = null;
+
+function bubbleState(st) {
+  const plugin = irisPlugin();
+  if (!plugin || st === lastBubbleState) return;
+  lastBubbleState = st;
+  plugin.setState({ state: st }).catch(() => {});
+}
+
+function listenToBubble() {
+  const plugin = irisPlugin();
+  if (!plugin) return;
+  plugin.addListener("bubble", ({ action }) => {
+    if (action === "pause") pauseMic();
+    else if (action === "resume") wakeIris();
+    else if (action === "end") endToday();
+  });
+}
+
+// 第一次醒来时问一次：要不要允许“显示在其他应用上层”
+async function askForOverlay() {
+  const plugin = irisPlugin();
+  if (!plugin) return;
+  try {
+    if ((await plugin.overlay()).granted || localStorage.getItem("overlayAsked")) return;
+    localStorage.setItem("overlayAsked", "1");
+  } catch {
+    return;
+  }
+  const go = await chooseDialog("要不要开启悬浮窗？\n\n切到别的应用时，屏幕边上会浮着一个小 Iris，告诉你还在通话中。点它可以回到对话、暂停或结束。\n\n小米手机：在打开的页面里允许“显示悬浮窗”。",
+    [{ label: "去开启", value: true, class: "primary" }, { label: "以后再说", value: null }]);
+  if (go) plugin.requestOverlay().catch(() => {});
 }
 
 // 在安卓 App 里：麦克风开着时启动前台服务（通知栏常驻“MindGap 正在对话”），切到别的应用、关屏也不断；网页里什么都不做
@@ -1274,7 +1328,7 @@ function keepAliveInApp(on) {
 const rmsOf = (data) => Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
 
 function hfFrame(data) {
-  if (!hf.on) return;
+  if (!hf.on || hf.muted) return;
   const rms = rmsOf(data);
   const now = Date.now();
   const threshold = Math.max(0.012, hf.floor * 3);
@@ -2284,8 +2338,9 @@ async function showVersions(key, box) {
   $("#mock-banner").classList.toggle("hidden", !state.status.mock);
   try { state.captions = localStorage.getItem("captions") === "1"; } catch {}
   Iris.mount($("#iris-stage"));
-  Iris.onTap(() => (state.awake && hf.on ? toggleCaptions() : wakeIris()));
+  Iris.onTap(() => (state.awake && listeningOn() ? toggleCaptions() : wakeIris()));
   Iris.onRecallTap(recallAsk);
+  listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
 })();
