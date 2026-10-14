@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07060b">
+<title>GAP 库</title>
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif+SC:wght@300;400&display=swap">
+<style>
+/* 土星：GAP 库。一个 GAP 一块石头 */
+:root { --bg: #07060b; --fg: #f3ece6; --muted: #a99fa9; --line: rgba(243,236,230,.14); --card: rgba(24, 19, 28, .9);
+        --coral: #ff6b5a; --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
+        --font-ui: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; --font-word: "Instrument Serif", Georgia, serif; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; overscroll-behavior: none; }
+body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); color: var(--fg); font: 15px/1.5 var(--font-ui);
+       overflow: hidden; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.top { position: fixed; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: flex-start; z-index: 3;
+       pointer-events: none; }
+.top .heading { flex: 1; text-align: center; transition: opacity .6s; }
+#title { font: 300 15px/1.6 "Noto Serif SC", "Songti SC", serif; letter-spacing: .3em; padding-left: .3em; opacity: .8; }
+#sub { font: 300 11px/1.6 var(--font-ui); letter-spacing: .12em; color: var(--muted); opacity: .8; }
+.top .spacer { width: 44px; }
+/* 右上角很淡的小眼睛：隐藏所有文字，只剩土星 */
+#ui-toggle { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg); opacity: .35;
+             display: flex; align-items: center; justify-content: center; padding: 0; }
+#ui-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+#ui-toggle .slash { display: none; }
+body.ui-off #ui-toggle .slash { display: inline; }
+body.ui-off #legend, body.ui-off .top .heading { opacity: 0 !important; }
+#legend { position: fixed; left: 16px; right: 16px; bottom: calc(var(--sab) + 22px); display: flex; flex-wrap: wrap; justify-content: center;
+          gap: 4px 14px; font: 300 11px/1.6 var(--font-ui); letter-spacing: .1em; color: var(--muted); z-index: 2; transition: opacity .6s;
+          pointer-events: none; opacity: .75; }
+#legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+#card { position: fixed; left: 12px; right: 12px; bottom: calc(var(--sab) + 16px); z-index: 4; background: var(--card);
+        border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; backdrop-filter: blur(14px);
+        transform: translateY(calc(100% + 60px)); visibility: hidden; transition: visibility .35s, transform .35s cubic-bezier(.2,.8,.2,1);
+        max-height: 55vh; overflow-y: auto; touch-action: pan-y; }
+#card.open { transform: none; visibility: visible; transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+#card .tag { font-size: 12px; color: var(--muted); letter-spacing: .06em; }
+#card h2 { margin: 4px 0 6px; font: italic 28px/1.2 var(--font-word); }
+#card p { margin: 6px 0; color: #ddd3cf; }
+#card .meta { font-size: 13px; color: var(--muted); }
+#card .close { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: var(--muted); font-size: 20px; min-width: 40px; min-height: 40px; }
+#card .talk { margin-top: 12px; width: 100%; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,159,106,.45);
+              background: rgba(255,159,106,.12); color: #ffd9c2; font: 15px var(--font-ui); letter-spacing: .1em; }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="土星：环里每块石头是一个 GAP。右划回到 Iris"></canvas>
+<div class="top">
+  <span class="spacer"></span>
+  <div class="heading"><div id="title">GAP 库</div><div id="sub"></div></div>
+  <button id="ui-toggle" type="button" aria-label="隐藏文字" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16"/></svg>
+  </button>
+</div>
+<div id="legend"></div>
+<div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
+<script type="module" src="/static/saturn.js"></script>
+</body>
+</html>

@@ -32,10 +32,9 @@
 </aside>
 <div id="drawer-backdrop"></div>
 
-<!-- 首页：沉睡的 Iris。点一下她醒来，直接开口说话 -->
+<!-- 首页：沉睡的 Iris。点一下她醒来，直接开口说话；右划拉出功能，左划进土星（GAP 库） -->
 <section id="home" class="hidden" aria-label="Iris">
   <div class="home-top">
-    <button id="home-menu" class="ghost icon" type="button" aria-label="菜单">☰</button>
     <span id="home-date"></span>
   </div>
   <div id="iris-stage"></div>
@@ -61,11 +60,15 @@
       </button>
     </div>
   </div>
+  <div id="swipe-hint" aria-hidden="true"><span>‹ 功能</span><span>GAP 库 ›</span></div>
   <div id="end-sheet" class="sheet hidden">
     <p>结束今天的对话，开始整理？<br><small>同一天点一下 Iris 还能接着聊</small></p>
     <div class="sheet-row"><button id="end-no" type="button">继续聊</button><button id="end-yes" class="primary" type="button">结束</button></div>
   </div>
 </section>
+
+<!-- 土星：GAP 库。一个 GAP 一块石头（three.js，放在 iframe 里，第一次进来才加载） -->
+<div id="saturn-layer" aria-hidden="true"></div>
 
 <div id="main">
   <header id="topbar">

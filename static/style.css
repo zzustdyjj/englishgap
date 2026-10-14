@@ -336,8 +336,8 @@ body.on-home #main { display: none; }
         background: radial-gradient(circle at 50% 42%, var(--iris-glow), var(--iris-bg) 62%);
         padding: var(--sat) 0 var(--sab); }
 @media (min-width: 900px) { body:not(.drawer-collapsed) #home { left: var(--drawer-w); } }
-.home-top { position: absolute; top: var(--sat); left: 0; right: 0; z-index: 3;
-            display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.home-top { position: absolute; top: var(--sat); left: 0; right: 0; z-index: 3; min-height: 44px;
+            display: flex; align-items: center; justify-content: flex-end; padding: 8px 12px; pointer-events: none; }
 .home-top .icon { color: var(--iris-muted); opacity: .55; font-size: 20px; min-width: 44px; min-height: 44px; }
 .home-top .icon:hover { opacity: 1; }
 #home-date { color: var(--iris-muted); font-size: 13px; letter-spacing: .05em; padding-right: 8px; opacity: 0; transition: opacity .6s; }
@@ -450,3 +450,17 @@ body[data-iris="thinking"] .mic-ring { opacity: .8; animation: ring-spin 1.2s li
 .theme-pick { display: flex; gap: 8px; flex-wrap: wrap; }
 .theme-pick button { min-height: 40px; padding: 0 16px; border-radius: 999px; }
 .theme-pick button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+
+/* 首页左右划：右划拉出功能（抽屉），左划进土星。横着的手势交给我们，竖着的留给页面 */
+#home { touch-action: pan-y; }
+#swipe-hint { position: absolute; left: 0; right: 0; top: 50%; display: flex; justify-content: space-between; padding: 0 14px;
+              color: var(--iris-muted); font-size: 12px; letter-spacing: .2em; opacity: 0; pointer-events: none; z-index: 2;
+              transition: opacity 1.2s; }
+#swipe-hint.show { opacity: .55; }
+#saturn-layer { position: fixed; inset: 0; z-index: 46; background: #07060b; visibility: hidden;
+                transform: translateX(100%); transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
+body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
+#saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; }
+body.saturn-open #home { transform: translateX(-18%); opacity: .4; }
+#home { transition: transform .55s cubic-bezier(.22,.8,.24,1), opacity .55s; }
+@media (prefers-reduced-motion: reduce) { #saturn-layer, #home { transition: none; } }

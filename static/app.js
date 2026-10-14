@@ -106,7 +106,6 @@ function closeDrawerOnNarrow() {
   if (!isWide()) document.body.classList.remove("drawer-open");
 }
 $("#menu-btn").addEventListener("click", toggleDrawer);
-$("#home-menu").addEventListener("click", toggleDrawer);
 $("#drawer-close").addEventListener("click", () => (isWide() ? toggleDrawer() : document.body.classList.remove("drawer-open")));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
@@ -1163,6 +1162,90 @@ $("#home").addEventListener("click", (e) => {
   if (e.target.closest(".home-controls, .sheet, #review-float, .home-top, .iris-hit")) return;
   if (state.awake) toggleCaptions();
 });
+// ===== 首页左右划：右划拉出功能（抽屉），左划进土星（GAP 库）=====
+// 只认快而明显的横划；划完紧跟着的那次 click 吞掉，免得顺手把 Iris 叫醒
+let swallowClickUntil = 0;
+addEventListener("click", (e) => {
+  if (performance.now() < swallowClickUntil) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+let swipe = null; // 手指按下的地方决定是谁的手势；抬起来时可能已经在别的元素上了，所以在 window 上收
+function onSwipe(el, handler, skip = "") {
+  el.addEventListener("pointerdown", (e) => {
+    if (!(skip && e.target.closest(skip))) swipe = { x: e.clientX, y: e.clientY, t: performance.now(), handler };
+  });
+}
+addEventListener("pointerup", (e) => {
+  if (!swipe) return;
+  const { x, y, t, handler } = swipe;
+  swipe = null;
+  const dx = e.clientX - x, dy = e.clientY - y;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4 && performance.now() - t < 900) {
+    swallowClickUntil = performance.now() + 400;
+    handler(dx > 0 ? "right" : "left");
+  }
+});
+addEventListener("pointercancel", () => (swipe = null));
+function learnedSwipe() {
+  $("#swipe-hint").classList.remove("show");
+  try { localStorage.setItem("swipeLearned", "1"); } catch {}
+}
+onSwipe($("#home"), (dir) => {
+  if (currentPage !== "home" || document.body.classList.contains("saturn-open")) return;
+  learnedSwipe();
+  if (dir === "right") document.body.classList.add("drawer-open");
+  else openSaturn();
+}, ".home-controls, .sheet, #review-float");
+onSwipe($("#drawer"), (dir) => dir === "left" && document.body.classList.remove("drawer-open"));
+onSwipe($("#drawer-backdrop"), (dir) => dir === "left" && document.body.classList.remove("drawer-open"));
+// 头几次打开时，两边淡淡地提示一下能划
+try {
+  if (!localStorage.getItem("swipeLearned")) {
+    setTimeout(() => $("#swipe-hint").classList.add("show"), 1500);
+    setTimeout(() => $("#swipe-hint").classList.remove("show"), 7000);
+  }
+} catch {}
+
+let saturnFrame = null;
+function saturnTell(msg) { saturnFrame?.contentWindow?.postMessage(msg, location.origin); }
+function saturnShowMsg() {
+  const cs = getComputedStyle(document.documentElement);
+  return { type: "saturn:show", sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
+}
+function openSaturn() {
+  if (!saturnFrame) { // 第一次进来才加载 three.js
+    saturnFrame = h("iframe", { src: "/static/saturn.html", title: "GAP 库：土星" });
+    $("#saturn-layer").append(saturnFrame);
+  } else {
+    saturnTell(saturnShowMsg());
+  }
+  document.body.classList.add("saturn-open");
+  $("#saturn-layer").setAttribute("aria-hidden", "false");
+  setTimeout(() => Iris.show(false), 560); // 盖住以后 Iris 就不用画了
+}
+function closeSaturn() {
+  if (!document.body.classList.contains("saturn-open")) return;
+  document.body.classList.remove("saturn-open");
+  $("#saturn-layer").setAttribute("aria-hidden", "true");
+  if (currentPage === "home") Iris.show(true);
+  setTimeout(() => saturnTell({ type: "saturn:hide" }), 560);
+}
+addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
+  if (e.data.type === "saturn:ready" && document.body.classList.contains("saturn-open")) saturnTell(saturnShowMsg());
+  else if (e.data.type === "saturn:close") closeSaturn();
+  else if (e.data.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
+    closeSaturn();
+    if (currentPage !== "home") showPage("home");
+    recallAsk({ gap_id: e.data.gapId });
+  }
+});
+addEventListener("keydown", (e) => {
+  if (currentPage !== "home" || e.target.closest("input, textarea")) return;
+  if (e.key === "ArrowRight" && !document.body.classList.contains("saturn-open")) openSaturn();
+  else if (e.key === "ArrowLeft" && !document.body.classList.contains("saturn-open")) document.body.classList.add("drawer-open");
+  else if (e.key === "Escape") closeSaturn();
+});
+
 function caption(who, ...nodes) {
   $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes);
 }

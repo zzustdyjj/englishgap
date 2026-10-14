@@ -64,7 +64,7 @@ async def require_password(request: Request, call_next):
             return RedirectResponse("/login", status_code=303)
     resp = await call_next(request)
     # 常见的浏览器安全头：不许别的网站用框架嵌入、不猜文件类型、跳到别的网站时不带完整地址
-    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")  # 土星页嵌在自己的首页里；别的网站仍然嵌不了
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     return resp
