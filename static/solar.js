@@ -259,7 +259,9 @@ function updateRocks(t, dt) {
 }
 
 // ---------- 镜头：首页 / 星系 / 飞到某颗行星 ----------
-const view = { mode: "home", focus: null, yaw: 0, tween: null, sysYaw: 0, sysPitch: 0.62 };
+// 镜头角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）；松手后带一点惯性
+const view = { mode: "home", focus: null, tween: null, yaw: 0, yawT: 0, sysYaw: 0, sysYawT: 0, sysPitch: 0.62, sysPitchT: 0.62,
+  velX: 0, velY: 0 };
 const camPos = new THREE.Vector3(0, 0.5, 8), camTarget = new THREE.Vector3();
 camera.position.copy(camPos);
 const HOME = { pos: new THREE.Vector3(0, 0.5, 8), target: new THREE.Vector3(0, 0, 0) };
@@ -285,14 +287,14 @@ function focusView(p) {
   return { pos: w.clone().add(dir.multiplyScalar(dist)), target: w };
 }
 
-function flyTo(dest, ms = 1100) {
+function flyTo(dest, ms = 1600) {
   view.tween = { fromPos: camera.position.clone(), fromTarget: camTarget.clone(), dest, start: performance.now(), ms: reduce ? 1 : ms };
 }
 
 function setMode(mode, p = null) {
   view.mode = mode;
   view.focus = p;
-  $("#back").hidden = mode === "home";
+  view.velX = view.velY = 0;
   $("#hint").style.opacity = mode === "home" ? 1 : 0;
   $("#legend").hidden = mode !== "focus" || p?.key !== "gaps";
   $("#title").textContent = mode === "focus" ? `${p.name}${p.key === "gaps" ? ` · ${rockData.length} 个 GAP` : ""}` : mode === "system" ? "星系" : "";
@@ -303,27 +305,56 @@ function setMode(mode, p = null) {
   if (mode === "focus" && p.key !== "gaps") openPlaceholder(p);
 }
 
-$("#back").addEventListener("click", () => setMode(view.mode === "focus" ? "system" : "home"));
+// 往里一层：记进历史；往外一层：用历史退回（和手机的返回手势是同一件事）
+function goIn(mode, p = null) {
+  history.pushState({ mode, key: p?.key ?? null }, "");
+  setMode(mode, p);
+}
+function goOut() {
+  if (history.state && history.state.mode !== "home") history.back();
+  else setMode(view.mode === "focus" ? "system" : "home");
+}
+addEventListener("popstate", (e) => {
+  const st = e.state || { mode: "home" };
+  setMode(st.mode, planets.find((p) => p.key === st.key) || null);
+});
+history.replaceState({ mode: "home", key: null }, "");
+
+// 右上角的小眼睛：隐藏所有文字，只剩星系（记住选择）
+function applyUi(off) {
+  document.body.classList.toggle("ui-off", off);
+  $("#ui-toggle").setAttribute("aria-pressed", String(off));
+  $("#ui-toggle").setAttribute("aria-label", off ? "显示文字" : "隐藏文字");
+}
+try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
+$("#ui-toggle").addEventListener("click", () => {
+  const off = !document.body.classList.contains("ui-off");
+  applyUi(off);
+  try { localStorage.setItem("solarUiOff", off ? "1" : ""); } catch {}
+});
 
 // ---------- 手势：上滑看星系、下滑回去；点行星飞过去；在土星环里拖动转、点石头 ----------
 const pointer = { down: false, x: 0, y: 0, moved: false };
 canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture?.(e.pointerId); // 手指滑出画布也照样收到
-  Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false });
+  Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: performance.now() });
+  view.velX = view.velY = 0;
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!pointer.down) return;
   const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y;
   if (Math.hypot(e.clientX - pointer.sx, e.clientY - pointer.sy) > 8) pointer.moved = true;
   if (pointer.moved && !view.tween) {
-    if (view.mode === "focus") { view.yaw -= dx * 0.008; applyFocus(); }
+    const now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
+    if (view.mode === "focus") view.yawT -= dx * 0.006;
     if (view.mode === "system") { // 拖着转整个星系
-      view.sysYaw -= dx * 0.006;
-      view.sysPitch = Math.min(1.35, Math.max(0.15, view.sysPitch + dy * 0.004));
-      const d = SYSTEM();
-      camera.position.copy(d.pos);
-      camTarget.copy(d.target);
+      view.sysYawT -= dx * 0.005;
+      view.sysPitchT = Math.min(1.35, Math.max(0.15, view.sysPitchT + dy * 0.003));
     }
+    // 记下手指的速度，松手后接着滑一小段
+    view.velX = view.velX * 0.6 + (dx / dtp) * 0.4;
+    view.velY = view.velY * 0.6 + (dy / dtp) * 0.4;
+    pointer.t = now;
   }
   pointer.x = e.clientX; pointer.y = e.clientY;
 });
@@ -331,7 +362,7 @@ function endPointer(e, cancelled) {
   if (!pointer.down) return;
   pointer.down = false;
   const dy = e.clientY - pointer.sy;
-  if (view.mode === "home" && dy < -40) return setMode("system");
+  if (view.mode === "home" && dy < -40) return goIn("system");
   if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);
 }
 canvas.addEventListener("pointerup", (e) => endPointer(e, false));
@@ -340,13 +371,14 @@ canvas.addEventListener("pointercancel", (e) => endPointer(e, true));
 const ray = new THREE.Raycaster();
 function tap(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
-  if (view.mode === "home") return setMode("system");
+  if (view.mode === "home") return goIn("system");
   if (view.mode === "system") {
     const hit = ray.intersectObjects(planets.map((p) => p.hit))[0];
-    if (hit) setMode("focus", hit.object.userData.planet);
-    else if (ray.intersectObject(sun.children[0])[0]) setMode("home");
+    if (hit) goIn("focus", hit.object.userData.planet);
+    else if (ray.intersectObject(sun.children[0])[0]) goOut();
     return;
   }
+  if (view.focus?.key !== "gaps") return goOut();
   if (view.focus?.key === "gaps" && rocks) { // 石头很小：投影到屏幕上，点到 32px 以内最近的那块就算
     const m = new THREE.Matrix4(), v = new THREE.Vector3();
     let best = null, bestD = 32;
@@ -358,11 +390,13 @@ function tap(x, y) {
       if (d < bestD) { bestD = d; best = i; }
     }
     if (best != null) openGap(rockData[best]);
+    else if ($("#card").classList.contains("open")) closeCard();
+    else goOut(); // 没点中石头：退回星系
   }
 }
 
 function applyFocus() {
-  const d = focusView(view.focus);
+  const d = focusView(view.focus); // 用平滑后的 view.yaw
   camera.position.copy(d.pos);
   camTarget.copy(d.target);
 }
@@ -449,16 +483,34 @@ function frame(now) {
     p.line.material.opacity = THREE.MathUtils.lerp(p.line.material.opacity, show * 0.09, Math.min(1, dt * 3));
   }
 
+  if (!pointer.down && (Math.abs(view.velX) > 1 || Math.abs(view.velY) > 1)) { // 惯性
+    if (view.mode === "system") {
+      view.sysYawT -= view.velX * dt * 0.005;
+      view.sysPitchT = Math.min(1.35, Math.max(0.15, view.sysPitchT + view.velY * dt * 0.003));
+    } else if (view.mode === "focus") view.yawT -= view.velX * dt * 0.006;
+    const decay = Math.exp(-dt * 3.2);
+    view.velX *= decay; view.velY *= decay;
+  }
+  const follow = 1 - Math.exp(-dt * (reduce ? 20 : 4.5)); // 平滑滤波：越小越稳越慢
+  view.sysYaw += (view.sysYawT - view.sysYaw) * follow;
+  view.sysPitch += (view.sysPitchT - view.sysPitch) * follow;
+  view.yaw += (view.yawT - view.yaw) * follow;
+
   if (view.tween) {
     const { fromPos, fromTarget, dest, start, ms } = view.tween;
     let e = Math.min(1, (now - start) / ms);
-    e = e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2;
+    e = 0.5 - 0.5 * Math.cos(Math.PI * e); // 正弦缓动：起步和落地都很柔
+    if (view.mode === "system") Object.assign(dest, SYSTEM());
     const d = view.mode === "focus" ? focusView(view.focus) : dest; // 行星在动：一路追着它
     camera.position.lerpVectors(fromPos, d.pos, e);
     camTarget.lerpVectors(fromTarget, d.target, e);
     if (e >= 1) view.tween = null;
   } else if (view.mode === "focus") {
     applyFocus();
+  } else if (view.mode === "system") {
+    const d = SYSTEM();
+    camera.position.copy(d.pos);
+    camTarget.copy(d.target);
   }
   camera.lookAt(camTarget);
 
