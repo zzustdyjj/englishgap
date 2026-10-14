@@ -470,9 +470,9 @@ body[data-iris="thinking"] .mic-ring { opacity: .8; animation: ring-spin 1.2s li
 /* 首页左右划：右划拉出功能（抽屉），左划进土星。三处是同一片雾里的三个位置（app.js 里的 nav）：
    --fg 是首页前景的横向位移，跟着手指走；雾固定在屏幕上，由 Iris.pan 在里面慢慢挪（视差）；--veil 让雾往土星那边沉进深空 */
 #home { touch-action: pan-y; }
-/* 抽屉半透明，透出后面的雾（不用实时模糊：在会动的雾上模糊太费 GPU，手机上会卡） */
-#drawer { touch-action: pan-y; background: linear-gradient(90deg, color-mix(in srgb, var(--card) 94%, transparent),
-          color-mix(in srgb, var(--card) 80%, transparent)); will-change: transform; }
+/* 抽屉是一块毛玻璃：后面的雾被模糊成一片柔光（抽屉停稳后雾就定格，模糊只用算一次，不卡） */
+#drawer { touch-action: pan-y; background: color-mix(in srgb, var(--card) 58%, transparent); will-change: transform;
+          -webkit-backdrop-filter: blur(26px) saturate(1.25); backdrop-filter: blur(26px) saturate(1.25); }
 #swipe-hint { position: absolute; left: 0; right: 0; top: 50%; display: flex; justify-content: space-between; padding: 0 14px;
               color: var(--iris-muted); font-size: 12px; letter-spacing: .2em; opacity: 0; pointer-events: none; z-index: 2;
               transition: opacity 1.2s; }

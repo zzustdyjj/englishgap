@@ -1194,8 +1194,8 @@ function navApply() {
   navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0.22 * Math.min(1, x / dw)).toFixed(3);
   Iris.pan(x * 0.3);
   if (x < 0) saturnShow();
-  // 停在土星上时，底下的雾定格（盖着深色，看不出来），省一半的 GPU；一拖动就接着流
-  const irisOn = currentPage === "home" && !(x <= -W && !nav.drag);
+  // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
+  const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag);
   if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); } // 只在变化时切（show 会重排画布）
 }
 function navAnimate() {
