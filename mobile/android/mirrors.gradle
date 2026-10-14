@@ -1,0 +1,11 @@
+// 命令行打包时用：gradlew -I mirrors.gradle assembleDebug
+// 给所有工程（包括 node_modules 里 Capacitor 自己的 buildscript）加上国内镜像，排在最前面
+def mirrors = { RepositoryHandler repos ->
+    repos.maven { url 'https://maven.aliyun.com/repository/google' }
+    repos.maven { url 'https://maven.aliyun.com/repository/central' }
+    repos.maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+}
+allprojects {
+    buildscript { mirrors(repositories) }
+    mirrors(repositories)
+}

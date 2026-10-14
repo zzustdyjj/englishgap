@@ -1236,6 +1236,7 @@ async function hfStart() {
   hf.on = true;
   hf.floor = 0.01;
   hfListen();
+  keepAliveInApp(true);
 }
 
 function hfStop() {
@@ -1244,6 +1245,14 @@ function hfStop() {
   stopRecording(false);
   stopPlayback();
   hfUpdateButton();
+  keepAliveInApp(false);
+}
+
+// 在安卓 App 里：麦克风开着时启动前台服务（通知栏常驻“MindGap 正在对话”），切到别的应用、关屏也不断；网页里什么都不做
+function keepAliveInApp(on) {
+  const plugin = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
+  if (!plugin) return;
+  (on ? plugin.start() : plugin.stop()).catch((err) => on && toast(err?.message || "后台对话没能开启", 4000));
 }
 
 const rmsOf = (data) => Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);

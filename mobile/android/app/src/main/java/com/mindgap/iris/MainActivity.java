@@ -1,5 +1,26 @@
 package com.mindgap.iris;
 
+import android.os.Bundle;
+import android.webkit.WebView;
+
 import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {}
+public class MainActivity extends BridgeActivity {
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(IrisPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        // Iris 醒着（前台服务在跑）时切到后台：让 WebView 照常运行，录音和对话不停
+        if (IrisService.running && getBridge() != null) {
+            WebView webView = getBridge().getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+}
