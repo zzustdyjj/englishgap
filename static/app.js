@@ -144,6 +144,7 @@ async function loadToday() {
   setLatestMaterial(conv.materials.at(-1)?.id ?? null);
   $("#home-date").textContent = conv.title;
   seedIris(conv.messages);
+  loadRecall();
   return conv;
 }
 
@@ -152,7 +153,18 @@ async function ensureConversation() {
   return state.convId;
 }
 
-// 沉睡时液体里沉着今天说过的词；说错过的带微光
+// 沉睡时漂在雾里的：最近三天整理的 GAP 摘要；点一下，Iris 醒来寒暄一句就问它
+async function loadRecall() {
+  const items = await api("/api/home/recall").catch(() => null);
+  if (items) Iris.recall(items);
+}
+
+async function recallAsk(item) {
+  await wakeIris();
+  if (state.awake) startDiscussion(item.gap_id);
+}
+
+// Iris 醒着时液体里流着今天说过的词；说错过的带微光
 function seedIris(messages) {
   const mine = messages.filter((m) => m.role === "user" && m.text);
   const words = mine.flatMap((m) => Iris.contentWords(m.text));
@@ -934,7 +946,7 @@ async function startDiscussionWhenReady(materialId, status) {
 }
 
 // 语音对话里逐句播出来（和语音回复一样）；打字时逐段显示
-async function startDiscussion() {
+async function startDiscussion(gapId = null) {
   const convId = state.convId;
   const voiceMode = state.mode === "voice";
   const turn = ++speech.turn;
@@ -950,7 +962,9 @@ async function startDiscussion() {
   let reply = "";
   let failed = false;
   try {
-    const res = await fetch(`/api/conversations/${convId}/opener`, { method: "POST" });
+    const res = await fetch(`/api/conversations/${convId}/opener`, gapId
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gap_id: gapId }) }
+      : { method: "POST" });
     if (res.status === 401) return (location.href = "/login");
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
@@ -1101,12 +1115,12 @@ function voiceVisual() {
   const capturing = hf.on && hf.state === "capturing";
   let mode, text;
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
-  else if (!state.awake) [mode, text] = ["sleep", "点一下 Iris 开始聊"];
+  else if (!state.awake) [mode, text] = ["sleep", "点一下，唤醒 Iris"];
   else if (capturing) [mode, text] = ["listening", "在听你说"];
   else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
   else if (!isIdle()) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
   else if (hf.on) [mode, text] = ["awake", "直接说就行"];
-  else [mode, text] = ["awake", "麦克风已暂停 · 点 ● 继续"];
+  else [mode, text] = ["awake", "麦克风已暂停 · 点麦克风继续"];
   Iris.setMode(mode);
   Iris.dim(state.awake && !hf.on);
   if (mode === "speaking") Iris.level(pcmLevel());
@@ -1117,6 +1131,7 @@ function voiceVisual() {
   mic.setAttribute("aria-label", hf.on ? "暂停麦克风" : "打开麦克风");
   mic.classList.toggle("off", !hf.on);
   document.body.classList.toggle("iris-awake", state.awake);
+  document.body.dataset.iris = mode; // 底栏麦克风的光环跟着状态动
 }
 
 // 字幕：默认不显示（练听力），点一下屏幕或 Iris 切换；设置里可以改默认
@@ -1161,6 +1176,7 @@ async function endToday() {
   }
   setTimeout(() => {
     state.organizing = false;
+    for (const wait of [3000, 20000, 60000]) setTimeout(loadRecall, wait); // 整理好了，新记下的也漂起来
     voiceVisual();
   }, 5200);
 }
@@ -2269,6 +2285,7 @@ async function showVersions(key, box) {
   try { state.captions = localStorage.getItem("captions") === "1"; } catch {}
   Iris.mount($("#iris-stage"));
   Iris.onTap(() => (state.awake && hf.on ? toggleCaptions() : wakeIris()));
+  Iris.onRecallTap(recallAsk);
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
 })();

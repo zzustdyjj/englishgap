@@ -1,29 +1,34 @@
-// Iris：一团流动的渐变液体，词语被同一股水流带着走（设计方案 v1 第 6.2 节，原型见 prototypes/iris_flow.html）。
-// 用法：Iris.mount(容器) 之后 Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
-// Iris.level(0..1) 喂音量，Iris.drop("词", "you" | "error")，Iris.rise("词")，Iris.markError("词")，Iris.onTap(fn)。
-// 只在看得见时渲染：页面切走、屏幕关掉时停下，不耗电。
+// Iris：一片流动的意识（设计方案 v1 第 6.2 节）。
+// 沉睡时整个屏幕是一片缓慢流动的渐变雾，最近几天整理的 GAP 摘要在雾里浮现、淡去；
+// 醒来时雾向中间聚拢，凝成 Iris，笑眼浮现；睡去时再散开。
+// 用法：Iris.mount(容器)，Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
+// Iris.level(0..1) 喂音量，Iris.say / markError / rise 放词，Iris.recall([{gap_id, text}]) 设置漂浮的摘要，
+// Iris.onTap(fn)（点 Iris 或沉睡时点雾），Iris.onRecallTap(fn)（沉睡时点了某条摘要）。
+// 只在看得见时渲染：页面切走、屏幕关掉时停下。
 
 const Iris = (() => {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const COLORS = [[1, 0.624, 0.263], [1, 0.42, 0.353], [0.91, 0.314, 0.541]]; // #ff9f43 → #ff6b5a → #e8508a
   const ERR = "165, 240, 255";
   const TARGET = {
-    sleep:      { bright: 0.36, energy: 0.0,  swirl: 0,   ripple: 0, eyes: 0,   speed: 0.22 },
-    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, eyes: 1,   speed: 0.55 },
-    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 1,   speed: 0.8 },
-    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, eyes: 1,   speed: 1.5 },
-    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, eyes: 1,   speed: 0.9 },
-    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, eyes: 0.5, speed: 0.35 },
+    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 0, speed: 0.25, gather: 0 },
+    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, eyes: 1, speed: 0.55, gather: 1 },
+    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 1, speed: 0.8,  gather: 1 },
+    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, eyes: 1, speed: 1.5,  gather: 1 },
+    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, eyes: 1, speed: 0.9,  gather: 1 },
+    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, eyes: 0, speed: 0.35, gather: 1 },
   };
-  const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [], running: false, visible: true };
+  const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
+    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true };
   let host, glCanvas, ov, ctx, hit, gl = null, U = {};
-  let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, last = 0;
-  let tapHandler = null;
+  let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, glScale = 0.7, last = 0;
+  let tapHandler = null, recallHandler = null;
 
   const FRAG = `
 precision highp float;
-uniform vec2 u_res; uniform float u_time; uniform float u_flow;
+uniform vec2 u_res; uniform vec2 u_center; uniform float u_rad; uniform float u_time; uniform float u_flow;
 uniform float u_energy; uniform float u_swirl; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
+uniform float u_gather;
 uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -51,31 +56,40 @@ float snoise(vec3 v){
 float fbm(vec3 p){ float a=0.5; float s=0.0; for(int i=0;i<3;i++){ s+=a*snoise(p); p*=2.03; a*=0.5; } return s; }
 void main(){
   vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
-  float rad = u_res.x / 2.9;
-  vec2 p = (frag - u_res * 0.5) / rad;
+  vec2 p = (frag - u_center) / u_rad;
   float d = length(p);
   float T = u_flow;
+  float g = u_gather;
   vec2 dir = p / max(d, 1e-4);
+  // Iris 的边缘：聚拢时从一大片收成一团
   float wob = snoise(vec3(dir * 1.1, T * 0.3)) * 0.035 + snoise(vec3(dir * 2.3, T * 0.5)) * 0.012;
   wob += (u_energy + u_splash) * 0.08 * snoise(vec3(dir * 1.8, u_time * 2.0));
   float wave = sin(d * 14.0 - u_time * 5.0);
-  float edge = 1.0 + wob + u_ripple * 0.03 * wave;
+  float edge = mix(4.2, 1.0, g) + wob * g + u_ripple * 0.03 * wave;
+  float soft = mix(2.6, 0.05, g);
+  float body = smoothstep(edge, edge - soft, d);
+  // 颜色：液体内部的流动
   float rot = u_swirl * (1.3 - d) * 1.4 + u_swirl * T * 0.3;
   vec2 pr = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * p;
-  vec3 q = vec3(pr * 0.9, T * 0.2);
+  vec3 q = vec3(pr * mix(0.45, 0.9, g), T * 0.2);
   float w1 = fbm(q);
   float w2 = fbm(q + vec3(w1 * 1.1, -w1 * 0.9, 0.0) + vec3(0.0, 0.0, T * 0.08));
   float f = 0.5 + 0.55 * w2;
   vec3 col = mix(u_c1, u_c2, smoothstep(0.15, 0.6, f));
   col = mix(col, u_c3, smoothstep(0.55, 0.98, f));
-  col = mix(col, u_c3 * 0.55, smoothstep(0.35, 1.05, d) * 0.4);
-  col += vec3(1.0, 0.92, 0.82) * exp(-length(p - vec2(-0.32, -0.38)) * 2.4) * 0.28;
+  col = mix(col, u_c3 * 0.55, smoothstep(0.35, 1.05, d) * 0.4 * g);
+  col += vec3(1.0, 0.92, 0.82) * exp(-length(p - vec2(-0.32, -0.38)) * 2.4) * 0.28 * g;
   col += u_ripple * 0.10 * max(0.0, wave) * exp(-d * 1.4);
   col = clamp(col, 0.0, 1.0);
-  float body = smoothstep(edge, edge - 0.05, d);
-  float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d);
-  float a = clamp(body * u_bright + glow * u_bright, 0.0, 1.0);
-  vec3 rgb = col * body * u_bright + col * glow * u_bright;
+  // 沉睡时是一片雾：一缕一缕的，有浓有淡；聚拢时雾变成实心的一团
+  vec2 pm = p * mix(1.0, 2.4, g);
+  float m1 = fbm(vec3(pm * 0.32 + vec2(0.0, T * 0.04), T * 0.1));
+  float m2 = fbm(vec3(pm * 0.55 + vec2(m1 * 1.4, -m1), T * 0.07));
+  float mist = smoothstep(0.38, 0.95, 0.5 + 0.8 * m2);   // 一缕一缕的，中间留出空隙
+  float density = mix(mist * 0.55, 1.0, g * g);
+  float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d) * g;
+  float a = clamp((body * density + glow) * u_bright, 0.0, 1.0);
+  vec3 rgb = col * a * mix(1.35, 1.0, g);  // 雾的颜色提亮一点，像光透过烟
   gl_FragColor = vec4(min(rgb, vec3(a)), a);
 }`;
 
@@ -102,8 +116,8 @@ void main(){
       const loc = gl.getAttribLocation(prog, "a");
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      ["u_res", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash", "u_c1", "u_c2", "u_c3"]
-        .forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+      ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash",
+        "u_gather", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform3fv(U.u_c1, COLORS[0]);
       gl.uniform3fv(U.u_c2, COLORS[1]);
       gl.uniform3fv(U.u_c3, COLORS[2]);
@@ -120,14 +134,22 @@ void main(){
     W = rect.width; H = rect.height;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     R = Math.max(64, Math.min(W * 0.27, H * 0.22, 180));
-    CX = W / 2; CY = H * 0.46;
+    CX = W / 2; CY = H * 0.44;
     ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr);
-    const box = R * 2.9;
-    Object.assign(glCanvas.style, { width: `${box}px`, height: `${box}px`, left: `${CX - box / 2}px`, top: `${CY - box / 2}px` });
-    glCanvas.width = glCanvas.height = Math.round(box * Math.min(dpr, 1.5));
-    Object.assign(hit.style, { width: `${R * 2.2}px`, height: `${R * 2.2}px`, left: `${CX - R * 1.1}px`, top: `${CY - R * 1.1}px` });
+    // 雾铺满整个屏幕：画布和舞台一样大，内部按较低的分辨率画（雾本来就是虚的），省电
+    glScale = Math.min(dpr, 1) * 0.7;
+    glCanvas.width = Math.round(W * glScale); glCanvas.height = Math.round(H * glScale);
     (host.parentElement || host).style.setProperty("--iris-bottom", `${CY + R * 1.35}px`); // 状态和字幕排在 Iris 下面
+    placeHit();
     if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  }
+
+  // 可点的区域：沉睡时是整个屏幕（点雾唤醒、点摘要问它），醒着时是 Iris 本身
+  function placeHit() {
+    if (!hit) return;
+    if (S.mode === "sleep") Object.assign(hit.style, { left: "0px", top: "0px", width: `${W}px`, height: `${H}px`, borderRadius: "0" });
+    else Object.assign(hit.style, { width: `${R * 2.2}px`, height: `${R * 2.2}px`, left: `${CX - R * 1.1}px`,
+      top: `${CY - R * 1.1}px`, borderRadius: "50%" });
   }
 
   function drawFluid(t) {
@@ -135,6 +157,8 @@ void main(){
     if (gl) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform2f(U.u_res, glCanvas.width, glCanvas.height);
+      gl.uniform2f(U.u_center, CX * glScale, CY * glScale);
+      gl.uniform1f(U.u_rad, R * glScale);
       gl.uniform1f(U.u_time, reduce ? t * 0.3 : t);
       gl.uniform1f(U.u_flow, S.flowT);
       gl.uniform1f(U.u_energy, c.energy);
@@ -142,12 +166,13 @@ void main(){
       gl.uniform1f(U.u_ripple, reduce ? 0 : c.ripple);
       gl.uniform1f(U.u_bright, c.bright);
       gl.uniform1f(U.u_splash, S.splash);
+      gl.uniform1f(U.u_gather, c.gather);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else {
-      const r = R * (1 + c.energy * 0.08);
+      const r = R * (1 + (1 - c.gather) * 2.2);
       const g = ctx.createRadialGradient(CX - r * 0.3, CY - r * 0.35, r * 0.1, CX, CY, r);
-      g.addColorStop(0, "#ff9f43"); g.addColorStop(0.6, "#ff6b5a"); g.addColorStop(1, "#e8508a");
-      ctx.globalAlpha = c.bright;
+      g.addColorStop(0, "#ff9f43"); g.addColorStop(0.6, "#ff6b5a"); g.addColorStop(1, "rgba(232,80,138,0)");
+      ctx.globalAlpha = c.bright * (0.4 + 0.6 * c.gather);
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(CX, CY, r, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
@@ -161,12 +186,13 @@ void main(){
     ctx.moveTo(...foot); ctx.lineTo(...p1); ctx.quadraticCurveTo(...apex, ...p2); ctx.lineTo(...inner);
   }
   function drawEyes(t) {
-    const open = S.cur.eyes;
-    const alpha = 0.06 + 0.8 * open;
+    const open = S.cur.eyes * Math.max(0, (S.cur.gather - 0.6) / 0.4);
+    if (open < 0.02) return;
     let lift = open, dx = 0, dy = 0;
     if (S.mode === "listening") lift = open * (1 + S.amp * 0.18);
     if (S.mode === "thinking" && !reduce) dx = Math.sin(t * 1.3) * 5;
     if (S.mode === "speaking") dy = -S.amp * 3;
+    if (S.dim) lift *= 0.25; // 暂停时眯起来
     const s = (R * 0.46) / 44;
     const apexY = 76 - 32 * lift;
     ctx.save();
@@ -176,7 +202,7 @@ void main(){
     eyePath([16, 78], [36, apexY], [52, 72]);
     eyePath([104, 78], [84, apexY], [68, 72]);
     ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 9;
-    ctx.strokeStyle = `rgba(255, 248, 240, ${alpha * Math.min(1, S.cur.bright + 0.2)})`;
+    ctx.strokeStyle = `rgba(255, 248, 240, ${0.86 * open * Math.min(1, S.cur.bright + 0.2)})`;
     ctx.shadowColor = "rgba(255, 240, 225, 0.55)";
     ctx.shadowBlur = 10 * open;
     ctx.stroke();
@@ -192,7 +218,7 @@ void main(){
     const ang = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
     const w = { text, kind, age: 0, alpha: 0, size: 1, dot: 0, phase, p: 0,
       x: Math.cos(ang) * 1.6, y: Math.sin(ang) * 1.6, tx: (Math.random() - 0.5) * 0.9, ty: (Math.random() - 0.5) * 0.7 };
-    if (phase === "flow") Object.assign(w, { x: w.tx, y: w.ty, alpha: 0.16, age: 30 });
+    if (phase === "flow") Object.assign(w, { x: w.tx, y: w.ty, alpha: 0, age: 30 });
     if (phase === "rise") Object.assign(w, { x: (Math.random() - 0.5) * 0.5, y: 0.15 });
     S.words.push(w);
     const flowing = S.words.filter((v) => v.kind !== "error" && v.phase === "flow");
@@ -202,11 +228,40 @@ void main(){
   const contentWords = (text) => (text.match(/[A-Za-z][A-Za-z'’-]*/g) || []).filter((w) => w.length > 2 && !STOP.has(w.toLowerCase()));
   const ease = (x) => 1 - Math.pow(1 - x, 3);
 
+  // 沉睡时漂在雾里的摘要：同时漂 4～5 条，每条浮现、漂一会儿、淡去，换下一条
+  function spawnRecall() {
+    if (!S.recall.length || S.mode !== "sleep") return;
+    const shown = S.words.filter((w) => w.phase === "memory");
+    if (shown.length >= Math.min(5, S.recall.length)) return;
+    const item = S.recall[S.recallNext++ % S.recall.length];
+    if (shown.some((w) => w.item === item)) return;
+    const spanX = Math.min(1.3, (W / 2 - 60) / R), spanY = Math.min(1.9, (H * 0.4) / R);
+    let x, y, tries = 0;
+    do { // 别和已有的叠在一起
+      x = (Math.random() * 2 - 1) * spanX;
+      y = (Math.random() * 2 - 1) * spanY;
+    } while (tries++ < 12 && shown.some((w) => Math.abs(w.x - x) < 0.9 && Math.abs(w.y - y) < 0.35));
+    S.words.push({ text: item.text, kind: "memory", item, phase: "memory", age: 0, life: 9 + Math.random() * 4,
+      x, y, alpha: 0, size: 1 });
+  }
+
   function updateWords(dt) {
     const c = S.cur, T = S.flowT;
+    S.recallTimer -= dt;
+    if (S.recallTimer <= 0) { spawnRecall(); S.recallTimer = 1.6; }
     for (let i = S.words.length - 1; i >= 0; i--) {
       const w = S.words[i];
       w.age += dt;
+      if (w.phase === "memory") {
+        const leaving = S.mode !== "sleep";
+        w.x += 0.04 * Math.sin(w.y * 1.3 + T * 0.4) * dt;
+        w.y -= 0.025 * dt;
+        const life = w.life;
+        const want = leaving ? 0 : w.age < 1.5 ? w.age / 1.5 : w.age > life - 2 ? Math.max(0, (life - w.age) / 2) : 1;
+        w.alpha += (want * 0.75 - w.alpha) * Math.min(1, dt * (leaving ? 6 : 2));
+        if ((leaving && w.alpha < 0.02) || w.age > life) S.words.splice(i, 1);
+        continue;
+      }
       if (w.phase === "fall") {
         w.p = Math.min(1, w.p + dt / 0.95);
         const e = ease(w.p);
@@ -224,9 +279,10 @@ void main(){
         const r = Math.hypot(w.x, w.y);
         if (r > 0.7) { vx -= w.x * (r - 0.7) * 2.2; vy -= w.y * (r - 0.7) * 2.2; }
         w.x += vx * dt; w.y += vy * dt;
-        const base = S.mode === "sleep" ? 0.14 : S.mode === "organizing" ? 0.1 : 0.42;
+        // 今天说过的词只在 Iris 醒着时显出来（沉睡时整个屏幕是雾，没有那一团）
+        const base = S.mode === "sleep" ? 0 : S.mode === "organizing" ? 0.1 : 0.42;
         const fresh = Math.max(0, 1 - w.age / 7);
-        const want = (w.kind === "error" ? base + 0.14 : base) + fresh * 0.5;
+        const want = (w.kind === "error" ? base + 0.14 : base) * c.gather + fresh * 0.5;
         w.alpha += (want - w.alpha) * Math.min(1, dt * 2);
       } else if (w.phase === "settle") {
         w.p = Math.min(1, w.p + dt / 2.6);
@@ -234,7 +290,7 @@ void main(){
         w.y += (0.62 - w.y) * Math.min(1, dt * 1.2);
         w.dot = ease(Math.max(0, w.p));
         w.alpha = w.p < 0.85 ? 0.9 : 0.9 * (1 - (w.p - 0.85) / 0.15);
-        if (w.p >= 1) S.words.splice(i, 1);
+        if (w.p >= 1) { w.phase = "flow"; w.kind = "error"; w.alpha = 0; w.dot = 0; w.x = w.tx; w.y = w.ty; }
       } else if (w.phase === "rise") {
         w.y -= dt * 0.32;
         w.x += Math.sin(w.age * 1.7 + w.y * 3) * dt * 0.05;
@@ -258,10 +314,17 @@ void main(){
         ctx.restore();
         continue;
       }
-      const size = fs * w.size * (w.phase === "settle" ? 1 - w.dot * 0.6 : 1);
+      const memory = w.phase === "memory";
+      const size = memory ? Math.max(15, R * 0.12) : fs * w.size * (w.phase === "settle" ? 1 - w.dot * 0.6 : 1);
       ctx.font = `italic ${size}px "Instrument Serif", Georgia, "Times New Roman", serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      if (w.kind === "error") {
+      if (memory) {
+        ctx.fillStyle = `rgba(255, 244, 236, ${w.alpha})`;
+        ctx.shadowColor = "rgba(255, 150, 110, 0.7)";
+        ctx.shadowBlur = 14;
+        const width = ctx.measureText(w.text).width;
+        w.box = { x0: x - width / 2 - 10, x1: x + width / 2 + 10, y0: y - size, y1: y + size }; // 点击范围
+      } else if (w.kind === "error") {
         ctx.fillStyle = `rgba(${ERR}, ${w.alpha})`;
         ctx.shadowColor = `rgba(${ERR}, 0.8)`;
         ctx.shadowBlur = 10;
@@ -281,7 +344,6 @@ void main(){
     if (!S.running) return;
     const t = ms / 1000, dt = Math.min(0.05, (ms - last) / 1000);
     last = ms;
-    // 音量：外面喂进来的（你说话的麦克风、Iris 的语音），没有就按节奏模拟
     const talking = S.mode === "listening" || S.mode === "speaking";
     const fake = Math.max(0, Math.sin(t * (S.mode === "listening" ? 9 : 11)) * 0.5 + 0.5) * (0.55 + 0.45 * Math.sin(t * 2.3 + 1));
     const target = talking ? (S.level > 0.01 ? Math.min(1, S.level) : S.mode === "speaking" ? fake : 0) : 0;
@@ -289,9 +351,13 @@ void main(){
     const tgt = { ...TARGET[S.mode] };
     if (S.mode === "listening") tgt.energy = S.amp * 0.9;
     if (S.mode === "speaking") tgt.energy = S.amp * 0.45;
-    if (S.dim) { tgt.bright *= 0.75; tgt.energy = 0; }
+    if (S.dim) { tgt.bright *= 0.7; tgt.energy = 0; }
     const k = Math.min(1, dt * 3);
-    for (const key in tgt) S.cur[key] += (tgt[key] - S.cur[key]) * k;
+    for (const key in tgt) {
+      // 聚拢和散开慢一点，看得出“凝成”“散去”的过程
+      const kk = key === "gather" ? Math.min(1, dt * (tgt.gather > S.cur.gather ? 1.6 : 0.9)) : k;
+      S.cur[key] += (tgt[key] - S.cur[key]) * kk;
+    }
     S.flowT += dt * S.cur.speed * (reduce ? 0.3 : 1);
     S.splash *= Math.pow(0.04, dt);
     updateWords(dt);
@@ -314,6 +380,18 @@ void main(){
     }
   }
 
+  function onHit(e) {
+    e.stopPropagation();
+    if (S.mode === "sleep") {
+      const rect = host.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const w = S.words.find((v) => v.phase === "memory" && v.alpha > 0.15 && v.box
+        && x >= v.box.x0 && x <= v.box.x1 && y >= v.box.y0 && y <= v.box.y1);
+      if (w && recallHandler) return recallHandler(w.item);
+    }
+    tapHandler?.();
+  }
+
   return {
     mount(el) {
       host = el;
@@ -321,7 +399,7 @@ void main(){
       ov = Object.assign(document.createElement("canvas"), { className: "iris-overlay" });
       hit = Object.assign(document.createElement("button"), { className: "iris-hit", type: "button" });
       hit.setAttribute("aria-label", "唤醒 Iris");
-      hit.addEventListener("click", (e) => { e.stopPropagation(); tapHandler?.(); });
+      hit.addEventListener("click", onHit);
       glCanvas.setAttribute("aria-hidden", "true");
       ov.setAttribute("aria-hidden", "true");
       host.append(glCanvas, ov, hit);
@@ -336,10 +414,12 @@ void main(){
       if (!TARGET[m] || S.mode === m) return;
       S.mode = m;
       hit.setAttribute("aria-label", m === "sleep" ? "唤醒 Iris" : "Iris");
+      placeHit();
       if (m === "organizing") {
         const errs = S.words.filter((w) => w.kind === "error" && w.phase === "flow");
         errs.forEach((w, i) => Object.assign(w, { phase: "settle", p: -i * 0.12, sx: (i - (errs.length - 1) / 2) * 0.16 }));
       }
+      if (m === "sleep") S.recallTimer = 2.5; // 散开以后，摘要再慢慢浮现
     },
     get mode() { return S.mode; },
     level(v) { S.level = v; },
@@ -361,14 +441,22 @@ void main(){
       if (!hitAny) addWord(text.slice(0, 24), "error");
     },
     rise(text) { contentWords(text).slice(0, 8).forEach((w, i) => setTimeout(() => addWord(w, "ai", "rise"), i * 220)); },
-    // 沉睡时沉在液体里的：今天早些时候说过的词
+    // 醒着时 Iris 里流动的：今天说过的词
     seed(words, errors = []) {
-      S.words = [];
+      S.words = S.words.filter((w) => w.phase === "memory");
       const unique = [...new Map(words.map((w) => [w.toLowerCase(), w])).values()]; // 同一个词只留一个
       unique.slice(-24).forEach((w) => addWord(w, "you", "flow"));
       errors.slice(-6).forEach((w) => addWord(w, "error", "flow"));
     },
+    // 沉睡时漂在雾里的：最近几天整理的 GAP 摘要
+    recall(items) {
+      S.recall = items || [];
+      S.recallNext = 0;
+      S.words = S.words.filter((w) => w.phase !== "memory");
+      S.recallTimer = 0.4;
+    },
     contentWords,
     onTap(fn) { tapHandler = fn; },
+    onRecallTap(fn) { recallHandler = fn; },
   };
 })();
