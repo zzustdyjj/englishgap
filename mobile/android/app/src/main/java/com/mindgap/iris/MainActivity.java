@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -36,6 +37,15 @@ public class MainActivity extends BridgeActivity {
                 "document.documentElement.style.setProperty('--sat','" + insetTop + "px');"
                     + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');", null));
             return insets;
+        });
+        // 系统返回（左右边缘往里划）：交给网页——先收抽屉、关土星、回到 Iris；网页说“已经在最外面了”，就退到后台（不关掉，对话不断）
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                getBridge().getWebView().evaluateJavascript("window.irisBack ? window.irisBack() : false", value -> {
+                    if (!"true".equals(value)) moveTaskToBack(true);
+                });
+            }
         });
     }
 

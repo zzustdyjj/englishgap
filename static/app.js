@@ -1314,6 +1314,15 @@ function closeSaturn() {
   document.body.classList.remove("saturn-open");
   $("#saturn-layer").setAttribute("aria-hidden", "true");
 }
+// 安卓的系统返回（从屏幕左右边缘往里划）：先收抽屉 / 关土星 / 回到 Iris；已经在 Iris 了就返回 false，App 退到后台（不关掉）
+window.irisBack = () => {
+  const b = document.body.classList;
+  if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
+  if (b.contains("saturn-open")) { closeSaturn(); return true; }
+  if (!$("#end-sheet").classList.contains("hidden")) { $("#end-sheet").classList.add("hidden"); return true; }
+  if (currentPage !== "home") { showPage("home"); return true; }
+  return false;
+};
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
