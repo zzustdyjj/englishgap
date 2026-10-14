@@ -27,6 +27,35 @@ scene.add(new THREE.AmbientLight(0xffe8dc, 0.28));
 const sunLight = new THREE.PointLight(0xffd2b0, 60, 0, 1.6);
 scene.add(sunLight);
 
+// 星云：几团大片模糊的雾，暖色和淡紫交织，慢慢漂移、呼吸
+function cloudTexture(seed, rgb) {
+  const c = Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+  const x = c.getContext("2d");
+  let r = seed;
+  const rand = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  x.filter = "blur(18px)";
+  for (let i = 0; i < 38; i++) { // 很多团软的光斑叠在一起，再整体模糊，就是一团星云
+    const px = 128 + (rand() - 0.5) * 150, py = 128 + (rand() - 0.5) * 110, pr = 18 + rand() * 46;
+    const g = x.createRadialGradient(px, py, 0, px, py, pr);
+    g.addColorStop(0, `rgba(${rgb}, ${0.09 + rand() * 0.12})`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    x.fillStyle = g;
+    x.fillRect(0, 0, 256, 256);
+  }
+  return new THREE.CanvasTexture(c);
+}
+const nebulae = [];
+[[1, "255, 150, 90", -40, 18, -70, 120], [2, "190, 110, 220", 50, -10, -80, 140], [3, "255, 110, 140", 10, 40, -95, 160],
+  [4, "120, 150, 230", -60, -30, -60, 110], [5, "255, 190, 120", 30, 10, -40, 90]].forEach(([seed, rgb, x, y, z, size]) => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTexture(seed * 7 + 3, rgb), transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, opacity: 0.9 }));
+  sp.position.set(x, y, z);
+  sp.scale.set(size, size * 0.7, 1);
+  sp.userData = { base: sp.position.clone(), phase: seed * 1.7, rot: (seed % 2 ? 1 : -1) * 0.006 };
+  scene.add(sp);
+  nebulae.push(sp);
+});
+
 // 远处的星：很淡，慢慢转
 {
   const n = 1400, pos = new Float32Array(n * 3);
@@ -51,30 +80,110 @@ function glowTexture(inner, outer) {
 // ---------- 太阳：Iris ----------
 const sun = new THREE.Group();
 scene.add(sun);
+// 恒星的表面：米粒组织不停翻滚，亮处白黄、暗处橙；边缘不是硬线，化进日冕里
 const sunMat = new THREE.ShaderMaterial({
   uniforms: { t: { value: 0 } },
-  vertexShader: `varying vec3 vP; varying vec3 vN; void main(){ vP = position; vN = normalize(normalMatrix * normal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform float t; varying vec3 vP; varying vec3 vN;
+  transparent: true,
+  vertexShader: `varying vec3 vP; varying vec3 vN; varying vec3 vV; void main(){ vP = position; vN = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float t; varying vec3 vP; varying vec3 vN; varying vec3 vV;
+
+vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+  float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
+  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+
     void main(){
-      float f = 0.5 + 0.25 * sin(vP.x * 3.1 + t * 0.7) * sin(vP.y * 3.7 - t * 0.5) + 0.25 * sin((vP.z + vP.x) * 4.3 + t * 0.9);
-      vec3 c1 = vec3(1.0, 0.62, 0.26), c2 = vec3(1.0, 0.42, 0.35), c3 = vec3(0.91, 0.31, 0.54);
-      vec3 col = mix(c1, c2, smoothstep(0.2, 0.6, f)); col = mix(col, c3, smoothstep(0.6, 0.95, f));
-      float rim = pow(1.0 - abs(vN.z), 2.0);
-      gl_FragColor = vec4(col + rim * vec3(1.0, 0.85, 0.7) * 0.5, 1.0);
+      vec3 q = vP * 1.6;
+      float n1 = snoise(q * 1.2 + vec3(0.0, t * 0.35, t * 0.2));
+      float n2 = snoise(q * 3.1 + vec3(n1 * 1.4, -t * 0.6, t * 0.45));
+      float n3 = snoise(q * 7.5 + vec3(n2 * 1.8, t * 0.9, -t * 0.7));
+      float f = 0.55 + 0.32 * n1 + 0.22 * n2 + 0.12 * n3;   // 大的涌动 + 米粒 + 细小的翻滚
+      vec3 deep = vec3(0.95, 0.42, 0.08), mid = vec3(1.0, 0.72, 0.18), hot = vec3(1.0, 0.95, 0.72);
+      vec3 col = mix(deep, mid, smoothstep(0.2, 0.6, f));
+      col = mix(col, hot, smoothstep(0.62, 1.0, f));
+      float facing = abs(dot(normalize(vN), normalize(vV)));
+      float rim = 1.0 - smoothstep(0.0, 0.55, facing);
+      col = mix(col, vec3(1.0, 0.84, 0.5), rim * 0.85);      // 边缘不是暗圈，而是化成光
+      float alpha = smoothstep(0.0, 0.45, facing);
+      gl_FragColor = vec4(col * alpha, alpha);
     }`,
 });
+sunMat.blending = THREE.CustomBlending; // 预乘：边缘只往上叠光，不把底下压暗
+sunMat.blendSrc = THREE.OneFactor; sunMat.blendDst = THREE.OneMinusSrcAlphaFactor;
 sun.add(new THREE.Mesh(new THREE.SphereGeometry(1.4, 64, 64), sunMat));
-const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture("rgba(255,170,120,.9)", "rgba(255,107,90,.35)"),
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture("rgba(255,214,120,.6)", "rgba(255,150,40,.16)"),
   blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
 sunGlow.scale.set(7, 7, 1);
+sunGlow.material.depthTest = false; // 辉光先画、不被太阳挡住：太阳化开的边缘透出来的是光，不是黑底
+sunGlow.renderOrder = -1;
 sun.add(sunGlow);
+// 日冕：外面一圈会起伏的光
+const corona = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), new THREE.ShaderMaterial({
+  uniforms: { t: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform float t; varying vec2 vU;
+
+vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C=vec2(1.0/6.0,1.0/3.0); const vec4 D=vec4(0.0,0.5,1.0,2.0);
+  vec3 i=floor(v+dot(v,C.yyy)); vec3 x0=v-i+dot(i,C.xxx);
+  vec3 g=step(x0.yzx,x0.xyz); vec3 l=1.0-g; vec3 i1=min(g.xyz,l.zxy); vec3 i2=max(g.xyz,l.zxy);
+  vec3 x1=x0-i1+C.xxx; vec3 x2=x0-i2+C.yyy; vec3 x3=x0-D.yyy;
+  i=mod289(i);
+  vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+  float n_=0.142857142857; vec3 ns=n_*D.wyz-D.xzx;
+  vec4 j=p-49.0*floor(p*ns.z*ns.z); vec4 x_=floor(j*ns.z); vec4 y_=floor(j-7.0*x_);
+  vec4 x=x_*ns.x+ns.yyyy; vec4 y=y_*ns.x+ns.yyyy; vec4 h=1.0-abs(x)-abs(y);
+  vec4 b0=vec4(x.xy,y.xy); vec4 b1=vec4(x.zw,y.zw);
+  vec4 s0=floor(b0)*2.0+1.0; vec4 s1=floor(b1)*2.0+1.0; vec4 sh=-step(h,vec4(0.0));
+  vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy; vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+  vec3 p0=vec3(a0.xy,h.x); vec3 p1=vec3(a0.zw,h.y); vec3 p2=vec3(a1.xy,h.z); vec3 p3=vec3(a1.zw,h.w);
+  vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0*=norm.x; p1*=norm.y; p2*=norm.z; p3*=norm.w;
+  vec4 m=max(0.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0); m=m*m;
+  return 42.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}
+
+    void main(){
+      float r = length(vU); float a = atan(vU.y, vU.x);
+      float n = snoise(vec3(cos(a) * 1.6, sin(a) * 1.6, t * 0.25)) * 0.5 + snoise(vec3(cos(a) * 4.0, sin(a) * 4.0, t * 0.5)) * 0.25;
+      float edge = 0.44 + 0.06 * n;
+      float glow = smoothstep(edge + 0.42, edge, r) * smoothstep(0.3, 0.42, r);
+      gl_FragColor = vec4(vec3(1.0, 0.78, 0.35) * glow * 0.55, glow * 0.55);
+    }`,
+}));
+corona.material.depthTest = false; // 日冕也在太阳之前画：边缘化进光里，不留暗圈
+corona.renderOrder = -1;
+sun.add(corona);
 // 笑眼：和 logo 同一双眼睛，总是朝着镜头
 {
   const c = Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
   const x = c.getContext("2d");
   x.translate(128 - 60 * 1.6, 128 - 61 * 1.6); x.scale(1.6, 1.6);
-  x.strokeStyle = "#fff"; x.lineWidth = 11; x.lineCap = "round"; x.lineJoin = "round";
+  x.strokeStyle = "rgba(110, 50, 10, 0.85)"; x.lineWidth = 11; x.lineCap = "round"; x.lineJoin = "round"; // 黄色上用深琥珀
   x.beginPath();
   for (const [f, a, i] of [[[16, 78], [36, 44], [52, 72]], [[104, 78], [84, 44], [68, 72]]]) {
     const p1 = [a[0] + (f[0] - a[0]) * 0.16, a[1] + (f[1] - a[1]) * 0.16], p2 = [a[0] + (i[0] - a[0]) * 0.224, a[1] + (i[1] - a[1]) * 0.224];
@@ -136,7 +245,25 @@ function planet(key, name, orbit, size, speed, phase, mesh) {
   planets.push(p);
   return p;
 }
-const std = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...opts });
+// 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
+function softEdge(mat, width = 0.5) {
+  mat.transparent = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace("#include <dithering_fragment>", `#include <dithering_fragment>
+      float facingSoft = abs(dot(normalize(normal), normalize(vViewPosition)));
+      gl_FragColor.a *= smoothstep(0.0, ${width.toFixed(2)}, facingSoft);`);
+  };
+  return mat;
+}
+const std = (color, opts = {}) => softEdge(new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...opts }));
+function haze(holder, size, rgb) { // 大气辉光
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(`rgba(${rgb}, .35)`, `rgba(${rgb}, .08)`),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  sp.scale.set(size * 3.4, size * 3.4, 1);
+  sp.material.depthTest = false; // 同上：先画辉光，星球化开的边缘融进光里
+  sp.renderOrder = -1;
+  holder.add(sp);
+}
 
 // 设置：一个小小的空间站
 const station = new THREE.Group();
@@ -156,21 +283,23 @@ moon.position.x = 0.75;
 const moonPivot = new THREE.Group();
 moonPivot.add(moon);
 earth.add(moonPivot);
-planet("library", "库状态", 4.4, 0.4, 0.2, 2.4, earth);
+haze(planet("library", "库状态", 4.4, 0.4, 0.2, 2.4, earth).holder, 0.4, "120, 190, 215");
 
 // GAP 库：土星（环在下面单独做，由 GAP 组成）
 const saturnBody = new THREE.Group();
 saturnBody.add(new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 48),
-  new THREE.MeshStandardMaterial({ map: stripeTexture(["#f2c99a", "#eab98a", "#f6d8b4", "#e2a77c"]), roughness: 0.9 })));
+  softEdge(new THREE.MeshStandardMaterial({ map: stripeTexture(["#f2c99a", "#eab98a", "#f6d8b4", "#e2a77c"]), roughness: 0.9 }))));
 const saturn = planet("gaps", "GAP 库", 6.7, 0.62, 0.11, 4.2, saturnBody);
+haze(saturn.holder, 0.62, "242, 201, 154");
 
 // 资料：木星，每份资料一颗卫星
 const jupiterBody = new THREE.Group();
 jupiterBody.add(new THREE.Mesh(new THREE.SphereGeometry(0.85, 48, 48),
-  new THREE.MeshStandardMaterial({ map: stripeTexture(["#c98a66", "#e3b089", "#a8664f", "#f0cfaa", "#b97a5c"]), roughness: 0.9 })));
+  softEdge(new THREE.MeshStandardMaterial({ map: stripeTexture(["#c98a66", "#e3b089", "#a8664f", "#f0cfaa", "#b97a5c"]), roughness: 0.9 }))));
 const jupiterMoons = new THREE.Group();
 jupiterBody.add(jupiterMoons);
 const jupiter = planet("materials", "资料", 9.6, 0.85, 0.07, 1.1, jupiterBody);
+haze(jupiter.holder, 0.85, "227, 176, 137");
 
 // 历史：彗星，彗尾是一天天的时间线
 const cometBody = new THREE.Group();
@@ -244,7 +373,7 @@ function updateRocks(t, dt) {
   if (!rocks) return;
   const pulse = 0.5 + 0.5 * Math.sin(t * 4);
   rockData.forEach((r, i) => {
-    r.ang += dt * (0.08 / Math.sqrt(r.rad)); // 内圈转得快
+    r.ang += dt * (0.03 / Math.sqrt(r.rad)); // 内圈转得快；整体很慢，显得稳
     if (r.enter > 0) r.enter = Math.max(0, r.enter - dt / 3.5);
     const rad = r.rad + r.enter * 1.6;
     dummy.position.set(Math.cos(r.ang) * rad, r.y + r.enter * 0.6, Math.sin(r.ang) * rad);
@@ -459,15 +588,23 @@ function frame(now) {
   last = now;
   const k = reduce ? 0.2 : 1;
   sunMat.uniforms.t.value = t * k;
-  sun.rotation.y += dt * 0.05 * k;
-  for (const p of planets) {
-    if (view.mode !== "focus") p.pivot.rotation.y += dt * p.speed * k; // 飞到某颗行星时，轨道先停住
-    p.mesh.rotation.y += dt * 0.3 * k;
+  sun.rotation.y += dt * 0.02 * k;
+  corona.lookAt(camera.position);
+  corona.material.uniforms.t.value = t * k;
+  for (const n of nebulae) { // 星云很慢地漂移、呼吸
+    const d = n.userData;
+    n.position.set(d.base.x + Math.sin(t * 0.03 + d.phase) * 3, d.base.y + Math.cos(t * 0.025 + d.phase) * 2, d.base.z);
+    n.material.rotation += d.rot * dt;
+    n.material.opacity = 0.75 + 0.2 * Math.sin(t * 0.08 + d.phase);
   }
-  moonPivot.rotation.y += dt * 0.8 * k;
+  for (const p of planets) {
+    if (view.mode !== "focus") p.pivot.rotation.y += dt * p.speed * 0.4 * k; // 飞到某颗行星时，轨道先停住
+    p.mesh.rotation.y += dt * 0.12 * k;
+  }
+  moonPivot.rotation.y += dt * 0.3 * k;
   station.rotation.z = Math.sin(t * 0.5) * 0.3;
   jupiterMoons.children.forEach((m) => {
-    m.userData.a += dt * m.userData.s * k;
+    m.userData.a += dt * m.userData.s * 0.4 * k;
     m.position.set(Math.cos(m.userData.a) * m.userData.r, Math.sin(m.userData.a * 0.7) * 0.08, Math.sin(m.userData.a) * m.userData.r);
   });
   // 彗尾总是背着太阳
