@@ -1,6 +1,7 @@
 // 土星：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
 // 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾）。
-// 左右拖动转土星，上下拖动换俯仰；从屏幕左边那一条往右拖，是回到 Iris（交给父页面跟手）；点石头看那条 GAP。
+// 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
+// 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
 
 const $ = (s) => document.querySelector(s);
@@ -185,7 +186,27 @@ function updateRocks(t, dt) {
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
 // 角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）
 const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0 };
-const EDGE = () => Math.min(90, innerWidth * 0.2); // 左边这一条：从这里往右拖是回 Iris
+const EDGE = () => Math.min(60, innerWidth * 0.14); // 左边这一条：从这里往右拖总是回 Iris
+
+// 土星和环此刻在屏幕上占的地方（环外沿投影成的一圈 + 星球的圆）：手指按在这里面是“抓住它转”
+const ringOutline = [], tmpV = new THREE.Vector3();
+function onSaturn(x, y) {
+  const toScreen = (v) => { v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
+  ringOutline.length = 0;
+  const r = DUST + 0.24;
+  for (let i = 0; i < 32; i++) {
+    const a = i / 32 * Math.PI * 2;
+    ringOutline.push(toScreen(tmpV.set(Math.cos(a) * r, 0, Math.sin(a) * r).applyMatrix4(ringGroup.matrixWorld)));
+  }
+  let inside = false; // 射线法判断点在不在这一圈里
+  for (let i = 0, j = ringOutline.length - 1; i < ringOutline.length; j = i++) {
+    const [xi, yi] = ringOutline[i], [xj, yj] = ringOutline[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  if (inside) return true;
+  const [cx, cy] = toScreen(tmpV.set(0, 0, 0)), [ex, ey] = toScreen(tmpV.copy(camera.up).multiplyScalar(0.62));
+  return Math.hypot(x - cx, y - cy) < Math.hypot(ex - cx, ey - cy) + 24; // 环侧着看很扁时，星球本身也算
+}
 const baseDist = () => 4.6 + Math.max(0, innerHeight / innerWidth - 1) * 1.6; // 竖屏离远一点，整道环都在屏幕里
 view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 function placeCamera() {
@@ -209,12 +230,12 @@ $("#ui-toggle").addEventListener("click", () => {
 $("#legend").innerHTML = CATEGORIES.map(([c, col]) => `<span><i style="background:${col}"></i>${c}</span>`).join("")
   + `<span><i style="background:#8c8590"></i>已解决</span><span>发光：今天到期</span>`;
 
-// ---------- 手势：右划回 Iris；上下拖动换角度；点石头 ----------
+// ---------- 手势：抓住土星转；在星空里往右划回 Iris；点石头 ----------
 const pointer = { down: false };
 canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture?.(e.pointerId);
   Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, st: performance.now(), moved: false,
-    axis: null, t: performance.now() });
+    axis: null, t: performance.now(), onSaturn: onSaturn(e.clientX, e.clientY) });
   view.velX = view.velY = 0;
 });
 canvas.addEventListener("pointermove", (e) => {
@@ -222,8 +243,9 @@ canvas.addEventListener("pointermove", (e) => {
   const tx = e.clientX - pointer.sx, ty = e.clientY - pointer.sy;
   if (!pointer.moved && Math.hypot(tx, ty) > 8) {
     pointer.moved = true;
-    // 从左边那一条往右拖：翻回 Iris；别的地方：拖着转土星（左右转、上下换俯仰）
-    pointer.axis = embedded && pointer.sx < EDGE() && tx > 0 && Math.abs(tx) > Math.abs(ty) ? "nav" : "rotate";
+    // 往右横拖，而且起手在星空里（或左边那一条）：翻回 Iris；按在土星或环上：拖着转它
+    const sideways = tx > 0 && Math.abs(tx) > Math.abs(ty);
+    pointer.axis = embedded && sideways && (pointer.sx < EDGE() || !pointer.onSaturn) ? "nav" : "rotate";
     if (pointer.axis === "nav") tell({ type: "saturn:drag-start", x: pointer.sx, y: pointer.sy });
   }
   if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.clientX, y: e.clientY });
@@ -242,7 +264,7 @@ function endPointer(e, cancelled) {
   pointer.down = false;
   const dx = e.clientX - pointer.sx, dy = e.clientY - pointer.sy;
   if (pointer.axis === "nav") return tell({ type: "saturn:drag-end", x: e.clientX });
-  if (!embedded && pointer.sx < EDGE() && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
+  if (!embedded && (pointer.sx < EDGE() || !pointer.onSaturn) && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
   if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);
 }
 canvas.addEventListener("pointerup", (e) => endPointer(e, false));

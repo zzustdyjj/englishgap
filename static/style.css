@@ -271,26 +271,35 @@ body.drawer-open #drawer-backdrop { display: block; }
 }
 .drawer-head { padding-top: calc(12px + var(--sat)) !important; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 8px 18px; }
-.brand { font: 800 21px/1 system-ui, sans-serif; letter-spacing: -.03em; }
+/* 抽屉的字：思源宋体粗体（只切了抽屉里用到的字，很小，放在自己服务器上） */
+@font-face { font-family: "Iris Serif"; src: url("/static/fonts/serif-sc-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+.brand { font: 700 22px/1 "Iris Serif", "Noto Serif SC", "Songti SC", serif; letter-spacing: .01em; }
 .brand b { color: #d33a2c; }
 .drawer-nav { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; }
-/* 选中不是一块底色：其余几项淡下去，选中的那项亮起来，左边一小道暖光（#nav-glow，换页时滑过去） */
-.drawer-nav { position: relative; }
-.nav-item { position: relative; display: flex; align-items: center; gap: 12px; border: 0; background: transparent; text-align: left;
-            padding: 11px 12px 11px 18px; border-radius: 10px; font-size: 15px; width: 100%; color: var(--text); opacity: .55;
-            letter-spacing: .02em; transition: opacity .35s, transform .35s cubic-bezier(.2,.8,.2,1), letter-spacing .35s; }
+/* 选中不是一块底色：其余几项淡下去，选中的那项亮起来，后面晕着一点暖光 */
+.drawer-nav { position: relative; gap: 4px; }
+.nav-item { position: relative; display: flex; align-items: center; gap: 14px; border: 0; background: transparent; text-align: left;
+            padding: 12px 12px 12px 16px; border-radius: 12px; width: 100%; color: var(--text); opacity: .5;
+            font: 700 17px/1.2 "Iris Serif", "Noto Serif SC", "Songti SC", serif; letter-spacing: .08em;
+            transition: opacity .35s, transform .35s cubic-bezier(.2,.8,.2,1), letter-spacing .35s; }
+/* 字有一点质感：上亮下暗的金属般渐变，底下一道很浅的投影 */
+.nav-label { background: linear-gradient(180deg, var(--nav-ink1, #fff6ee) 30%, var(--nav-ink2, #c9b4a8)); -webkit-background-clip: text;
+             background-clip: text; -webkit-text-fill-color: transparent; color: transparent; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .45)); }
+:root[data-theme="light"] .nav-label { --nav-ink1: #3b2a31; --nav-ink2: #7a6168; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .7)); }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .nav-label { --nav-ink1: #3b2a31; --nav-ink2: #7a6168; filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .7)); }
+}
 .nav-item:hover { opacity: .8; }
 .nav-item:active { transform: translateX(4px); opacity: .9; }
 .nav-item:focus { outline: none; }
 .nav-item:focus-visible { outline: 1px solid var(--muted); outline-offset: -2px; }
-.nav-item.active { opacity: 1; letter-spacing: .06em; }
+.nav-item.active { opacity: 1; letter-spacing: .12em; }
 .nav-item.active::before { content: ""; position: absolute; inset: 2px 35% 2px 0; pointer-events: none; border-radius: 10px;
                            background: radial-gradient(ellipse at 0% 50%, rgba(255, 128, 96, .16), transparent 72%); }
 .nav-item.active .nav-icon { color: var(--primary); }
-#nav-glow { position: absolute; left: 8px; top: 0; width: 3px; height: 22px; border-radius: 3px; pointer-events: none; opacity: 0;
-            background: linear-gradient(#ff9f43, #ff6b5a 50%, #e8508a); box-shadow: 0 0 10px 1px rgba(255, 120, 90, .6);
-            transition: transform .5s cubic-bezier(.2,.8,.2,1), opacity .3s; }
-.nav-icon { width: 20px; text-align: center; color: var(--muted); font-size: 16px; }
+.nav-icon { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round;
+            stroke-linejoin: round; color: var(--text); transition: color .35s; }
+.nav-icon .occlude { fill: var(--card); }
 .count { margin-left: auto; background: var(--primary); color: var(--primary-text); border-radius: 10px; font-size: 12px; padding: 0 7px; line-height: 18px; }
 .drawer-label { padding: 14px 18px 2px; color: var(--muted); font-size: 12px; }
 .drawer-convs { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; flex: 1; }

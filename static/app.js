@@ -69,7 +69,6 @@ function showPage(name) {
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
   document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
-  placeNavGlow();
   document.body.classList.toggle("on-chat", name === "chat");
   document.body.classList.toggle("on-home", name === "home");
   $("#home").classList.toggle("hidden", name !== "home");
@@ -92,14 +91,6 @@ function setTopbar() {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
   $("#top-actions").replaceChildren(...actions);
-}
-
-// 抽屉里选中的那一项：左边一小道暖光，换页时滑过去
-function placeNavGlow() {
-  const item = document.querySelector(".nav-item.active"), glow = $("#nav-glow");
-  if (!item) return (glow.style.opacity = 0);
-  glow.style.opacity = 1;
-  glow.style.transform = `translateY(${item.offsetTop + item.offsetHeight / 2 - 11}px)`;
 }
 
 const isWide = () => matchMedia("(min-width: 900px)").matches;
