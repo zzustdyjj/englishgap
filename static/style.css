@@ -488,6 +488,7 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
   #saturn-layer { transform: translate3d(100vw,0,0); will-change: transform; }
   body.on-home #drawer { transition: none; }
   body.on-home #drawer-backdrop { background: transparent; }
+  #drawer-backdrop { touch-action: none; } /* 在露出来的首页上往左拖收抽屉：横向手势归我们，别让浏览器收走 */
 }
 @media (min-width: 900px) { /* 宽屏：抽屉常驻，土星整页滑进来 */
   #saturn-layer { background: #07060b; transform: translateX(100%); visibility: hidden;
