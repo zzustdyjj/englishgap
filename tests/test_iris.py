@@ -375,3 +375,32 @@ def test_excel_has_one_sheet_per_category():
     assert any(row[0] == "hang loose" for row in rows[1:])
     only = load_workbook(BytesIO(client.get("/api/export", params={"format": "xlsx", "category": "语法"}).content))
     assert only["表达"].max_row == 1  # 只导出语法：其他表只有表头
+
+
+# ---------- 开屏：最近整理的 GAP 摘要，点一下 Iris 就问它 ----------
+
+def test_home_recall_lists_recent_gaps_briefly():
+    cid = _fresh_today()
+    _say(cid, "break the ice 是什么意思")
+    organize.start(cid, wait=True)
+    items = client.get("/api/home/recall").json()
+    assert any(i["text"].startswith("break the ice") for i in items)
+    assert all(len(i["text"]) <= 48 for i in items)
+
+
+def test_tapping_a_recall_makes_iris_greet_and_ask_it(monkeypatch):
+    gid = _due_gap("call it a night")
+    seen = {}
+    real = llm.stream
+
+    def spy(msgs, model=None):
+        seen["last"] = msgs[-1]["content"]
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "stream", spy)
+    cid = _fresh_today()
+    ev = _events(client.post(f"/api/conversations/{cid}/opener", json={"gap_id": gid}))
+    assert f"编号 {gid}" in seen["last"] and f"[复习:{gid}]" in seen["last"]
+    assert any(e["type"] == "sentence" for e in ev) and ev[-1]["type"] == "done"
+    with SessionLocal() as db:  # 请求那句不存，Iris 的回答存进今天的会话
+        roles = [m.role for m in db.get(Conversation, cid).messages]
+        assert roles == ["assistant"]

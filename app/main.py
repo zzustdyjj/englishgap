@@ -25,7 +25,7 @@ from . import (auth, clips, config, correct, daily, extract, llm, manage, marker
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
-from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
+from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES)
 
 MaterialMode = Literal["ask", "discuss"]  # 附资料时选的用法：我来问 | 陪我聊
@@ -1032,15 +1032,34 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), db: Session =
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+class OpenerIn(BaseModel):
+    gap_id: int | None = None  # 首页点了漂浮的这条 GAP：Iris 寒暄一句就问它
+
+
+def _recall_turn(g: Gap) -> dict:
+    enc = g.encounters[-1] if g.encounters else None
+    mine = f" | 当时我说的：{enc.attempts[-1]['text'][:80]}" if enc and enc.attempts else ""
+    answer = re.sub(r"\s+", " ", f"{g.unit.display}；{g.answer}").strip()[:160]
+    text = RECALL_OPENER.format(
+        id=g.id, category=g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type),
+        label=g.label or taxonomy.guess_label(g.gap_type), question=g.recall_question or g.unit.display,
+        answer=answer, mine=mine)
+    return {"role": "user", "content": text}
+
+
 @app.post("/api/conversations/{conv_id}/opener")
-def stream_opener(conv_id: int, db: Session = Depends(get_db)):
-    """“陪我聊”：附上资料后由 AI 先开个头。打字时逐段流式（delta）；
-    语音对话里逐句合成（sentence / pcm / audio_fail），和语音对话的回复一样。最后是 done（保存好的消息）。"""
+def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depends(get_db)):
+    """AI 先开口：“陪我聊”附上资料后先开个头；或者首页点了一条 GAP，寒暄一句就问它（gap_id）。
+    打字时逐段流式（delta）；语音对话里逐句合成（sentence / pcm / audio_fail / marker）。最后是 done（保存好的消息）。"""
     conv = _get_conv(db, conv_id)
-    if not any(m.role == "material" for m in conv.messages):
+    gap = _get_gap(db, body.gap_id) if body and body.gap_id else None
+    if gap is None and not any(m.role == "material" for m in conv.messages):
         raise HTTPException(400, "先附上一份资料")
-    spoken = conv.source == "voice"
-    history = _chat_history(conv, voice_mode=spoken, opener=True)
+    spoken = gap is not None or conv.source == "voice"
+    if gap is not None:  # 这句请求不存进对话，Iris 的回答（带 [复习:编号]）照常存
+        history = _chat_history(conv, voice_mode=True) + [_recall_turn(gap)]
+    else:
+        history = _chat_history(conv, voice_mode=spoken, opener=True)
 
     def save(text: str, pcm: bytes = b"") -> str:
         with SessionLocal() as s:
@@ -1353,6 +1372,30 @@ def delete_gap(gap_id: int, db: Session = Depends(get_db)):
     db.commit()
     _unlink(clip_paths)
     return {"ok": True}
+
+
+# ---------- 首页：最近整理的 GAP 摘要 ----------
+
+def recall_text(g: Gap) -> str:
+    """一条很短的摘要，让人一眼想起这个 GAP：说错的写 “go → went”，其他写 “表达 · 意思”。"""
+    notes = [err.get("note") for e in g.encounters for a in (e.attempts or []) for err in a.get("errors") or []]
+    note = next((n for n in notes if n and "→" in n), None)
+    if (g.label == "说错" or g.gap_type == "说错写错") and note:
+        return note[:32]
+    meaning = g.unit.sense or re.split(r"[。；;，,\n]", (g.answer or "").strip())[0]
+    meaning = meaning[:14]
+    return f"{g.unit.display[:28]} · {meaning}" if meaning and meaning != g.unit.display else g.unit.display[:32]
+
+
+@app.get("/api/home/recall")
+def home_recall(days: int = 3, limit: int = 14, db: Session = Depends(get_db)):
+    """沉睡时漂在雾里的：最近几天整理入库的 GAP（每条一个很短的摘要），点一下 Iris 就醒来问它。"""
+    since = datetime.now() - timedelta(days=max(1, min(days, 14)))
+    recent = select(Encounter.gap_id).where(Encounter.created_at >= since)
+    gaps = db.scalars(select(Gap).join(Unit).where(Gap.id.in_(recent), Gap.status.in_(("active", "observing")),
+                                                   Unit.ignored.is_(False)).order_by(Gap.updated_at.desc())
+                      .limit(max(1, min(limit, 30)))).all()
+    return [{"gap_id": g.id, "text": recall_text(g), "category": g.category} for g in gaps]
 
 
 # ---------- 长期记忆 ----------
