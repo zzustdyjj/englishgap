@@ -178,6 +178,7 @@ float snoise(vec3 v){
 corona.material.depthTest = false; // 日冕也在太阳之前画：边缘化进光里，不留暗圈
 corona.renderOrder = -1;
 sun.add(corona);
+
 // ---------- 行星：功能 ----------
 const system = new THREE.Group(); // 轨道平面稍微倾斜，从斜上方看
 system.rotation.x = 0.32;

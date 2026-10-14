@@ -11,12 +11,12 @@ const Iris = (() => {
   const COLORS = [[1, 0.624, 0.263], [1, 0.42, 0.353], [0.91, 0.314, 0.541]]; // #ff9f43 → #ff6b5a → #e8508a
   const ERR = "165, 240, 255";
   const TARGET = {
-    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 0, speed: 0.25, gather: 0 },
-    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, eyes: 1, speed: 0.55, gather: 1 },
-    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, eyes: 1, speed: 0.8,  gather: 1 },
-    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, eyes: 1, speed: 1.5,  gather: 1 },
-    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, eyes: 1, speed: 0.9,  gather: 1 },
-    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, eyes: 0, speed: 0.35, gather: 1 },
+    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.25, gather: 0 },
+    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, speed: 0.55, gather: 1 },
+    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.8,  gather: 1 },
+    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, speed: 1.5,  gather: 1 },
+    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, speed: 0.9,  gather: 1 },
+    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, speed: 0.35, gather: 1 },
   };
   const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
     recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true };
