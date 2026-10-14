@@ -1466,6 +1466,9 @@ function hfStop() {
 // ---------- 主题：深色 / 浅色 / 跟随系统 ----------
 
 const THEMES = [["dark", "深色"], ["light", "浅色"], ["system", "跟随系统"]];
+// Iris 醒来的样子：雾里亮起一盏光（默认），或者雾凝成一团
+const IRIS_STYLES = [["lamp", "雾中的光"], ["ball", "凝成一团"]];
+const irisStyle = () => { try { return localStorage.getItem("irisStyle") || "lamp"; } catch { return "lamp"; } };
 const systemLight = matchMedia("(prefers-color-scheme: light)");
 const themeChoice = () => { try { return localStorage.getItem("theme") || "dark"; } catch { return "dark"; } };
 
@@ -2527,6 +2530,15 @@ async function loadSettings() {
           e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
         } }, name))),
     h("p", { class: "muted" }, "Iris 的意识流也有深浅两套颜色，跟着这里变。"),
+    h("h3", {}, "Iris 醒来的样子"),
+    h("div", { class: "theme-pick", role: "group", "aria-label": "Iris 醒来的样子" }, ...IRIS_STYLES.map(([key, name]) =>
+      h("button", { type: "button", "aria-pressed": String(irisStyle() === key),
+        onclick: (e) => {
+          try { localStorage.setItem("irisStyle", key); } catch {}
+          Iris.setStyle(key);
+          e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
+        } }, name))),
+    h("p", { class: "muted" }, "雾中的光：雾不收拢，雾的深处亮起一盏光，跟着对话明暗、靠近、打旋。凝成一团：雾聚成一个球。"),
     h("h3", {}, "语音"),
     h("label", { class: "check", for: "captions-default" }, captions, " 默认显示字幕（Iris 说的话）。不显示时只听，练听力；点一下屏幕可以临时打开"),
     state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
@@ -2559,6 +2571,7 @@ async function showVersions(key, box) {
   $("#mock-banner").classList.toggle("hidden", !state.status.mock);
   try { state.captions = localStorage.getItem("captions") === "1"; } catch {}
   Iris.mount($("#iris-stage"));
+  Iris.setStyle(irisStyle());
   applyTheme();
   applyInsets();
   Iris.onTap(() => (state.awake && listeningOn() ? toggleCaptions() : wakeIris()));

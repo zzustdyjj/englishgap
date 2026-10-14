@@ -1,6 +1,9 @@
 // Iris：一片流动的意识（设计方案 v1 第 6.2 节）。
 // 沉睡时整个屏幕是一片缓慢流动的渐变雾，最近几天整理的 GAP 摘要在雾里浮现、淡去；
-// 醒来时雾向中间聚拢，凝成 Iris；睡去时再散开。
+// 醒来的样子有两种（Iris.setStyle）：
+//   lamp（默认）：雾不收拢，雾的深处亮起一盏光，把周围的雾照亮——在听时光凑近、跟着你的声音胀缩，在说时一明一暗，
+//                在想时光暗下去、雾绕着它打旋。沉睡和醒来是同一片雾，区别只在“灯亮没亮”。
+//   ball：雾向中间聚拢，凝成一团；睡去时再散开（最早的做法）。
 // 用法：Iris.mount(容器)，Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
 // Iris.level(0..1) 喂音量，Iris.say / markError / rise 放词，Iris.recall([{gap_id, text}]) 设置漂浮的摘要，
 // Iris.onTap(fn)（点 Iris 或沉睡时点雾），Iris.onRecallTap(fn)（沉睡时点了某条摘要）。
@@ -11,15 +14,16 @@ const Iris = (() => {
   const COLORS = [[1, 0.624, 0.263], [1, 0.42, 0.353], [0.91, 0.314, 0.541]]; // #ff9f43 → #ff6b5a → #e8508a
   const ERR = "165, 240, 255";
   const TARGET = {
-    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.25, gather: 0 },
-    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, speed: 0.55, gather: 1 },
-    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.8,  gather: 1 },
-    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, speed: 1.5,  gather: 1 },
-    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, speed: 0.9,  gather: 1 },
-    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, speed: 0.35, gather: 1 },
+    // lamp：光有多亮；lampR：光照多大（越大越像凑近了）
+    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.25, gather: 0, lamp: 0,    lampR: 0.8 },
+    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, speed: 0.55, gather: 1, lamp: 0.75, lampR: 1.0 },
+    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.8,  gather: 1, lamp: 0.95, lampR: 1.2 },
+    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, speed: 1.5,  gather: 1, lamp: 0.5,  lampR: 0.8 },
+    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, speed: 0.9,  gather: 1, lamp: 0.85, lampR: 1.0 },
+    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, speed: 0.35, gather: 1, lamp: 0.35, lampR: 0.8 },
   };
   const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
-    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0 };
+    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0, style: "lamp" };
   let host, glCanvas, ov, ctx, hit, gl = null, U = {};
   let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, glScale = 0.7, last = 0;
   let tapHandler = null, recallHandler = null;
@@ -28,7 +32,7 @@ const Iris = (() => {
 precision highp float;
 uniform vec2 u_res; uniform vec2 u_center; uniform float u_rad; uniform float u_time; uniform float u_flow;
 uniform float u_energy; uniform float u_swirl; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
-uniform float u_gather; uniform float u_light;
+uniform float u_gather; uniform float u_light; uniform float u_lamp; uniform float u_lampR;
 uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -83,16 +87,28 @@ void main(){
   col = clamp(col, 0.0, 1.0);
   // 沉睡时是一片雾：一缕一缕的，有浓有淡；聚拢时雾变成实心的一团
   vec2 pm = p * mix(1.0, 2.4, g);
+  float vr = u_swirl * (1.1 * exp(-d * 0.6) + T * 0.12) * (1.0 - g);
+  pm = mat2(cos(vr), -sin(vr), sin(vr), cos(vr)) * pm;
   float m1 = fbm(vec3(pm * 0.32 + vec2(0.0, T * 0.04), T * 0.1));
   float m2 = fbm(vec3(pm * 0.55 + vec2(m1 * 1.4, -m1), T * 0.07));
   float mist = smoothstep(0.38, 0.95, 0.5 + 0.8 * m2);   // 一缕一缕的，中间留出空隙
   float density = mix(mist * 0.55, 1.0, g * g);
+  // 雾里的那盏灯：中心一团柔光（没有边），四周的雾被它照亮
+  float ld = d / max(u_lampR, 0.05);
+  float lampCore = exp(-ld * ld * 1.7) * u_lamp;
+  float spill = exp(-ld * 0.85) * u_lamp;
+  density *= 1.0 + spill * 1.7;
   float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d) * g;
   float a = clamp((body * density + glow) * u_bright, 0.0, 1.0);
   // 深色主题：雾提亮一点，像光透过烟；浅色主题：雾更淡、更柔，像晨雾里的霞光
   vec3 mistCol = mix(col * mix(1.35, 1.0, u_light), mix(col, vec3(1.0, 0.96, 0.93), 0.3), u_light);
   a *= mix(1.0, mix(0.7, 1.0, g), u_light);
+  mistCol = mix(mistCol, vec3(1.0, 0.82, 0.62), spill * 0.28); // 被照亮的雾偏暖
   vec3 rgb = mix(mistCol, col, g) * a;
+  float la = lampCore * 0.75 * (1.0 - g);
+  vec3 lampCol = mix(vec3(1.0, 0.78, 0.55), vec3(1.0, 0.97, 0.92), smoothstep(0.2, 0.9, lampCore));
+  rgb += lampCol * la;
+  a = clamp(a + la, 0.0, 1.0);
   gl_FragColor = vec4(min(rgb, vec3(a)), a);
 }`;
 
@@ -120,7 +136,7 @@ void main(){
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash",
-        "u_gather", "u_light", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+        "u_gather", "u_light", "u_lamp", "u_lampR", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform3fv(U.u_c1, COLORS[0]);
       gl.uniform3fv(U.u_c2, COLORS[1]);
       gl.uniform3fv(U.u_c3, COLORS[2]);
@@ -171,6 +187,8 @@ void main(){
       gl.uniform1f(U.u_splash, S.splash);
       gl.uniform1f(U.u_gather, c.gather);
       gl.uniform1f(U.u_light, S.light ? 1 : 0);
+      gl.uniform1f(U.u_lamp, c.lamp);
+      gl.uniform1f(U.u_lampR, c.lampR);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else {
       const r = R * (1 + (1 - c.gather) * 2.2);
@@ -257,7 +275,7 @@ void main(){
         // 今天说过的词只在 Iris 醒着时显出来（沉睡时整个屏幕是雾，没有那一团）
         const base = S.mode === "sleep" ? 0 : S.mode === "organizing" ? 0.1 : 0.42;
         const fresh = Math.max(0, 1 - w.age / 7);
-        const want = (w.kind === "error" ? base + 0.14 : base) * c.gather + fresh * 0.5;
+        const want = (w.kind === "error" ? base + 0.14 : base) * Math.max(c.gather, c.lamp) + fresh * 0.5;
         w.alpha += (want - w.alpha) * Math.min(1, dt * 2);
       } else if (w.phase === "settle") {
         w.p = Math.min(1, w.p + dt / 2.6);
@@ -330,7 +348,15 @@ void main(){
     const tgt = { ...TARGET[S.mode] };
     if (S.mode === "listening") tgt.energy = S.amp * 0.9;
     if (S.mode === "speaking") tgt.energy = S.amp * 0.45;
-    if (S.dim) { tgt.bright *= 0.7; tgt.energy = 0; }
+    if (S.style === "lamp") {
+      tgt.gather = 0; // 雾不收拢
+      if (S.mode === "listening") tgt.lampR += S.amp * 0.45; // 你说话时，光跟着你的声音胀缩
+      if (S.mode === "speaking") tgt.lamp += S.amp * 0.35;    // 她说话时，光一明一暗
+      if (S.mode === "awake" && !reduce) tgt.lampR *= 1 + 0.05 * Math.sin(t * 1.4); // 安静时慢慢呼吸
+    } else {
+      tgt.lamp = 0;
+    }
+    if (S.dim) { tgt.bright *= 0.7; tgt.energy = 0; tgt.lamp *= 0.45; }
     const k = Math.min(1, dt * 3);
     for (const key in tgt) {
       // 聚拢和散开慢一点，看得出“凝成”“散去”的过程
@@ -404,6 +430,9 @@ void main(){
     dim(on) { S.dim = on; },
     // 左右划时雾跟着慢慢挪（视差）：前景走多少，雾只走一部分
     pan(px) { S.pan = px; },
+    // 醒来的样子："lamp" 雾中的光 / "ball" 凝成一团
+    setStyle(st) { S.style = st === "ball" ? "ball" : "lamp"; },
+    get style() { return S.style; },
     // 你说的话：只放实词，像墨滴落进去
     say(text, stagger = 260) {
       contentWords(text).slice(0, 12).forEach((w, i) => setTimeout(() => addWord(w, "you"), i * stagger));

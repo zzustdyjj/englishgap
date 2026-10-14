@@ -426,7 +426,6 @@ body[data-iris="thinking"] .mic-ring { opacity: .8; animation: ring-spin 1.2s li
 @media (prefers-reduced-motion: reduce) { .home-controls { transition: none; } }
 
 .brand { display: inline-flex; align-items: center; gap: 8px; }
-.brand-mark { width: 26px; height: 26px; border-radius: 7px; }
 
 /* ===== 库状态：日历 ===== */
 .cal-head { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 12px; font-weight: 600; }
