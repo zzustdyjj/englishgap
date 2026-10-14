@@ -3,7 +3,7 @@
   "appName": "MindGap",
   "webDir": "www",
   "server": {
-    "url": "https://YOUR_SERVER_ADDRESS",
+    "url": "https://47.96.26.185:8000",
     "cleartext": false
   },
   "android": {

@@ -91,12 +91,11 @@ data/            本地数据库与上传的文件（不进 git）
 
 ## 测试服务器
 
-> **注意**：下面说的是同事项目（englishlogo）的服务器部署。englishgap 还没有自己的隔离部署，`scripts/deploy.sh` 已经拦住，不会发到同事的 `/opt/mindgap`。
+只用于内部测试真实流程（手机、真实网络），共用一个访问密码、一份数据。和同事的 englishlogo 在同一台阿里云上，但完全隔离。
 
-只用于内部测试真实流程（手机、真实网络），所有人共用一个访问密码、共用一份数据。
-
-- 访问：`https://<服务器 IP>`，Let's Encrypt 的 IP 证书（短期证书，约 6 天，服务器每天检查两次自动续期），输入 `.env` 里的访问密码。
-- 结构：Nginx（80 只做证书验证和跳转，443 HTTPS 反向代理，关闭缓冲以支持流式回复）→ uvicorn（systemd 服务 `mindgap`，只监听 127.0.0.1:8000）。
-- 目录：代码 `/opt/mindgap/app`，数据 `/opt/mindgap/data`，备份 `/opt/mindgap/backups`（每天 4 点，保留 14 天）。
+- 访问：`https://47.96.26.185:8000`（Let's Encrypt 的 IP 证书，和同事的站点共用，服务器每天自动续期），输入 `.env` 里的访问密码。
+- 结构：Nginx 监听内网 `172.17.173.148:8000`（同事的服务占着 `127.0.0.1:8000`，所以不能监听全部地址）→ uvicorn（systemd 服务 `englishgap`，只监听 127.0.0.1:8001）。阿里云安全组要放行 TCP 8000。
+- 目录：代码 `/opt/englishgap/app`，数据 `/opt/englishgap/data`，备份 `/opt/englishgap/backups`（每天 4:30，保留 14 天）。
 - 更新：本机执行 `bash scripts/deploy.sh`（需要 SSH 别名 `mindgap`）。只发布已提交的版本；服务器先备份，再换代码、重启，启动失败自动换回旧版本。
-- 看日志：`ssh mindgap journalctl -u mindgap -f`
+- 看日志：`ssh mindgap journalctl -u englishgap -f`
+- 同事的 mindgap 在 `/opt/mindgap`、443 端口、服务名 `mindgap`，这边的脚本都不碰它。
