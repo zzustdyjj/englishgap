@@ -2,7 +2,7 @@
 // 沉睡时整个屏幕是一片缓慢流动的渐变雾，最近几天整理的 GAP 摘要在雾里浮现、淡去；
 // 醒来的样子有两种（Iris.setStyle）：
 //   lamp（默认）：雾不收拢，雾的深处亮起一盏光，把周围的雾照亮——在听时光凑近、跟着你的声音胀缩，在说时一明一暗，
-//                在想时光暗下去、雾绕着它打旋。沉睡和醒来是同一片雾，区别只在“灯亮没亮”。
+//                在想时光缓缓收敛，在说时柔光向周围舒展。沉睡和醒来是同一片雾，区别只在“灯亮没亮”。
 //   ball：雾向中间聚拢，凝成一团；睡去时再散开（最早的做法）。
 // 用法：Iris.mount(容器)，Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
 // Iris.level(0..1) 喂音量，Iris.say / markError / rise 放词，Iris.recall([{gap_id, text}]) 设置漂浮的摘要，
@@ -15,12 +15,12 @@ const Iris = (() => {
   const ERR = "165, 240, 255";
   const TARGET = {
     // lamp：光有多亮；lampR：光照多大（越大越像凑近了）
-    sleep:      { bright: 0.8,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.25, gather: 0, lamp: 0,    lampR: 0.8 },
-    awake:      { bright: 1.0,  energy: 0.05, swirl: 0,   ripple: 0, speed: 0.55, gather: 1, lamp: 0.75, lampR: 1.0 },
-    listening:  { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 0, speed: 0.8,  gather: 1, lamp: 0.95, lampR: 1.2 },
-    thinking:   { bright: 0.92, energy: 0.06, swirl: 1,   ripple: 0, speed: 1.5,  gather: 1, lamp: 0.5,  lampR: 0.8 },
-    speaking:   { bright: 1.0,  energy: 0.0,  swirl: 0,   ripple: 1, speed: 0.9,  gather: 1, lamp: 0.85, lampR: 1.0 },
-    organizing: { bright: 0.55, energy: 0.0,  swirl: 0.2, ripple: 0, speed: 0.35, gather: 1, lamp: 0.35, lampR: 0.8 },
+    sleep:      { bright: 0.8,  energy: 0, ripple: 0, speed: 0.22, gather: 0, lamp: 0,    lampR: 0.9 },
+    awake:      { bright: 1.0,  energy: 0, ripple: 0, speed: 0.25, gather: 1, lamp: 0.68, lampR: 1.05 },
+    listening:  { bright: 1.0,  energy: 0, ripple: 0, speed: 0.27, gather: 1, lamp: 0.78, lampR: 1.12 },
+    thinking:   { bright: 0.92, energy: 0, ripple: 0, speed: 0.23, gather: 1, lamp: 0.48, lampR: 0.92 },
+    speaking:   { bright: 1.0,  energy: 0, ripple: 0, speed: 0.27, gather: 1, lamp: 0.80, lampR: 1.18 },
+    organizing: { bright: 0.65, energy: 0, ripple: 0, speed: 0.22, gather: 1, lamp: 0.30, lampR: 0.95 },
   };
   const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
     recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0, style: "lamp" };
@@ -31,7 +31,7 @@ const Iris = (() => {
   const FRAG = `
 precision highp float;
 uniform vec2 u_res; uniform vec2 u_center; uniform float u_rad; uniform float u_time; uniform float u_flow;
-uniform float u_energy; uniform float u_swirl; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
+uniform float u_energy; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
 uniform float u_gather; uniform float u_light; uniform float u_lamp; uniform float u_lampR;
 uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -73,8 +73,8 @@ void main(){
   float soft = mix(2.6, 0.05, g);
   float body = smoothstep(edge, edge - soft, d);
   // 颜色：液体内部的流动
-  float rot = u_swirl * (1.3 - d) * 1.4 + u_swirl * T * 0.3;
-  vec2 pr = mat2(cos(rot), -sin(rot), sin(rot), cos(rot)) * p;
+  // 空间方向始终稳定，只让雾自身缓慢演变。
+  vec2 pr = p;
   vec3 q = vec3(pr * mix(0.45, 0.9, g), T * 0.2);
   float w1 = fbm(q);
   float w2 = fbm(q + vec3(w1 * 1.1, -w1 * 0.9, 0.0) + vec3(0.0, 0.0, T * 0.08));
@@ -87,8 +87,7 @@ void main(){
   col = clamp(col, 0.0, 1.0);
   // 沉睡时是一片雾：一缕一缕的，有浓有淡；聚拢时雾变成实心的一团
   vec2 pm = p * mix(1.0, 2.4, g);
-  float vr = u_swirl * (1.1 * exp(-d * 0.6) + T * 0.12) * (1.0 - g);
-  pm = mat2(cos(vr), -sin(vr), sin(vr), cos(vr)) * pm;
+  // 不用累计时间乘状态强度，避免切换状态时整片雾突然转动。
   float m1 = fbm(vec3(pm * 0.32 + vec2(0.0, T * 0.04), T * 0.1));
   float m2 = fbm(vec3(pm * 0.55 + vec2(m1 * 1.4, -m1), T * 0.07));
   float mist = smoothstep(0.38, 0.95, 0.5 + 0.8 * m2);   // 一缕一缕的，中间留出空隙
@@ -135,7 +134,7 @@ void main(){
       const loc = gl.getAttribLocation(prog, "a");
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_swirl", "u_ripple", "u_bright", "u_splash",
+      ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_ripple", "u_bright", "u_splash",
         "u_gather", "u_light", "u_lamp", "u_lampR", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform3fv(U.u_c1, COLORS[0]);
       gl.uniform3fv(U.u_c2, COLORS[1]);
@@ -181,7 +180,6 @@ void main(){
       gl.uniform1f(U.u_time, reduce ? t * 0.3 : t);
       gl.uniform1f(U.u_flow, S.flowT);
       gl.uniform1f(U.u_energy, c.energy);
-      gl.uniform1f(U.u_swirl, c.swirl);
       gl.uniform1f(U.u_ripple, reduce ? 0 : c.ripple);
       gl.uniform1f(U.u_bright, c.bright);
       gl.uniform1f(U.u_splash, S.splash);
@@ -262,13 +260,12 @@ void main(){
         w.x = w.fx + (w.tx - w.fx) * e; w.y = w.fy + (w.ty - w.fy) * e;
         w.alpha = Math.min(1, w.p * 2);
         w.size = 1.25 - 0.25 * e;
-        if (w.p >= 1) { w.phase = "flow"; w.age = 0; S.splash = Math.min(0.5, S.splash + 0.3); }
+        if (w.p >= 1) { w.phase = "flow"; w.age = 0; S.splash = Math.min(0.08, S.splash + 0.02); }
       } else if (w.phase === "flow") {
         const sp = c.speed * (reduce ? 0.3 : 1);
         let vx = 0.07 * sp * (Math.sin(w.y * 2.1 + T * 0.7) + Math.sin((w.x + w.y) * 1.3 - T * 0.5));
         let vy = 0.07 * sp * (Math.cos(w.x * 1.8 - T * 0.6) + Math.cos((w.x - w.y) * 1.5 + T * 0.4));
-        const orbit = 0.05 * sp + c.swirl * 0.75;
-        vx += -w.y * orbit; vy += w.x * orbit;
+        // 词语只随局部微流漂移，不绕中心公转。
         const r = Math.hypot(w.x, w.y);
         if (r > 0.7) { vx -= w.x * (r - 0.7) * 2.2; vy -= w.y * (r - 0.7) * 2.2; }
         w.x += vx * dt; w.y += vy * dt;
@@ -342,22 +339,30 @@ void main(){
     const t = ms / 1000, dt = Math.min(0.05, (ms - last) / 1000);
     last = ms;
     const talking = S.mode === "listening" || S.mode === "speaking";
-    const fake = Math.max(0, Math.sin(t * (S.mode === "listening" ? 9 : 11)) * 0.5 + 0.5) * (0.55 + 0.45 * Math.sin(t * 2.3 + 1));
-    const target = talking ? (S.level > 0.01 ? Math.min(1, S.level) : S.mode === "speaking" ? fake : 0) : 0;
-    S.amp += (target - S.amp) * Math.min(1, dt * 12);
+    // 平滑真实音量；静音时保持柔光，不用快速的假音量闪动。
+    const target = talking ? Math.min(1, Math.max(0, S.level)) : 0;
+    const response = target > S.amp ? 2.0 : 0.9;
+    S.amp += (target - S.amp) * (1 - Math.exp(-dt * response));
     const tgt = { ...TARGET[S.mode] };
-    if (S.mode === "listening") tgt.energy = S.amp * 0.9;
-    if (S.mode === "speaking") tgt.energy = S.amp * 0.45;
+    const breath = reduce ? 0 : Math.sin(S.flowT * 3.0) * 0.025;
     if (S.style === "lamp") {
-      tgt.gather = 0; // 雾不收拢
-      if (S.mode === "listening") tgt.lampR += S.amp * 0.45; // 你说话时，光跟着你的声音胀缩
-      if (S.mode === "speaking") tgt.lamp += S.amp * 0.35;    // 她说话时，光一明一暗
-      if (S.mode === "awake" && !reduce) tgt.lampR *= 1 + 0.05 * Math.sin(t * 1.4); // 安静时慢慢呼吸
+      tgt.gather = 0;
+      if (S.mode === "listening") {
+        tgt.lampR += S.amp * 0.14;
+        tgt.lamp += S.amp * 0.08;
+      }
+      if (S.mode === "speaking") {
+        tgt.lamp += S.amp * 0.14 + breath;
+        tgt.lampR += S.amp * 0.18 + breath;
+      }
+      if (S.mode === "awake") tgt.lampR += breath;
     } else {
       tgt.lamp = 0;
+      // 旧的球形样式也保持缓慢呼吸，不使用高频波纹。
+      if (talking) tgt.bright += S.amp * 0.08;
     }
     if (S.dim) { tgt.bright *= 0.7; tgt.energy = 0; tgt.lamp *= 0.45; }
-    const k = Math.min(1, dt * 3);
+    const k = 1 - Math.exp(-dt * 1.15);
     for (const key in tgt) {
       // 聚拢和散开慢一点，看得出“凝成”“散去”的过程
       const kk = key === "gather" ? Math.min(1, dt * (tgt.gather > S.cur.gather ? 1.6 : 0.9)) : k;

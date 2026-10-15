@@ -1128,8 +1128,9 @@ function voiceVisual() {
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
   else if (!state.awake) [mode, text] = ["sleep", "点一下，唤醒 Iris"];
   else if (capturing) [mode, text] = ["listening", "在听你说"];
+  // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
+  else if (speech.playing || pcm.sources.size) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
   else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
-  else if (!isIdle()) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
   else if (listeningOn()) [mode, text] = ["awake", "直接说就行"];
   else [mode, text] = ["awake", "麦克风已暂停 · 点麦克风继续"];
   Iris.setMode(mode);
