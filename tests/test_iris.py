@@ -271,6 +271,14 @@ def test_markers_parse_and_strip():
     assert markers.strip(text) == "Okay, how would you say it?"
 
 
+def test_listen_markers_play_clips_and_resume():
+    text = "这里是 while，读得很轻。[慢放:15.6-17.4][放：17.4 - 15.6] [继续]"
+    assert markers.parse(text) == [{"kind": "clip", "start": 15.6, "end": 17.4, "rate": markers.SLOW_RATE},
+                                   {"kind": "clip", "start": 15.6, "end": 17.4, "rate": 1.0},
+                                   {"kind": "resume"}]
+    assert markers.strip(text) == "这里是 while，读得很轻。"
+
+
 def _system_prompt(monkeypatch, cid: int, text: str) -> str:
     seen = {}
     real = llm.stream
