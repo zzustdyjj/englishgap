@@ -1,8 +1,8 @@
 // Iris：一片流动的意识（设计方案 v1 第 6.2 节）。
 // 沉睡时整个屏幕是一片缓慢流动的渐变雾，最近几天整理的 GAP 摘要在雾里浮现、淡去；
 // 醒来的样子有两种（Iris.setStyle）：
-//   lamp（默认）：雾不收拢，雾的深处亮起一盏光，把周围的雾照亮——在听时光凑近、跟着你的声音胀缩，在说时一明一暗，
-//                在想时光缓缓收敛，在说时柔光向周围舒展。沉睡和醒来是同一片雾，区别只在“灯亮没亮”。
+//   lamp（默认）：唤醒时深处的热流分散透出，流层逐渐饱满；没有固定光源或中心。
+//                热量沿原有纹理显露，不改变流场方向；各对话状态共用这层醒着的底色。
 //   ball：雾向中间聚拢，凝成一团；睡去时再散开（最早的做法）。
 // 用法：Iris.mount(容器)，Iris.setMode("sleep" | "awake" | "listening" | "thinking" | "speaking" | "organizing")，
 // Iris.level(0..1) 喂音量，Iris.say / markError / rise 放词，Iris.recall([{gap_id, text}]) 设置漂浮的摘要，
@@ -22,7 +22,7 @@ const Iris = (() => {
     speaking:   { bright: 1.0,  energy: 0, ripple: 0, speed: 0.27, gather: 1, lamp: 0.80, lampR: 1.18 },
     organizing: { bright: 0.65, energy: 0, ripple: 0, speed: 0.22, gather: 1, lamp: 0.30, lampR: 0.95 },
   };
-  const S = { mode: "sleep", amp: 0, level: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
+  const S = { mode: "sleep", amp: 0, level: 0, wake: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
     recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0, style: "lamp" };
   let host, glCanvas, ov, ctx, hit, gl = null, U = {};
   let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, glScale = 0.7, last = 0;
@@ -32,7 +32,7 @@ const Iris = (() => {
 precision highp float;
 uniform vec2 u_res; uniform vec2 u_center; uniform float u_rad; uniform float u_time; uniform float u_flow;
 uniform float u_energy; uniform float u_ripple; uniform float u_bright; uniform float u_splash;
-uniform float u_gather; uniform float u_light; uniform float u_lamp; uniform float u_lampR;
+uniform float u_wake; uniform float u_gather; uniform float u_light; uniform float u_lamp; uniform float u_lampR;
 uniform vec3 u_c1; uniform vec3 u_c2; uniform vec3 u_c3;
 vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
 vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
@@ -92,21 +92,24 @@ void main(){
   float m2 = fbm(vec3(pm * 0.55 + vec2(m1 * 1.4, -m1), T * 0.07));
   float mist = smoothstep(0.38, 0.95, 0.5 + 0.8 * m2);   // 一缕一缕的，中间留出空隙
   float density = mix(mist * 0.55, 1.0, g * g);
-  // 雾里的那盏灯：中心一团柔光（没有边），四周的雾被它照亮
-  float ld = d / max(u_lampR, 0.05);
-  float lampCore = exp(-ld * ld * 1.7) * u_lamp;
-  float spill = exp(-ld * 0.85) * u_lamp;
-  density *= 1.0 + spill * 1.7;
+  // 热量藏在不同深度的流层里：先后透出，没有径向光源、规则光斑或旋转。
+  float depth = fbm(vec3(pm * 0.38 + vec2(7.2, -3.8) + m1 * 0.65, T * 0.045));
+  float delay = smoothstep(-0.35, 0.35, depth) * 0.42;
+  float emerge = smoothstep(delay, delay + 0.58, u_wake);
+  float veins = smoothstep(-0.16, 0.38, m2 + depth * 0.42);
+  float heat = emerge * veins * (1.0 - g);
+  float presence = clamp(u_lamp / 0.68, 0.45, 1.35);
+  density += heat * (0.22 + 0.38 * mist) * presence;
   float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d) * g;
   float a = clamp((body * density + glow) * u_bright, 0.0, 1.0);
   // 深色主题：雾提亮一点，像光透过烟；浅色主题：雾更淡、更柔，像晨雾里的霞光
   vec3 mistCol = mix(col * mix(1.35, 1.0, u_light), mix(col, vec3(1.0, 0.96, 0.93), 0.3), u_light);
   a *= mix(1.0, mix(0.7, 1.0, g), u_light);
-  mistCol = mix(mistCol, vec3(1.0, 0.82, 0.62), spill * 0.28); // 被照亮的雾偏暖
+  mistCol = mix(mistCol, vec3(1.0, 0.72, 0.38), heat * 0.40); // 暖金色从深处透过流层
   vec3 rgb = mix(mistCol, col, g) * a;
-  float la = lampCore * 0.75 * (1.0 - g);
-  vec3 lampCol = mix(vec3(1.0, 0.78, 0.55), vec3(1.0, 0.97, 0.92), smoothstep(0.2, 0.9, lampCore));
-  rgb += lampCol * la;
+  // 高光沿弯曲的层理展开，暗部仍保留遮挡和纵深。
+  float la = heat * (0.10 + mist * 0.24) * presence * body;
+  rgb += vec3(1.0, 0.69, 0.36) * la;
   a = clamp(a + la, 0.0, 1.0);
   gl_FragColor = vec4(min(rgb, vec3(a)), a);
 }`;
@@ -135,7 +138,7 @@ void main(){
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       ["u_res", "u_center", "u_rad", "u_time", "u_flow", "u_energy", "u_ripple", "u_bright", "u_splash",
-        "u_gather", "u_light", "u_lamp", "u_lampR", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+        "u_wake", "u_gather", "u_light", "u_lamp", "u_lampR", "u_c1", "u_c2", "u_c3"].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform3fv(U.u_c1, COLORS[0]);
       gl.uniform3fv(U.u_c2, COLORS[1]);
       gl.uniform3fv(U.u_c3, COLORS[2]);
@@ -183,6 +186,7 @@ void main(){
       gl.uniform1f(U.u_ripple, reduce ? 0 : c.ripple);
       gl.uniform1f(U.u_bright, c.bright);
       gl.uniform1f(U.u_splash, S.splash);
+      gl.uniform1f(U.u_wake, S.wake);
       gl.uniform1f(U.u_gather, c.gather);
       gl.uniform1f(U.u_light, S.light ? 1 : 0);
       gl.uniform1f(U.u_lamp, c.lamp);
@@ -193,7 +197,7 @@ void main(){
       const cx = CX + S.pan;
       const g = ctx.createRadialGradient(cx - r * 0.3, CY - r * 0.35, r * 0.1, cx, CY, r);
       g.addColorStop(0, "#ff9f43"); g.addColorStop(0.6, "#ff6b5a"); g.addColorStop(1, "rgba(232,80,138,0)");
-      ctx.globalAlpha = c.bright * (0.4 + 0.6 * c.gather);
+      ctx.globalAlpha = Math.min(1, c.bright * (0.4 + 0.6 * c.gather + S.wake * 0.25));
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(cx, CY, r, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
@@ -343,6 +347,9 @@ void main(){
     const target = talking ? Math.min(1, Math.max(0, S.level)) : 0;
     const response = target > S.amp ? 2.0 : 0.9;
     S.amp += (target - S.amp) * (1 - Math.exp(-dt * response));
+    // 约四秒渐醒；倾听/思考/说话之间切换不重新唤醒。
+    const wakeTarget = S.style === "lamp" && S.mode !== "sleep" ? 1 : 0;
+    S.wake += (wakeTarget - S.wake) * (1 - Math.exp(-dt * (wakeTarget ? 0.75 : 0.55)));
     const tgt = { ...TARGET[S.mode] };
     const breath = reduce ? 0 : Math.sin(S.flowT * 3.0) * 0.025;
     if (S.style === "lamp") {
