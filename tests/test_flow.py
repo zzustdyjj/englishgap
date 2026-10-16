@@ -891,6 +891,43 @@ def test_audio_material_transcribed_by_chunks():
     assert m["status"] == "ready" and [s["label"] for s in m["segments"]] == ["00:00", "01:00"]
 
 
+def test_video_link_becomes_listening_material(monkeypatch):
+    """贴视频链接：下载音频 → 逐分钟识别出词和时间 → 按句切；精听时 Iris 拿到停下位置附近的原文和词时间。"""
+    def fake_download(url):
+        name = f"mat-{uuid.uuid4().hex}.m4a"
+        (config.UPLOAD_DIR / name).write_bytes(b"fake")
+        return name, {"title": "黄河 · 四六级翻译", "uploader": "邹老师", "duration": 70}
+
+    def fake_recognize(pcm, rate):  # 第 1 分钟两句，第 2 分钟一句（时间是这一分钟里的秒数）
+        if len(pcm) > 20 * rate * 2:
+            return [{"t": "第二长", "b": 1.0, "e": 1.6, "p": ""}, {"t": "要用", "b": 1.6, "e": 2.0, "p": ""},
+                    {"t": " longest", "b": 2.1, "e": 2.6, "p": "。"}, {"t": " ancient", "b": 40.0, "e": 40.5, "p": "?"}]
+        return [{"t": "好", "b": 0.5, "e": 0.8, "p": "。"}]
+
+    monkeypatch.setattr(materials, "_download", fake_download)
+    monkeypatch.setattr(materials, "_pcm16k", lambda path: b"\x01\x00" * (16000 * 70))
+    monkeypatch.setattr(clips, "_recognize", fake_recognize)
+    r = client.post("/api/materials/link", json={"url": "看这个 https://www.bilibili.com/video/BV1xx/?p=1"})
+    assert r.status_code == 200, r.text
+    m = _wait_ready(r.json()["id"])
+    assert m["status"] == "ready" and m["title"] == "黄河 · 四六级翻译" and m["listen"] and m["link"].startswith("https://")
+    data = client.get(f"/api/materials/{m['id']}/listen").json()
+    assert [(s["s"], s["text"]) for s in data["sentences"]] == [(1.0, "第二长要用 longest。"), (40.0, "ancient?"), (60.5, "好。")]
+
+    conv = client.post("/api/conversations").json()
+    msg = client.post(f"/api/conversations/{conv['id']}/materials", json={"material_id": m["id"], "mode": "listen"}).json()
+    assert msg["material"]["mode"] == "listen"
+    with SessionLocal() as db:
+        c = db.get(Conversation, conv["id"])
+        at = main._chat_history(c, listen_pos=3.0)[0]["content"]
+        nowhere = main._chat_history(c)[0]["content"]
+    assert "他停在 3.0 秒" in at and "longest。 2.10-2.60" in at and "[慢放:" in at
+    assert "没有播放位置" in nowhere
+    # 删除资料时整段音频一起删
+    audio = config.UPLOAD_DIR / data["audio_url"].removeprefix("/uploads/")
+    assert audio.exists() and client.delete(f"/api/materials/{m['id']}").status_code == 200 and not audio.exists()
+
+
 def test_failed_material_cannot_be_attached():
     with SessionLocal() as db:
         busy = materials.Material(title="处理中", kind="text", segments=[{"t": None, "text": "x"}], status="preparing")

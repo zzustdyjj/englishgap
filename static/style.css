@@ -495,3 +495,47 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
                   transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
   body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
 }
+
+/* ---------- 精听：对话上方的进度条（整段 + 当前附近按句放大） ---------- */
+#listen-panel { position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px));
+  top: calc(var(--sat) + 10px); display: grid; gap: 8px; padding: 10px 12px 12px; border-radius: 16px;
+  background: var(--iris-card); color: var(--iris-fg); border: 1px solid var(--iris-line);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); touch-action: pan-y; }
+#listen-panel.hidden { display: none; }
+#listen-panel.on-chat { top: calc(var(--top-h) + var(--sat) + 4px); width: min(780px, calc(100% - 16px));
+  background: var(--card); color: var(--text); border-color: var(--border); backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (min-width: 900px) { body:not(.drawer-collapsed) #listen-panel { left: calc(50% + var(--drawer-w) / 2); } }
+body.listening.on-chat #page-chat { padding-top: 172px; }
+.lp-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lp-head strong { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-head button { border: 0; background: transparent; color: inherit; opacity: .6; font-size: 15px; padding: 2px 6px; cursor: pointer; }
+.lp-link { font-size: 12px; color: var(--iris-c2); text-decoration: none; white-space: nowrap; }
+#listen-panel.on-chat .lp-link { color: var(--primary); }
+.lp-wait { font-size: 13px; opacity: .75; padding: 4px 0; }
+#lp-body { display: grid; gap: 8px; }
+#lp-body[hidden], .lp-wait[hidden] { display: none; }
+.lp-track { position: relative; height: 18px; cursor: pointer; touch-action: none; }
+.lp-track::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 4px; border-radius: 2px; background: var(--iris-line); }
+#lp-played { position: absolute; left: 0; top: 7px; height: 4px; border-radius: 2px; background: var(--iris-c2); width: 0; }
+#lp-knob { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--iris-c2); left: 0; }
+#listen-panel.on-chat #lp-played, #listen-panel.on-chat #lp-knob { background: var(--primary); }
+.lp-zoom { position: relative; height: 30px; border-radius: 8px; background: var(--iris-line); overflow: hidden; }
+.lp-seg { position: absolute; top: 3px; bottom: 3px; border: 0; border-radius: 5px; padding: 0; cursor: pointer; overflow: hidden;
+  background: rgba(255, 255, 255, .1); color: inherit; font: 600 11px/24px system-ui, sans-serif; opacity: .85; margin-left: 1px; }
+.lp-seg.done { background: rgba(255, 138, 117, .28); }
+.lp-seg.on { background: var(--iris-c2); color: #1a0d0b; opacity: 1; }
+#listen-panel.on-chat .lp-seg { background: var(--bg); }
+#listen-panel.on-chat .lp-seg.done { background: var(--user); }
+#listen-panel.on-chat .lp-seg.on { background: var(--primary); color: var(--primary-text); }
+.lp-row { display: flex; justify-content: space-between; }
+.lp-time { font: 12px ui-monospace, Consolas, monospace; opacity: .7; font-variant-numeric: tabular-nums; }
+.lp-ctl { display: flex; align-items: center; gap: 6px; }
+.lp-ctl button { border: 1px solid var(--iris-line); background: transparent; color: inherit; border-radius: 999px; padding: 6px 10px;
+  font-size: 13px; cursor: pointer; white-space: nowrap; }
+#listen-panel.on-chat .lp-ctl button { border-color: var(--border); }
+.lp-ctl .lp-main { width: 40px; height: 40px; padding: 0; border: 0; background: var(--iris-c2); color: #1a0d0b; font-size: 14px; }
+#listen-panel.on-chat .lp-ctl .lp-main { background: var(--primary); color: var(--primary-text); }
+.lp-ctl .lp-stuck { margin-left: auto; border-color: var(--iris-c2); color: var(--iris-c2); font-weight: 600; }
+#listen-panel.on-chat .lp-ctl .lp-stuck { border-color: var(--primary); color: var(--primary); }
+#listen-panel button:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; }
+.clip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

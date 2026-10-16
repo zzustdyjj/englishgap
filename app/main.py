@@ -27,9 +27,9 @@ from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Mess
                      TemplateVersion, Unit)
 from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
-                      LISTEN_SYSTEM, LISTEN_CONTEXT)
+                      LISTEN_SYSTEM, LISTEN_CONTEXT, LISTEN_MATERIAL_RULES)
 
-MaterialMode = Literal["ask", "discuss"]  # 附资料时选的用法：我来问 | 陪我聊
+MaterialMode = Literal["ask", "discuss", "listen"]  # 附资料时选的用法：我来问 | 陪我聊 | 精听（贴链接的音频资料，带进度条）
 
 # 对话只有一种：截图、打字、语音输入、资料随时混用；voice 表示切到了“语音对话”（回复会被读出来）
 Mode = Literal["chat", "voice"]
@@ -542,6 +542,7 @@ def send_message_stream(
     image: UploadFile | None = File(None),
     audio: UploadFile | None = File(None),
     check: bool = Form(True),  # 点改正自动发出的追问不用再纠错
+    pos: float | None = Form(None),  # 精听时进度条停在哪（秒）
     db: Session = Depends(get_db),
 ):
     """发一条消息（文字、截图、语音输入可以一起发），回复边生成边返回（Server-Sent Events）。
@@ -553,7 +554,7 @@ def send_message_stream(
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
     user_msg = _add_user_message(db, conv, text, image, audio_path)
     db.commit()
-    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None)
+    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos)
     user_out, user_id, typed = message_out(user_msg), user_msg.id, user_msg.text
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL) if audio_path else None
     model = config.VOICE_MODEL if audio_path else None
@@ -681,13 +682,48 @@ def _set_title(conv: Conversation, text: str):
         conv.title = text[:30]
 
 
-def _materials_context(conv: Conversation) -> str:
-    """对话挂着的资料：最近附上的那份给备课笔记和原文全文，更早的只给备课笔记（省费用）。"""
+LISTEN_WINDOW = 60  # 精听：停下位置前后各给多少秒的原文
+
+
+def _listen_block(m: Material, pos: float | None) -> str:
+    """精听资料：停下位置附近的原文（句号、起止秒），最可能问的几句再给英文词的时间。"""
+    out = [LISTEN_MATERIAL_RULES.format(title=m.title)]
+    if notes := materials.notes_text(m):
+        out.append(f"\n\n备课笔记：\n{notes}")
+    sents = (m.listen or {}).get("sentences") or []
+    line = lambda s: f"{s['i']}. [{s['s']:.1f}–{s['e']:.1f}] {s['text']}"  # noqa: E731
+    if pos is None:
+        out.append("\n\n他这次没在进度条上停下（没有播放位置）。按他说的内容找到相关的句子再回答；需要时可以放原声。\n原文（节选）：\n"
+                   + "\n".join(line(s) for s in sents[:60]))
+        return "".join(out)
+    idx = 0
+    for k, s in enumerate(sents):
+        if s["s"] <= pos + 0.3:
+            idx = k
+    near = [s for s in sents if pos - LISTEN_WINDOW <= s["s"] <= pos + LISTEN_WINDOW / 3]
+    out.append(f"\n\n他停在 {pos:.1f} 秒，正在听 / 刚听完第 {sents[idx]['i']} 句（总长 {m.listen.get('duration', 0):.0f} 秒）。\n"
+               "附近的原文（句号. [起–止秒] 原文）：\n" + "\n".join(line(s) for s in near))
+    focus = []
+    for k in (idx, idx - 1, idx + 1):
+        if 0 <= k < len(sents):
+            eng = [w for w in sents[k]["w"] if re.search(r"[A-Za-z]", w[2])]
+            if eng:
+                focus.append(f"第 {sents[k]['i']} 句的英文词时间：" + " · ".join(f"{w[2]} {w[0]:.2f}-{w[1]:.2f}" for w in eng))
+    if focus:
+        out.append("\n\n" + "\n".join(focus))
+    return "".join(out)
+
+
+def _materials_context(conv: Conversation, listen_pos: float | None = None) -> str:
+    """对话挂着的资料：最近附上的那份给备课笔记和原文全文，更早的只给备课笔记（省费用）。
+    最近附上的是精听资料时，只给停下位置附近的原文和词级时间（30 分钟的全文太长，也用不上）。"""
     db = object_session(conv)
     mats = materials.conversation_materials(db, conv) if db is not None else []
     if not mats:
         return ""
     last = next((x for x in reversed(conv.messages) if x.role == "material"), None)
+    if last is not None and last.material_mode == "listen" and mats[-1].listen:
+        return _listen_block(mats[-1], listen_pos)
     out = [MATERIAL_DISCUSS_RULES if last is not None and last.material_mode == "discuss" else MATERIAL_CHAT_RULES]
     for m in mats:
         latest = m is mats[-1]
@@ -743,14 +779,14 @@ def _opener_turn(attached: list[str]) -> dict:
 
 
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
-                  live_audio_id: int | None = None, opener: bool = False) -> list[dict]:
+                  live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
     db = object_session(conv)
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
-              + _materials_context(conv)
+              + _materials_context(conv, listen_pos)
               + (weave.rules(weave.targets(db, conv)) if db is not None else "")  # 话题自然经过时顺带复习
               + (_drill_block(db, conv) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
@@ -950,13 +986,14 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
 
 
 @app.post("/api/conversations/{conv_id}/voice/stream")
-def send_voice_stream(conv_id: int, audio: UploadFile = File(...), db: Session = Depends(get_db)):
+def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | None = Form(None),
+                      db: Session = Depends(get_db)):
     """一轮语音对话（流式）。三件事同时进行：转写原话、生成回复并按句切开、逐句流式合成语音。
     事件：transcript（原话）、sentence（回复的一句）、pcm（一小段语音，24kHz 单声道 16 位，base64）、
     audio_fail（这一句合成失败）、done（保存好的两条消息）；出错时为 error。"""
     conv = _get_conv(db, conv_id)
     audio_path = _save_wav(audio)
-    history = _chat_history(conv, current_audio=audio_path, voice_mode=True)
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos)
     context = _last_ai_text(conv)
     out: queue.Queue = queue.Queue()  # 各线程产生的事件，按到达顺序发给前端
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
@@ -1635,6 +1672,7 @@ def _material_brief(db: Session, m: Material) -> dict:
         "id": m.id, "title": m.title, "source_note": m.source_note, "link": m.link, "kind": m.kind,
         "status": m.status, "progress": m.progress, "error": m.error, "segments": len(m.segments or []),
         "gap_count": gap_count, "created_at": m.created_at.isoformat(),
+        "listen": bool(m.listen), "duration": (m.listen or {}).get("duration"),
     }
 
 
@@ -1720,6 +1758,39 @@ def create_material(
     db.commit()
     materials.start_prepare(m.id)
     return _material_brief(db, m)
+
+
+class LinkIn(BaseModel):
+    url: str
+
+
+VIDEO_LINK = re.compile(r"https?://[^\s]+")
+
+
+@app.post("/api/materials/link")
+def create_link_material(body: LinkIn, db: Session = Depends(get_db)):
+    """贴视频链接（B 站、YouTube 等）：服务器下载音频、识别出每句话和每个词的时间，用来精听。"""
+    found = VIDEO_LINK.search(body.url.strip())
+    if not found:
+        raise HTTPException(400, "没认出链接：贴 B 站或 YouTube 的视频地址")
+    url = found.group(0)
+    m = Material(title="视频（正在下载）", link=url, kind="audio", segments=[], status="transcribing",
+                 progress={"done": 0, "total": 0, "stage": "下载"})
+    db.add(m)
+    db.commit()
+    materials.start_link(m.id)
+    return _material_brief(db, m)
+
+
+@app.get("/api/materials/{material_id}/listen")
+def material_listen(material_id: int, db: Session = Depends(get_db)):
+    """进度条用：整段音频地址和每句的起止（不带逐词时间，省流量）。"""
+    m = _get_material(db, material_id)
+    if not m.listen:
+        raise HTTPException(409, "还在识别，稍等")
+    return {"id": m.id, "title": m.title, "link": m.link, "audio_url": f"/uploads/{m.listen['audio']}",
+            "duration": m.listen["duration"],
+            "sentences": [{"i": s["i"], "s": s["s"], "e": s["e"], "text": s["text"]} for s in m.listen["sentences"]]}
 
 
 @app.post("/api/materials/audio")
@@ -1821,7 +1892,8 @@ def delete_material(material_id: int, db: Session = Depends(get_db)):
     """删除资料和它的原音频、截下的原声片段；用它记下的 GAP 和对话都保留（只留文字），不再关联这份资料。"""
     m = _get_material(db, material_id)
     linked = db.query(Encounter).filter(Encounter.material_id == m.id)
-    paths = [*(m.audio_chunks or []), *(m.images or []), *(e.clip_path for e in linked if e.clip_path)]
+    paths = [*(m.audio_chunks or []), *(m.images or []), *(e.clip_path for e in linked if e.clip_path),
+             *([m.listen["audio"]] if m.listen else [])]
     db.query(Conversation).filter(Conversation.material_id == m.id).update({Conversation.material_id: None})
     db.query(Message).filter(Message.material_id == m.id).update({Message.material_id: None})  # 对话里留着当时的标题
     linked.update({Encounter.material_id: None, Encounter.material_seg: None, Encounter.clip_path: None})

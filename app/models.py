@@ -65,7 +65,7 @@ class Message(Base):
     record_batch_id: Mapped[int | None] = mapped_column(ForeignKey("record_batches.id"))
     misheard: Mapped[bool] = mapped_column(default=False)  # 用户在这条 AI 语音上点了“没听懂”
     material_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"))  # role="material" 时附上的资料
-    material_mode: Mapped[str | None] = mapped_column(String(10))  # 附资料时选的用法：ask 我来问 | discuss 陪我聊
+    material_mode: Mapped[str | None] = mapped_column(String(10))  # 附资料时选的用法：ask 我来问 | discuss 陪我聊 | listen 精听
     # 标在用户原句上的改正：{"edits": [{"type": "error|style", "start", "end", "original", "replacement"}]}；
     # None 表示没检查（纯中文或还没出结果）
     correction: Mapped[dict | None] = mapped_column(JSON)
@@ -263,7 +263,7 @@ class Material(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     source_note: Mapped[str] = mapped_column(Text, default="")  # 来源说明：博主、第几期
-    link: Mapped[str] = mapped_column(Text, default="")  # 原视频链接，只用来回去重看，系统不访问
+    link: Mapped[str] = mapped_column(Text, default="")  # 原视频链接：贴链接加的资料由系统下载音频，其余只用来回去重看
     kind: Mapped[str] = mapped_column(String(20))  # text 粘贴文字 | subtitle 字幕/文本文件 | pdf | word | audio 音频或录屏 | image 图片
     # 分段：[{"t": 开始秒数或 None, "text": 文字}]；PDF 的段另带 "page": 页码，图片的段另带 "img": 第几张
     segments: Mapped[list] = mapped_column(JSON, default=list)
@@ -275,6 +275,9 @@ class Material(Base):
     audio_chunks: Mapped[list | None] = mapped_column(JSON)  # 上传的音频分段文件（相对 UPLOAD_DIR），即保留的原音频
     images: Mapped[list | None] = mapped_column(JSON)  # 图片资料的原图（相对 UPLOAD_DIR），按顺序
     word_times: Mapped[dict | None] = mapped_column(JSON)  # 截原声用的词级时间：{"分段序号": [{"w", "b", "e"}]}
+    # 精听用：整段音频和按句切好的原文（每个词带时间）。贴视频链接加的资料才有
+    # {"audio": 文件名, "duration": 秒, "sentences": [{"i", "s", "e", "text", "w": [[开始, 结束, 词], ...]}]}
+    listen: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(default=datetime.now)
 

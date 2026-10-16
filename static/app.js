@@ -78,6 +78,7 @@ function showPage(name) {
   setTopbar();
   closeDrawerOnNarrow();
   window.scrollTo(0, 0);
+  window.Listen?.place(); // 精听进度条：首页贴在上方，打字页贴在顶栏下
   PAGES[name].load();
 }
 // materials.js / templates.js 里还用旧名字
@@ -141,6 +142,7 @@ async function loadToday() {
   state.day = conv.day;
   setLatestMaterial(conv.materials.at(-1)?.id ?? null);
   seedIris(conv.messages);
+  window.Listen?.restore(conv); // 今天在精听的视频：进度条接着显示
   loadRecall();
   return conv;
 }
@@ -210,8 +212,9 @@ function buildMaterialChip(m) {
   return h("div", {
     class: "msg-event", "data-msg-id": m.id, "data-mat": mat.id ?? "", "data-mode": mat.mode || "ask",
     "data-wait": WAITING.includes(mat.status) ? "1" : null,
-  }, h("button", { class: "chip", disabled: mat.id ? null : "", onclick: () => mat.id && openMaterial(mat.id) },
-    `📚 附上了资料《${mat.title}》${mat.mode === "discuss" ? " · 陪我聊" : ""}`,
+  }, h("button", { class: "chip", disabled: mat.id ? null : "",
+    onclick: () => mat.id && (mat.mode === "listen" ? Listen.open(mat.id) : openMaterial(mat.id)) },
+    `${mat.mode === "listen" ? "🎧 精听" : "📚 附上了资料"}《${mat.title}》${mat.mode === "discuss" ? " · 陪我聊" : ""}`,
     status && h("span", { class: `badge ${mat.status === "failed" || mat.status === "deleted" ? "" : "badge-wait"}` }, status)));
 }
 
@@ -353,6 +356,18 @@ function buildMessage(m, { spoken = false } = {}) {
   } else if (m.text) {
     el.append(h("span", { class: "user-text" }, ...renderCorrected(m.text, m.correction)));
   }
+  const clips = (m.markers || []).filter((mk) => mk.kind === "clip");
+  if (clips.length) { // 精听时放过的原声：留着按钮，可以再点着听（进度条开着才能放）
+    el.append(h("div", { class: "clip-row" }, ...clips.map((mk) => h("button", {
+      class: "speak-btn", type: "button",
+      onclick: () => {
+        if (!Listen.audioUrl()) return toast("先打开这个视频的进度条");
+        unlockAudio();
+        stopPlayback();
+        enqueueSpeech({ url: Listen.audioUrl(), start: mk.start, end: mk.end, rate: mk.rate }, ++speech.turn);
+      },
+    }, `${mk.rate < 1 ? "🐢 慢放" : "▶ 原声"} ${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`))));
+  }
   return el;
 }
 
@@ -484,9 +499,13 @@ $("#text-input").addEventListener("keydown", (e) => {
 });
 
 // 发送输入框里的内容：文字、截图、语音输入可以一起发
-function submitComposer(audio = null) {
+async function submitComposer(audio = null) {
   const text = $("#text-input").value.trim();
   if (!text && !state.image && !audio) return;
+  if (!audio && !state.image && text.length < 400 && /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i.test(text)) {
+    $("#text-input").value = ""; // 贴了视频链接：做成精听资料，进度条浮出来
+    return Listen.fromText(text);
+  }
   const image = state.image;
   $("#text-input").value = "";
   $("#text-input").style.height = "auto";
@@ -777,6 +796,14 @@ function pumpSpeech() {
   if (speech.playing) return;
   const item = speech.queue.shift();
   if (!item) return checkIdle();
+  if ((item.start != null || item.resume) && (pcm.streaming || pcm.sources.size)) {
+    speech.queue.unshift(item); // 精听的片段、继续：等 Iris 这几句话说完
+    return void setTimeout(pumpSpeech, 150);
+  }
+  if (item.resume) {
+    Listen.resume();
+    return pumpSpeech();
+  }
   speech.playing = true;
   hfSetState("speaking");
   const next = () => {
@@ -784,7 +811,23 @@ function pumpSpeech() {
     speech.playing = false;
     pumpSpeech();
   };
-  if (item.url) {
+  if (item.start != null) { // 一段原声：从 start 放到 end，慢放时 rate < 1
+    let timer;
+    const stop = () => { clearTimeout(timer); player.ontimeupdate = player.onerror = null; player.pause(); next(); };
+    const go = () => {
+      player.currentTime = item.start;
+      player.defaultPlaybackRate = player.playbackRate = item.rate || 1;
+      player.ontimeupdate = () => player.currentTime >= item.end && stop();
+      timer = setTimeout(stop, ((item.end - item.start) / (item.rate || 1)) * 1000 + 1500);
+      player.play().catch(stop);
+    };
+    player.onended = null;
+    player.onerror = stop;
+    if (!player.src.endsWith(item.url)) {
+      player.src = item.url;
+      player.addEventListener("loadedmetadata", go, { once: true });
+    } else go();
+  } else if (item.url) {
     player.src = item.url;
     player.defaultPlaybackRate = player.playbackRate = 1;
     player.onended = player.onerror = next;
@@ -798,7 +841,7 @@ function stopPlayback() {
   speech.muted = speech.turn;
   speech.queue = [];
   speech.playing = false;
-  player.onended = player.onerror = null;
+  player.onended = player.onerror = player.ontimeupdate = null;
   player.pause();
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   for (const src of pcm.sources) {
@@ -862,6 +905,7 @@ async function sendVoice(wav) {
 
   const form = new FormData();
   form.append("audio", wav, "speech.wav");
+  if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   let reply = "";
   let failed = false;
   try {
@@ -1384,6 +1428,9 @@ function handleMarker(ev, turn) {
   if (ev.kind === "confirm_end") $("#end-sheet").classList.remove("hidden");
   else if (ev.kind === "review") showReviewCard(ev.gap_id);
   else if (ev.kind === "play") playGapAudio(ev.gap_id, turn);
+  // 精听：放资料原声的一段（说完话再放）；[继续] 从停下的地方接着放
+  else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
+  else if (ev.kind === "resume") enqueueSpeech({ resume: true }, turn);
 }
 
 async function showReviewCard(id) {
@@ -2252,6 +2299,7 @@ async function sendText(text, image = null, audio = null, { check = true } = {})
   if (image) form.append("image", image);
   if (audio) form.append("audio", audio, "speech.wav");
   if (!check) form.append("check", "false");
+  if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   let reply = "";
   try {
     const res = await fetch(`/api/conversations/${convId}/messages/stream`, { method: "POST", body: form });
@@ -2278,6 +2326,10 @@ async function sendText(text, image = null, audio = null, { check = true } = {})
         heard.className = ev.text ? "" : "muted";
       } else if (ev.type === "done") {
         aiEl.replaceWith(buildMessage(ev.message));
+        if (ev.message.markers?.length) { // 打字时 Iris 也能放原声：算新的一轮，免得被当成已打断的
+          const turn = ++speech.turn;
+          ev.message.markers.forEach((mk) => handleMarker(mk, turn));
+        }
         state.pending = true;
         setTopbar();
       } else if (ev.type === "error") {

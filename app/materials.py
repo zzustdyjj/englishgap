@@ -7,8 +7,12 @@
 import difflib
 import io
 import re
+import subprocess
+import uuid
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 
 from . import config, llm, voice
 from .db import SessionLocal
@@ -23,6 +27,8 @@ SUBTITLE_MERGE_SECONDS = 20  # 字幕一句一条太碎，合并成约 20 秒一
 
 _jobs = ThreadPoolExecutor(max_workers=2)  # 转写、备课这类后台任务
 _asr = ThreadPoolExecutor(max_workers=4)  # 逐段转写
+_words = ThreadPoolExecutor(max_workers=16)  # 贴链接的资料：逐分钟识别（带词级时间），30 分钟约半分钟
+MAX_LINK_MINUTES = 90
 
 
 # ---------- 时间与分段 ----------
@@ -281,6 +287,110 @@ def _transcribe(material_id: int):
         _update(material_id, status="failed", error="没有听出内容，确认一下文件里有声音")
         return
     _update(material_id, segments=segments)
+    _prepare(material_id)
+
+
+def start_link(material_id: int):
+    _jobs.submit(_safe, _from_link, material_id)
+
+
+def _download(url: str) -> tuple[str, dict]:
+    """下载视频的音频（不要画面）→ (UPLOAD_DIR 里的文件名, 视频信息)。"""
+    import yt_dlp
+    stem = f"mat-{uuid.uuid4().hex}"
+    opts = {"format": "bestaudio[ext=m4a]/bestaudio", "outtmpl": str(config.UPLOAD_DIR / f"{stem}.%(ext)s"),
+            "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        if (info.get("duration") or 0) > MAX_LINK_MINUTES * 60:
+            raise ValueError(f"视频超过 {MAX_LINK_MINUTES} 分钟，先选其中一段")
+        info = ydl.extract_info(url, download=True)
+        return Path(ydl.prepare_filename(info)).name, info
+
+
+def _pcm16k(path: str) -> bytes:
+    """任意音频 → 16kHz 单声道 16 位 PCM。"""
+    out = subprocess.run([config.FFMPEG, "-v", "error", "-i", str(config.UPLOAD_DIR / path), "-ac", "1", "-ar", "16000",
+                          "-f", "s16le", "-"], capture_output=True, check=True)
+    return out.stdout
+
+
+SENT_END = re.compile(r"[.?!。？！]")
+MAX_SENTENCE_SECONDS = 25  # 一句太长（老师一口气讲很久）就在逗号处断开，进度条上好找
+
+
+def listen_sentences(words: list[dict]) -> list[dict]:
+    """识别出的词（带时间、标点）→ 句子：[{"i", "s", "e", "text", "w": [[开始, 结束, 词]]}]。"""
+    out, cur = [], []
+
+    def flush():
+        if cur:
+            text = re.sub(r"\s+", " ", "".join(w["t"] + w["p"] for w in cur)).strip()
+            if text:
+                out.append({"i": len(out) + 1, "s": round(cur[0]["b"], 2), "e": round(cur[-1]["e"], 2), "text": text,
+                            "w": [[round(w["b"], 2), round(w["e"], 2), (w["t"] + w["p"]).strip()] for w in cur if w["t"].strip()]})
+        cur.clear()
+
+    for w in words:
+        cur.append(w)
+        long = cur[-1]["e"] - cur[0]["b"] > MAX_SENTENCE_SECONDS
+        if SENT_END.search(w["p"] or "") or (long and w["p"]):
+            flush()
+    flush()
+    return out
+
+
+def _from_link(material_id: int):
+    """贴视频链接：下载音频 → 切成 1 分钟一段 → 并行识别（带词级时间）→ 按句切 → 备课。"""
+    from . import clips
+    with SessionLocal() as s:
+        m = s.get(Material, material_id)
+        url = m.link if m else ""
+    if not url:
+        return
+    _update(material_id, status="transcribing", progress={"done": 0, "total": 0, "stage": "下载"}, error=None)
+    try:
+        audio, info = _download(url)
+    except Exception as e:  # noqa: BLE001  链接打不开、要登录、太长……都告诉用户
+        _update(material_id, status="failed", error=f"下载失败：{str(e)[:300]}")
+        return
+    rate = 16000
+    pcm = _pcm16k(audio)
+    step = AUDIO_CHUNK_SECONDS * rate * 2
+    parts = [pcm[i:i + step] for i in range(0, len(pcm), step)]
+    chunks = [voice.write_wav(p, rate, f"mat-{uuid.uuid4().hex}.wav") for p in parts]
+    title = (info.get("title") or "").strip()[:200]
+    fields = {"audio_chunks": chunks, "source_note": info.get("uploader") or ""}
+    if title:
+        fields["title"] = title
+    _update(material_id, progress={"done": 0, "total": len(parts), "stage": "识别"}, **fields)
+
+    done = 0
+    results: list[list[dict]] = [[] for _ in parts]
+
+    def run(k):
+        return k, clips._recognize(parts[k], rate)
+
+    for k, ws in _words.map(run, range(len(parts))):
+        results[k] = ws
+        done += 1
+        _update(material_id, progress={"done": done, "total": len(parts), "stage": "识别"})
+    words = [{"t": w["t"], "p": w.get("p") or "", "b": w["b"] + k * AUDIO_CHUNK_SECONDS, "e": w["e"] + k * AUDIO_CHUNK_SECONDS}
+             for k, ws in enumerate(results) for w in ws]
+    sentences = listen_sentences(words)
+    if not sentences:
+        _update(material_id, status="failed", error="没有听出内容，确认一下视频里有人说话")
+        return
+    segments, cur = [], []  # 给备课、资料页用：约 30 秒一段
+    for s_ in sentences:
+        if cur and s_["s"] - cur[0]["s"] > 30:
+            segments.append({"t": cur[0]["s"], "text": " ".join(x["text"] for x in cur)})
+            cur = []
+        cur.append(s_)
+    if cur:
+        segments.append({"t": cur[0]["s"], "text": " ".join(x["text"] for x in cur)})
+    _update(material_id, segments=segments, listen={"audio": audio, "duration": round(len(pcm) / 2 / rate, 2),
+                                                    "sentences": sentences})
     _prepare(material_id)
 
 
