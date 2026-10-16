@@ -26,7 +26,8 @@ from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
 from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
-                      TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES)
+                      TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
+                      LISTEN_SYSTEM, LISTEN_CONTEXT)
 
 MaterialMode = Literal["ask", "discuss"]  # 附资料时选的用法：我来问 | 陪我聊
 
@@ -2056,3 +2057,150 @@ def export_gaps(
                         headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
     return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
                         headers={"Content-Disposition": f'inline; filename="{stem}.html"'})
+
+
+
+# ---------- 精听模式（原型）：用户边听素材边问，Iris 照着提前备好的底稿讲 ----------
+# 素材在 data/listen/<编号>/：audio.m4a + listen.json（逐句原文、逐词时间、讲解底稿），
+# 由 iris-smoke/prep_listen.py 生成。这里不建对话、不进 GAP 库；每一问记在 log.jsonl，以后整理成听力 GAP。
+
+LISTEN_DIR = config.DATA_DIR / "listen"
+LISTEN_ID = re.compile(r"^[\w-]{1,80}$")
+# 回复里说了要放原声、却忘了写暗号：替它补上（慢放他停下的那句），否则他什么也听不到
+SAYS_PLAY = re.compile(r"慢放|再放|放一遍|放给你|听一遍|再听|你听")
+
+
+def _listen_doc(lid: str) -> dict:
+    path = LISTEN_DIR / lid / "listen.json"
+    if not LISTEN_ID.match(lid) or not path.is_file():
+        raise HTTPException(404, "没有这段素材")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _listen_context(doc: dict, pos: float) -> tuple[str, int]:
+    """他停在 pos 秒：找到正在听 / 刚听完的那句，把它和前后各一句的逐词时间、底稿交给模型。返回 (上下文, 句子下标)。"""
+    sents = doc["sentences"]
+    idx = 0
+    for k, s in enumerate(sents):
+        if s["start"] <= pos + 0.3:
+            idx = k
+    near = range(max(0, idx - 10), min(len(sents), idx + 11))  # 长素材只列附近的原文
+    all_lines = "\n".join(f"{sents[k]['i']}. [{sents[k]['start']:.1f}–{sents[k]['end']:.1f}] {sents[k]['en']}" for k in near)
+    blocks = []
+    for k in (idx, idx - 1, idx + 1):
+        if not 0 <= k < len(sents):
+            continue
+        s = sents[k]
+        mark = "（他正在听 / 刚听完的这句，最可能问它）" if k == idx else ("（上一句）" if k < idx else "（下一句）")
+        lines = [f"### 第 {s['i']} 句{mark} [{s['start']:.1f}–{s['end']:.1f}]", s["en"], f"意思：{s.get('zh', '')}",
+                 "逐词时间：" + " · ".join(f"{w} {a:.2f}-{b:.2f}" for a, b, w in s["words"])]
+        if s.get("vocab"):
+            lines.append("生词：" + "；".join(f"{v['term']}（{v['meaning']}）" for v in s["vocab"]))
+        for t in s.get("traps", []):
+            at = f"{t['at'][0]:.2f}-{t['at'][1]:.2f}" if t.get("at") else "时间没定位到"
+            lines.append(f"- 可能听不出：{t['words']}（{t['kind']}，{at}）：{t['how']}。提示：{t['tip']}")
+        blocks.append("\n".join(lines))
+    ctx = LISTEN_CONTEXT.format(title=doc["title"], duration=doc["duration"], all_lines=all_lines, pos=pos,
+                                focus="\n\n".join(blocks))
+    return ctx, idx
+
+
+@app.get("/listen")
+def listen_page():
+    return FileResponse(config.BASE_DIR / "static" / "listen.html")
+
+
+@app.get("/api/listen")
+def listen_list():
+    items = []
+    for f in sorted(LISTEN_DIR.glob("*/listen.json")) if LISTEN_DIR.is_dir() else []:
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        items.append({"id": doc["id"], "title": doc["title"], "duration": doc["duration"], "sentences": len(doc["sentences"])})
+    return items
+
+
+@app.get("/api/listen/{lid}")
+def listen_get(lid: str):
+    return _listen_doc(lid)
+
+
+@app.get("/api/listen/{lid}/audio")
+def listen_audio(lid: str):
+    _listen_doc(lid)
+    return FileResponse(LISTEN_DIR / lid / "audio.m4a", media_type="audio/mp4")
+
+
+@app.post("/api/listen/{lid}/ask")
+def listen_ask(lid: str, pos: float = Form(0.0), history: str = Form("[]"), text: str = Form(""),
+               audio: UploadFile | None = File(None)):
+    """精听时问一句（说话或打字）。事件和语音对话相同：transcript、sentence、pcm、marker（clip / resume）、done。"""
+    doc = _listen_doc(lid)
+    ctx, idx = _listen_context(doc, pos)
+    msgs = [{"role": "system", "content": LISTEN_SYSTEM + "\n\n" + ctx}]
+    try:
+        past = json.loads(history)
+    except ValueError:
+        past = []
+    for h in past[-12:]:
+        if h.get("role") in ("user", "assistant") and h.get("text"):
+            msgs.append({"role": h["role"], "content": str(h["text"])[:2000]})
+    audio_path = _save_wav(audio) if audio else None
+    if not audio_path and not text.strip():
+        raise HTTPException(400, "说一句或打一句再发")
+    note = f"（我停在 {pos:.1f} 秒）"
+    content = [llm.audio_part(config.UPLOAD_DIR / audio_path), {"type": "text", "text": note}] if audio_path \
+        else [{"type": "text", "text": f"{text.strip()} {note}"}]
+    msgs.append({"role": "user", "content": content})
+
+    out: queue.Queue = queue.Queue()
+    stop = threading.Event()
+    if audio_path:
+        f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
+        f_text.add_done_callback(lambda f: out.put(("transcript", f)))
+    use_tts = _spoken_reply(msgs, out, stop)
+
+    def events():
+        waiting = {"reply"} | ({"tts"} if use_tts else set()) | ({"transcript"} if audio_path else set())
+        said, reply, played = text.strip(), "", False
+        while waiting:
+            kind, *rest = out.get()
+            if kind == "transcript":
+                waiting.discard("transcript")
+                try:
+                    said = rest[0].result().strip()
+                except llm.LLMError:
+                    said = ""  # 转写失败不影响回答：模型直接听的原声
+                if said and voice.is_no_speech(said):
+                    stop.set()
+                    yield _sse({"type": "error", "detail": voice.NO_SPEECH})
+                    return
+                yield _sse({"type": "transcript", "text": said})
+            elif kind == "marker":
+                played = played or rest[0]["kind"] in ("clip", "resume")
+                yield _sse({"type": "marker", **rest[0]})
+            elif kind == "sentence":
+                yield _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
+            elif kind == "pcm":
+                yield _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE, "data": base64.b64encode(rest[1]).decode()})
+            elif kind == "audio_fail":
+                yield _sse({"type": "audio_fail", "index": rest[0], "text": rest[1]})
+            elif kind == "reply_done":
+                waiting.discard("reply")
+                reply = rest[0]
+                if not played and SAYS_PLAY.search(reply) and doc["sentences"]:
+                    s = doc["sentences"][idx]
+                    clip = {"kind": "clip", "start": max(0.0, s["start"] - 0.2), "end": s["end"] + 0.3, "rate": markers.SLOW_RATE}
+                    reply += f" [慢放:{clip['start']:.2f}-{clip['end']:.2f}]"
+                    yield _sse({"type": "marker", **clip, "auto": True})
+            elif kind == "tts_done":
+                waiting.discard("tts")
+            elif kind == "error":
+                yield _sse({"type": "error", "detail": rest[0]})
+                return
+        with open(LISTEN_DIR / lid / "log.jsonl", "a", encoding="utf-8") as f:  # 卡在哪、问了什么：以后整理成听力 GAP
+            f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "pos": round(pos, 2),
+                                "sentence": doc["sentences"][idx]["i"] if doc["sentences"] else None,
+                                "user": said, "user_audio": audio_path, "reply": reply}, ensure_ascii=False) + "\n")
+        yield _sse({"type": "done", "user": said, "reply": reply})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
