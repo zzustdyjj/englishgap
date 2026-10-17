@@ -456,3 +456,21 @@ def test_tapping_a_recall_makes_iris_greet_and_ask_it(monkeypatch):
     with SessionLocal() as db:  # 请求那句不存，Iris 的回答存进今天的会话
         roles = [m.role for m in db.get(Conversation, cid).messages]
         assert roles == ["assistant"]
+
+
+def test_welcome_back_only_after_a_while_and_once():
+    cid = _fresh_today()
+    assert client.post("/api/today/welcome").json()["message"] is None  # 今天还没聊过：不打招呼
+    with SessionLocal() as db:
+        db.add_all([Message(conversation_id=cid, role="user", text="how do I say AA"),
+                    Message(conversation_id=cid, role="assistant", text="[GAP:表达:split the bill] Let's split the bill.")])
+        db.commit()
+    assert client.post("/api/today/welcome").json()["message"] is None  # 刚聊完：不打
+    with SessionLocal() as db:
+        for m in db.query(Message).filter(Message.conversation_id == cid):
+            m.created_at = datetime.now() - timedelta(minutes=30)
+        db.commit()
+    msg = client.post("/api/today/welcome").json()["message"]
+    assert msg and msg["kind"] == "welcome" and msg["role"] == "assistant" and msg["text"]
+    assert client.post("/api/today/welcome").json()["message"] is None  # 上一句已经是招呼：不再打
+    assert client.get("/api/today").json()["messages"][-1]["kind"] == "welcome"

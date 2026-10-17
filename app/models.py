@@ -71,6 +71,7 @@ class Message(Base):
     # None 表示没检查（纯中文或还没出结果）
     correction: Mapped[dict | None] = mapped_column(JSON)
     image_text: Mapped[str | None] = mapped_column(Text)  # 图片里抄下的文字：整理模型只读文字时用
+    kind: Mapped[str | None] = mapped_column(String(10))  # welcome：隔了一阵回到 app 时 Iris 打的招呼
 
     @property
     def images(self) -> list[str]:

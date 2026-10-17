@@ -25,7 +25,7 @@ from . import (auth, clips, config, correct, daily, extract, llm, manage, marker
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
-from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
+from .prompts import (WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
                       LISTEN_MATERIAL_RULES)
 
@@ -151,6 +151,7 @@ def message_out(m: Message) -> dict:
         "misheard": m.misheard,
         "material": _attached_material(m) if m.role == "material" else None,
         "correction": m.correction,
+        "kind": m.kind,
         "created_at": m.created_at.isoformat(),
     }
 
@@ -700,6 +701,33 @@ def _schedule_title(conv: Conversation):
 def _set_title(conv: Conversation, text: str):
     if conv.title in DEFAULT_TITLES.values() and text:
         conv.title = text[:30]
+
+
+WELCOME_AFTER = timedelta(minutes=10)  # 离开多久再回来，Iris 才打招呼
+
+
+@app.post("/api/today/welcome")
+def today_welcome(db: Session = Depends(get_db)):
+    """隔了一阵回到 app：Iris 用一两句话欢迎回来、提一下上次聊到哪。存成一条 AI 消息（之后的对话接得上）。
+    今天还没聊过、刚离开没多久、上一句已经是招呼，都不打。"""
+    conv = daily.today(db)
+    talk = [m for m in conv.messages if m.role in ("user", "assistant")]
+    if not talk or talk[-1].kind == "welcome" or datetime.now() - talk[-1].created_at < WELCOME_AFTER:
+        return {"message": None}
+    away = int((datetime.now() - talk[-1].created_at).total_seconds() // 60)
+    lines = "\n".join(f"{'学生' if m.role == 'user' else 'Iris'}：{markers.strip(m.text)[:300]}" for m in talk[-12:])
+    try:
+        text = llm.complete([{"role": "system", "content": WELCOME_SYSTEM},
+                             {"role": "user", "content": f"他离开了约 {away} 分钟。今天最近的对话：\n{lines}"}]).strip()
+    except llm.LLMError:
+        return {"message": None}
+    text = markers.strip(text)
+    if not text:
+        return {"message": None}
+    msg = Message(conversation_id=conv.id, role="assistant", text=text, kind="welcome")
+    db.add(msg)
+    db.commit()
+    return {"message": message_out(msg)}
 
 
 LISTEN_WINDOW = 60  # 精听：停下位置前后各给多少秒的原文

@@ -375,6 +375,7 @@ body.on-home #main { display: none; }
                -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 calc(100% - 14px), transparent 100%);
                mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 calc(100% - 14px), transparent 100%); }
 .vs-turn { pointer-events: auto; }
+#vs-captions, #vs-captions * { touch-action: pan-y; }
 .vs-line { text-shadow: 0 0 14px var(--iris-bg), 0 0 4px var(--iris-bg); }
 #vs-captions::-webkit-scrollbar { display: none; }
 .vs-turn { display: flex; flex-direction: column; gap: 10px; }
@@ -382,7 +383,7 @@ body.on-home #main { display: none; }
 .vs-turn:has(> .vs-line.you:empty):has(.vs-line.ai:empty) { display: none; }
 #vs-captions.no-captions .vs-reply:not(.card) { display: none; }
 .vs-line { white-space: pre-wrap; text-wrap: balance; }
-.vs-line.ai { font-family: "Instrument Serif", Georgia, serif; font-size: 21px; line-height: 1.42; color: var(--iris-fg);
+.vs-line.ai { font-family: "Instrument Serif", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif; font-size: 21px; line-height: 1.42; color: var(--iris-fg);
   letter-spacing: .005em; text-wrap: pretty; }
 /* 你说的：靠右、小一号、淡一点；Iris 说的：靠左、衬线大字 */
 .vs-line.you { color: var(--iris-muted); font-size: 14px; line-height: 1.5; align-self: flex-end; max-width: 82%; text-align: right; }

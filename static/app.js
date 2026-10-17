@@ -144,7 +144,8 @@ async function loadToday() {
   seedIris(conv.messages);
   renderStream(conv.messages);
   window.Listen?.restore(conv); // 今天在精听的视频：进度条接着显示
-  loadRecall();
+  if (conv.messages.some((m) => m.role === "user" || m.role === "assistant")) Iris.recall([]);
+  else loadRecall(); // 今天第一次打开：干干净净，雾里漂着以前的 GAP，点一个就复习
   return conv;
 }
 
@@ -1323,6 +1324,7 @@ function dragMove(x, y) {
   d.lx = x; d.lt = now;
   const lo = d.from === "drawer" ? 0 : -innerWidth, hi = d.from === "saturn" || isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
+  if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
 }
 function dragEnd() {
@@ -1400,6 +1402,15 @@ function closeSaturn() {
 // 安卓的系统返回（从屏幕左右边缘往里划）：先收抽屉 / 关土星 / 回到 Iris；已经在 Iris 了就返回 false，App 退到后台（不关掉）
 window.irisBack = () => {
   const b = document.body.classList;
+  // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
+  if (performance.now() - (nav.rightAt || 0) < 800) {
+    nav.drag = null;
+    nav.rightAt = 0;
+    b.remove("saturn-open");
+    b.add("drawer-open");
+    navGo();
+    return true;
+  }
   if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
   if (b.contains("saturn-open")) { closeSaturn(); return true; }
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
@@ -1442,6 +1453,7 @@ function newTurn() {
       h("div", { id: "gap-chips", class: "gap-chips" }),
       h("div", { id: "vs-ai", class: "vs-line ai" }))));
   while (box.children.length > STREAM_TURNS) box.firstElementChild.remove();
+  Iris.recall([]); // 开始聊了：漂着的旧 GAP 收起来，免得和对话叠在一起
   state.turnGap = false;
   state.lastReply = "";
   state.lastMarkers = [];
@@ -1462,6 +1474,24 @@ function captionAi(reply, markers = []) {
   caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderReply(reply)) : stripMarkdown(reply)] : []),
     ...(card ? [clipRow(markers)] : []));
 }
+// 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
+// 今天还没聊过、刚离开没多久，服务器就不打招呼
+async function welcomeBack() {
+  if (state.awake || state.sending) return;
+  const res = await api("/api/today/welcome", { method: "POST" }).catch(() => null);
+  if (!res?.message || state.awake || state.sending) return;
+  newTurn();
+  captionAi(res.message.text);
+}
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) {
+    hiddenAt = 0;
+    loadToday().then(welcomeBack).catch(() => {});
+  }
+});
+
 // 打开 app：把今天的对话铺回首页
 function renderStream(messages) {
   $("#vs-captions").replaceChildren();
@@ -2943,5 +2973,6 @@ async function showVersions(key, box) {
   listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
+  welcomeBack();
   listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
 })();

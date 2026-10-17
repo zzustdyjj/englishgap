@@ -108,6 +108,9 @@ def _mock_complete(messages: list[dict]) -> str:
     if "起标题" in system:
         return "演示对话"
 
+    if "欢迎他回来" in system:
+        return "Welcome back! Last time we talked about split the bill. Want to pick up there?"
+
     if "用户画像" in system:
         return json.dumps({"profile": "（演示数据）日常话题能聊；常聊吃饭和学校；最近在学点餐、付账的表达。"}, ensure_ascii=False)
 
