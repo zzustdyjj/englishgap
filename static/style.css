@@ -527,6 +527,21 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
 .lp-ctl .lp-stuck { margin-left: auto; border-color: var(--iris-c2); color: var(--iris-c2); font-weight: 600; }
 #listen-panel button:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; }
 .clip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* Iris 当场标出的学习点：“已记”小标签 */
+.gap-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#gap-chips { margin-top: 0; }
+.gap-chips:empty { display: none; }
+#gap-chips { justify-content: center; }
+#vs-captions.card #gap-chips { justify-content: flex-start; }
+.gap-chip { pointer-events: auto; font: 12px/1.4 system-ui, sans-serif; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  color: var(--iris-c2); background: var(--iris-chip); border: 1px solid var(--iris-line); }
+/* 回答最后的拓展：默认折叠 */
+details.extra { margin-top: 4px; }
+details.extra summary { cursor: pointer; font-size: 13px; color: var(--muted); list-style: none; }
+details.extra summary::before { content: "▸ "; }
+details.extra[open] summary::before { content: "▾ "; }
+details.extra summary::-webkit-details-marker { display: none; }
+#vs-captions details.extra summary { color: var(--iris-muted); }
 
 
 /* ---------- 首页：＋ 菜单、输入框、回答卡片 ---------- */

@@ -295,6 +295,34 @@ def test_listen_markers_play_clips_and_resume():
     assert markers.strip(text) == "这里是 while，读得很轻。"
 
 
+def test_gap_markers_and_extra_section():
+    text = "这里是故意压得很低的报价。\n例句：They made a lowball offer.\n拓展：\n- lowball sb 故意压价 [GAP:单词:lowball][GAP：表达：split the bill]"
+    assert markers.gaps(text) == [{"kind": "gap", "category": "单词", "text": "lowball"},
+                                  {"kind": "gap", "category": "表达", "text": "split the bill"}]
+    main, extra = markers.split_extra(markers.strip(text))
+    assert main.endswith("lowball offer.") and extra == "- lowball sb 故意压价"
+    assert markers.split_extra("我们拓展一下：不是拓展段") == ("我们拓展一下：不是拓展段", "")
+    assert markers.split_extra("主体\n**拓展**：搭配")[1] == "搭配"
+
+
+def test_voice_reply_does_not_read_the_extra_section(monkeypatch):
+    real = llm.stream
+
+    def fake(msgs, model=None):
+        if "转写" in str(msgs[0]["content"]):
+            return real(msgs, model)
+        return iter(["这里是故意压得很低的报价，比如 a lowball offer。\n拓展：", "\n- lowball sb 故意压价\n", "[GAP:单词:lowball]"])
+    monkeypatch.setattr(llm, "stream", fake)
+    cid = _fresh_today()
+    ev = _events(client.post(f"/api/conversations/{cid}/voice/stream", files={"audio": ("a.wav", WAV, "audio/wav")}))
+    spoken = " ".join(e["text"] for e in ev if e["type"] == "sentence")
+    assert "lowball offer" in spoken and "拓展" not in spoken and "故意压价" not in spoken
+    assert any(e["type"] == "extra" and "故意压价" in e["text"] for e in ev)
+    assert {"type": "marker", "kind": "gap", "category": "单词", "text": "lowball"} in ev
+    done = next(e for e in ev if e["type"] == "done")
+    assert "故意压价" in done["assistant"]["text"] and "[GAP" not in done["assistant"]["text"]
+
+
 def _system_prompt(monkeypatch, cid: int, text: str) -> str:
     seen = {}
     real = llm.stream

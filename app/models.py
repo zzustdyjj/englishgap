@@ -95,6 +95,8 @@ class Unit(Base):
     display: Mapped[str] = mapped_column(String(300))  # 展示用的英文原文
     sense: Mapped[str | None] = mapped_column(String(100))  # 义项，如“师范”
     note: Mapped[str] = mapped_column(Text, default="")  # 关于这个单元的通用说明
+    # AI 补充的拓展笔记（搭配、例句、易混词……）：每晚整理时按类别补上，不算用户遇到过
+    extra: Mapped[str] = mapped_column(Text, default="", server_default="")
     # 新建时发现和某个已有单元很像，留给用户确认是否合并
     possible_dup_of: Mapped[int | None] = mapped_column(ForeignKey("units.id"))
     # 用户点了“忽略”：以后弱证据不再记录；强证据（明确用错、明确提问）照常记

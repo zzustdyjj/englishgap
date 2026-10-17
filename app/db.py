@@ -38,6 +38,7 @@ _ADDED_COLUMNS = [
     ("messages", "more_images", "JSON"),
     ("messages", "material_mode", "VARCHAR(10)"),
     ("materials", "images", "JSON"),
+    ("units", "extra", "TEXT NOT NULL DEFAULT ''"),
     ("review_attempts", "record_batch_id", "INTEGER"),
     ("review_attempts", "conversation_id", "INTEGER"),
     ("conversations", "day", "VARCHAR(10)"),

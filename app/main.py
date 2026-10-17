@@ -215,6 +215,7 @@ def gap_out(g: Gap) -> dict:
             "display": u.display,
             "sense": u.sense,
             "note": u.note,
+            "extra": u.extra,
             "ignored": u.ignored,
             "possible_dup_of": u.possible_dup_of,
             "possible_dup_display": _unit_label(object_session(g), u.possible_dup_of),
@@ -876,7 +877,7 @@ def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depend
     reply_audio = None
     if tts.enabled():
         try:
-            reply_audio = tts.synthesize(markers.strip(reply))
+            reply_audio = tts.synthesize(markers.split_extra(markers.strip(reply))[0])  # 拓展段不读
         except tts.TTSError:
             reply_audio = None  # 前端退回设备自带朗读
 
@@ -956,15 +957,24 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
     to_speak: queue.Queue = queue.Queue()  # 待合成的句子
 
     def run_reply():
-        parts, buf, count = [], "", 0
+        parts, buf, count, extra = [], "", 0, False
 
         def emit(found):
-            nonlocal count
+            nonlocal count, extra
             for s in found:
                 for mk in markers.parse(s):  # 暗号不读出来，单独告诉前端
                     out.put(("marker", mk))
                 s = markers.strip(s)
+                if not extra and (m := markers.EXTRA.search(s)):  # 到了“拓展：”：前面照读，后面只显示
+                    head, s, extra = s[:m.start()].strip(), s[m.start():].strip(), True
+                    if head:
+                        out.put(("sentence", count, head))
+                        to_speak.put((count, head))
+                        count += 1
                 if not s:
+                    continue
+                if extra:
+                    out.put(("extra", s))
                     continue
                 out.put(("sentence", count, s))
                 to_speak.put((count, s))
@@ -1050,9 +1060,11 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                 fix = _correction_of(rest[0])
                 if fix and fix["edits"]:
                     yield _sse({"type": "correction", "text": transcript, "correction": fix})
-            elif kind in ("sentence", "pcm", "audio_fail", "marker"):
+            elif kind in ("sentence", "pcm", "audio_fail", "marker", "extra"):
                 if kind == "marker":
                     ev = _sse({"type": "marker", **rest[0]})
+                elif kind == "extra":  # 拓展段：只显示，不读
+                    ev = _sse({"type": "extra", "text": rest[0]})
                 elif kind == "sentence":
                     ev = _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
                 elif kind == "pcm":
@@ -1147,6 +1159,8 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
                 yield _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
             elif kind == "marker":
                 yield _sse({"type": "marker", **rest[0]})
+            elif kind == "extra":
+                yield _sse({"type": "extra", "text": rest[0]})
             elif kind == "pcm":
                 yield _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE,
                             "data": base64.b64encode(rest[1]).decode()})

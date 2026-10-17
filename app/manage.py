@@ -146,6 +146,7 @@ def merge_units(db: Session, source: Unit, target: Unit):
 
     if source.note and source.note not in target.note:
         target.note = "\n".join(filter(None, [target.note, source.note]))
+    target.extra = target.extra or source.extra
     db.query(Unit).filter(Unit.possible_dup_of == source.id).update({Unit.possible_dup_of: target.id})
     db.flush()
     db.expire(target, ["gaps", "possible_dup_of"])

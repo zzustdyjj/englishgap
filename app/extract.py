@@ -389,6 +389,10 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
         image_ref, audio_ref = enc_data.get("image_ref"), enc_data.get("audio_ref")
         level = _s(enc_data.get("level"))
         attempts = _clean_attempts(enc_data.get("attempts"))
+        if level in LEVELS and level != "已解释" and not attempts:  # 没有用户自己说的原话，不能算掌握得更好
+            level = "已解释"
+        if not unit.extra and (extra := _s(item.get("extra"))):  # AI 补充的拓展笔记：第一次写上，以后不覆盖
+            unit.extra = extra
         enc, merged = _add_encounter(
             gap, conv, batch, before,
             strength=strength,
@@ -491,6 +495,29 @@ def record_misheard(db: Session, conv: Conversation, msg: Message) -> list[dict]
     return results
 
 
+_TOKENS = re.compile(r"[a-z0-9]+(?:'[a-z]+)?|[一-鿿]")
+
+
+def _grounded(quote: str, corpus: set[str]) -> bool:
+    """原句是不是真的出现在对话、截图文字或资料里（大部分词对得上就算）。"""
+    words = _TOKENS.findall(quote.lower())
+    return not words or sum(w in corpus for w in words) >= 0.7 * len(words)
+
+
+def _drop_ungrounded(db: Session, batch: RecordBatch, messages: list[Message], mats: list):
+    """模型写的原句在哪儿都找不到：清空，不留编出来的原句。截图没抄文字时无从核对，不动。"""
+    if any(m.images and not m.image_text for m in messages):
+        return
+    texts = [m.text or "" for m in messages] + [m.image_text or "" for m in messages]
+    for mat in mats:
+        texts += [s.get("text", "") for s in mat.segments or []]
+        texts += [s.get("text", "") for s in (mat.listen or {}).get("sentences", [])]
+    corpus = set(_TOKENS.findall(" ".join(texts).lower()))
+    for enc in db.scalars(select(Encounter).where(Encounter.record_batch_id == batch.id)):
+        if enc.source_text and not _grounded(enc.source_text, corpus):
+            enc.source_text = None
+
+
 def _locate_in(mats: list, quote: str | None):
     """在对话挂着的几份资料里找原句，最近附上的优先。返回 (资料, 段号) 或 (None, None)。"""
     from . import materials
@@ -582,6 +609,9 @@ def record(db: Session, conv: Conversation) -> list[dict]:
                 enc.material_id, enc.material_seg = material.id, seg
                 if material.kind == "audio":
                     clip_ids.append(enc.id)
+
+    db.flush()
+    _drop_ungrounded(db, batch, list(conv.messages), mats)
 
     for m in pending:
         m.record_batch_id = batch.id

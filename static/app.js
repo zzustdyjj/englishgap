@@ -349,14 +349,14 @@ function buildMessage(m, { spoken = false } = {}) {
   if (spoken) {
     renderSpokenReply(m, el);
   } else if (m.role === "assistant") {
-    el.append(h("div", { class: "md" }, ...renderMarkdown(m.text)));
+    el.append(h("div", { class: "md" }, ...renderReply(m.text)));
     if (!m.audio_url) {
       el.append(h("div", {}, h("button", { class: "speak-btn", onclick: (e) => readAloud(m.text, e.currentTarget) }, "🔊 朗读")));
     }
   } else if (m.text) {
     el.append(h("span", { class: "user-text" }, ...renderCorrected(m.text, m.correction)));
   }
-  el.append(clipRow(m.markers));
+  el.append(clipRow(m.markers), gapChipRow(m.markers));
   return el;
 }
 
@@ -882,7 +882,7 @@ const textHidden = () => state.mode === "voice" && !state.captions;
 function renderVoicePending(reply) {
   if (!reply) return [h("span", { class: "muted" }, "AI 正在听你说…")];
   if (textHidden()) return [h("span", { class: "muted" }, "🔊 AI 正在回答…")];
-  return [h("div", { class: "md" }, ...renderMarkdown(reply))];
+  return [h("div", { class: "md" }, ...renderReply(reply))];
 }
 
 async function sendVoice(wav) {
@@ -943,6 +943,10 @@ async function sendVoice(wav) {
         if (state.captions) Iris.rise(ev.text);
         if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
         if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "extra") { // 拓展段：只显示，不读
+        reply += "\n" + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
       } else if (ev.type === "pcm") {
         playPcm(ev.data, ev.rate, turn);
       } else if (ev.type === "audio_fail") {
@@ -1019,7 +1023,7 @@ async function startDiscussion(gapId = null) {
     await readEvents(res, (ev) => {
       if (ev.type === "delta") {
         reply += ev.text;
-        aiEl.replaceChildren(h("div", { class: "md" }, ...renderMarkdown(reply)));
+        aiEl.replaceChildren(h("div", { class: "md" }, ...renderReply(reply)));
         if (nearBottom()) scrollToBottom();
       } else if (ev.type === "marker") {
         handleMarker(ev, turn);
@@ -1030,6 +1034,10 @@ async function startDiscussion(gapId = null) {
         if (state.captions) Iris.rise(ev.text);
         if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
         if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "extra") { // 拓展段：只显示，不读
+        reply += "\n" + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
       } else if (ev.type === "pcm") {
         playPcm(ev.data, ev.rate, turn);
       } else if (ev.type === "audio_fail") {
@@ -1424,12 +1432,13 @@ function captionAi(reply, markers = []) {
   state.lastReply = reply;
   const card = !!reply && (state.cardTurn || reply.length > CARD_CHARS || /\n/.test(reply));
   $("#vs-captions").classList.toggle("card", card);
-  caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderMarkdown(reply)) : reply] : []),
+  caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderReply(reply)) : reply] : []),
     ...(card ? [clipRow(markers)] : []));
 }
 // 首页上你这一问：截图缩略图 + 文字
 function captionYou(text, files = []) {
   state.cardTurn = files.length > 0;
+  $("#gap-chips").replaceChildren();
   caption("you", ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" })),
     text ? h("span", {}, text) : null);
 }
@@ -1448,6 +1457,31 @@ function handleMarker(ev, turn) {
   else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
   else if (ev.kind === "resume") enqueueSpeech({ resume: true }, turn);
   else if (ev.kind === "close_listen") enqueueSpeech({ closeListen: true }, turn); // 听完了：回顾完收起进度条
+  else if (ev.kind === "gap") addGapChip(ev);
+}
+
+// Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
+function gapChip(mk) {
+  return h("button", { class: "gap-chip", type: "button", onclick: () => openGapChip(mk) }, `已记：${mk.text} · ${mk.category}`);
+}
+function addGapChip(mk) {
+  const box = $("#gap-chips");
+  if ([...box.children].some((c) => c.dataset.key === mk.category + mk.text)) return;
+  const chip = gapChip(mk);
+  chip.dataset.key = mk.category + mk.text;
+  box.append(chip);
+}
+function gapChipRow(markers) {
+  const gaps = (markers || []).filter((mk) => mk.kind === "gap");
+  return gaps.length ? h("div", { class: "gap-chips" }, ...gaps.map(gapChip)) : "";
+}
+// 点标签：GAP 库里已经有就打开；还没有就说今晚整理进去
+async function openGapChip(mk) {
+  const key = mk.text.toLowerCase();
+  const gaps = await api(`/api/gaps?category=${encodeURIComponent(mk.category)}`).catch(() => []);
+  const hit = gaps.find((g) => g.unit.toLowerCase() === key) || gaps.find((g) => g.unit.toLowerCase().includes(key));
+  if (hit) return openGapDetail(hit.unit);
+  toast(`已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
 }
 
 async function showReviewCard(id) {
@@ -1833,7 +1867,7 @@ function hfFinish() {
 const revealed = new Set(); // 本次打开后点过“显示文字”的消息
 
 function renderSpokenReply(m, el) {
-  const textBox = h("div", { class: "md" }, ...renderMarkdown(m.text));
+  const textBox = h("div", { class: "md" }, ...renderReply(m.text));
   const hidden = textHidden() && !revealed.has(m.id);
   if (hidden) textBox.classList.add("hidden");
   const reveal = h("button", {
@@ -2084,6 +2118,8 @@ function renderGapDetail(g) {
     : `程度：${g.mastery}`;
   return [
     h("div", { class: "core" }, g.answer),
+    g.unit.extra && h("div", { class: "occ ai-extra" }, h("div", { class: "label" }, "拓展 · AI 补充"),
+      h("div", { class: "md" }, ...renderMarkdown(g.unit.extra))),
     h("div", { class: "muted" }, progress),
     ...g.encounters.map(renderEncounter),
     g.reviews.length > 0 && renderReviewHistory(g.reviews),
@@ -2347,6 +2383,19 @@ function renderInline(text) {
   });
 }
 
+// 回答最后一段的拓展（单独一行“拓展：”开头）：折叠起来，语音不读。和 app/markers.py 的 EXTRA 一致
+const EXTRA_RE = /(?:^|\n)[ \t>#*]*(?:【拓展】|拓展[ \t]*(?:\*\*)?[ \t]*(?:[:：]|(?=\n)))/;
+function splitExtra(text) {
+  const m = (text || "").match(EXTRA_RE);
+  if (!m) return [(text || "").trim(), ""];
+  return [text.slice(0, m.index).trim(), text.slice(m.index + m[0].length).trim()];
+}
+function renderReply(text) {
+  const [main, extra] = splitExtra(text);
+  return [...renderMarkdown(main),
+    extra && h("details", { class: "extra" }, h("summary", {}, "拓展"), ...renderMarkdown(extra))].filter(Boolean);
+}
+
 function renderMarkdown(text) {
   const blocks = [];
   let list = null;
@@ -2400,7 +2449,7 @@ async function readAloud(text, btn) {
     stopReading();
     if (same) return;
   }
-  const plain = stripMarkdown(text);
+  const plain = stripMarkdown(splitExtra(text)[0]); // 拓展段不读
   if (state.status.tts !== "server") return speak(plain);
   stopPlayback();
   const turn = ++speech.turn;
@@ -2513,7 +2562,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
       } else if (ev.type === "delta") {
         reply += ev.text;
         const stick = nearBottom();
-        aiEl.replaceChildren(h("div", { class: "md" }, ...renderMarkdown(reply)));
+        aiEl.replaceChildren(h("div", { class: "md" }, ...renderReply(reply)));
         captionAi(reply);
         if (stick) scrollToBottom();
       } else if (ev.type === "transcript" && heard) {

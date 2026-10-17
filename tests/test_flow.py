@@ -1027,6 +1027,34 @@ def test_material_link_falls_back_to_unit_when_quote_is_the_question(monkeypatch
 
 
 
+def test_organize_keeps_ai_extra_and_checks_evidence(monkeypatch):
+    conv = new_conv("text")
+    client.post(f"/api/conversations/{conv}/messages", data={"text": "what does lowball mean in 'that is a lowball offer'"})
+    fake = {"items": [
+        {"unit": {"type": "word", "key": "lowball#压低的报价", "display": "lowball", "sense": "压低的报价"},
+         "category": "单词", "label": "不懂", "evidence": {"strength": "strong", "kind": "提问"},
+         "recall_question": "lowball offer 是什么意思？", "answer": "故意压得很低的报价",
+         "extra": "搭配：lowball sb（故意压价）\n易混：low-cost 是成本低",
+         "encounter": {"scene": "聊天", "source_text": "that is a lowball offer", "question": "q", "attempts": [],
+                       "level": "独立说出"}},
+        {"unit": {"type": "chunk", "key": "split the bill", "display": "split the bill"},
+         "category": "表达", "label": "说不出", "evidence": {"strength": "strong", "kind": "提问"},
+         "recall_question": "AA 怎么说？", "answer": "split the bill",
+         "encounter": {"scene": "聊天", "source_text": "Let's go Dutch on the dinner tonight, shall we", "question": "q",
+                       "attempts": []}},
+    ]}
+    real = llm.complete
+    monkeypatch.setattr(llm, "complete", lambda msgs, model=None: _json.dumps(fake) if "提炼" in str(msgs[0]["content"]) else real(msgs, model))
+    gaps = client.post(f"/api/conversations/{conv}/record").json()["gaps"]
+    word = _gap(next(g["gap_id"] for g in gaps if g["unit"] == "lowball"))
+    assert word["unit"]["extra"].startswith("搭配：lowball sb")
+    enc = word["encounters"][-1]
+    assert enc["level"] == "已解释"  # 没有用户自己说的原话：不能算“独立说出”
+    assert enc["source_text"] == "that is a lowball offer"  # 对话里真有这句：留着
+    chunk = _gap(next(g["gap_id"] for g in gaps if g["unit"] == "split the bill"))
+    assert chunk["encounters"][-1]["source_text"] is None  # 哪儿都找不到的原句：清空，不留编的
+
+
 # ---------- 总的“记录” ----------
 
 from app import record_all  # noqa: E402
