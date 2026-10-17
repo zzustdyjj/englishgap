@@ -8,6 +8,8 @@ import difflib
 import io
 import re
 import subprocess
+import urllib.error
+import urllib.request
 import uuid
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -294,23 +296,34 @@ def start_link(material_id: int):
     _jobs.submit(_safe, _from_link, material_id)
 
 
-def _expand(url: str) -> str:
-    """B 站 App 分享出来的是 b23.tv 短链接：先跳转拿到真正的视频地址。"""
-    if "b23.tv/" not in url:
-        return url
-    import urllib.request
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        return r.geturl()
-
-
 BV_ID = re.compile(r"(BV[0-9A-Za-z]{10})")
 BILI_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # 不跟过去：服务器打开 B 站网页会被拦（412），只要跳转目标的地址
+
+
+def _expand(url: str) -> str:
+    """B 站 App 分享出来的是 b23.tv 短链接：只读出它跳到哪个视频地址。"""
+    if "b23.tv/" not in url:
+        return url
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": BILI_UA})
+    try:
+        with opener.open(req, timeout=15) as r:
+            return r.geturl()
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
+            return e.headers["Location"]
+        raise
+
+
+
+
 def _bili_get(url: str, raw: bool = False):
     import json
-    import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read() if raw else json.load(r)
