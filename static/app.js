@@ -142,6 +142,7 @@ async function loadToday() {
   state.day = conv.day;
   setLatestMaterial(conv.materials.at(-1)?.id ?? null);
   seedIris(conv.messages);
+  renderStream(conv.messages);
   window.Listen?.restore(conv); // 今天在精听的视频：进度条接着显示
   loadRecall();
   return conv;
@@ -903,9 +904,9 @@ async function sendVoice(wav) {
   const aiEl = h("div", { class: "msg assistant" }, ...renderVoicePending(""));
   $("#messages").append(aiEl);
   scrollToBottom();
+  newTurn();
   state.cardTurn = false;
   caption("you", h("span", { class: "muted" }, "识别中…"));
-  $("#gap-chips").replaceChildren(); // 新的一轮：上一轮的“已记”标签收掉
   captionAi("");
   pcm.streaming = state.status.tts === "server";
 
@@ -1001,7 +1002,10 @@ async function startDiscussion(gapId = null) {
   const convId = state.convId;
   const voiceMode = state.mode === "voice";
   const turn = ++speech.turn;
-  if (voiceMode) captionAi("");
+  if (voiceMode) {
+    newTurn();
+    captionAi("");
+  }
   const aiEl = h("div", { class: "msg assistant" },
     ...(voiceMode ? renderVoicePending("") : [h("span", { class: "muted" }, "AI 在读资料，想想从哪儿聊起…")]));
   $("#messages").append(aiEl);
@@ -1213,10 +1217,10 @@ function voiceVisual() {
 
 // 字幕：和回答卡片一起，默认显示；设置里可以关掉（语音对话只听不看，练听力）。打字、截图提问的回答总是显示
 function applyCaptions() {
-  $("#vs-captions").classList.toggle("hidden", !state.captions && !state.cardTurn);
+  $("#vs-captions").classList.toggle("no-captions", !state.captions);
 }
 $("#home").addEventListener("click", (e) => {
-  if (e.target.closest(".home-controls, .sheet, #review-float, .home-top, .iris-hit, #home-composer, #plus-menu, #vs-captions.card"))
+  if (e.target.closest(".home-controls, .sheet, #review-float, .home-top, .iris-hit, #home-composer, #plus-menu, .vs-reply.card"))
     return;
   homeTap(e);
 });
@@ -1425,21 +1429,75 @@ addEventListener("keydown", (e) => {
   else if (e.key === "Escape") closeSaturn();
 });
 
-function caption(who, ...nodes) {
-  $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes);
+// ---------- 首页的对话流 ----------
+// 今天的对话从下往上排，越往上越淡，往上滑能看今天更早的。闲聊是字幕；
+// 回答了学习点（带 [GAP:…]）、截图提问、精听放原声的，这一轮的回答是卡片
+const STREAM_TURNS = 60; // 首页最多留多少轮（更早的去抽屉“今天”看）
+function newTurn() {
+  const box = $("#vs-captions");
+  for (const id of ["vs-you", "vs-card", "gap-chips", "vs-ai"]) box.querySelector(`#${id}`)?.removeAttribute("id");
+  box.append(h("div", { class: "vs-turn" },
+    h("div", { id: "vs-you", class: "vs-line you" }),
+    h("div", { id: "vs-card", class: "vs-reply" },
+      h("div", { id: "gap-chips", class: "gap-chips" }),
+      h("div", { id: "vs-ai", class: "vs-line ai" }))));
+  while (box.children.length > STREAM_TURNS) box.firstElementChild.remove();
+  state.turnGap = false;
+  state.lastReply = "";
+  state.lastMarkers = [];
+  box.scrollTop = box.scrollHeight;
 }
-const CARD_CHARS = 80;
+function caption(who, ...nodes) {
+  const box = $("#vs-captions");
+  if (!$("#vs-ai")) newTurn();
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; // 往上翻着看的时候不拽回来
+  $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes);
+  if (stick) box.scrollTop = box.scrollHeight;
+}
 function captionAi(reply, markers = []) {
   state.lastReply = reply;
-  const card = !!reply && (state.cardTurn || reply.length > CARD_CHARS || /\n/.test(reply));
-  $("#vs-captions").classList.toggle("card", card);
-  caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderReply(reply)) : reply] : []),
+  state.lastMarkers = markers;
+  const card = !!reply && (state.cardTurn || state.turnGap || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip"));
+  $("#vs-card")?.classList.toggle("card", card);
+  caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderReply(reply)) : stripMarkdown(reply)] : []),
     ...(card ? [clipRow(markers)] : []));
 }
+// 打开 app：把今天的对话铺回首页
+function renderStream(messages) {
+  $("#vs-captions").replaceChildren();
+  let hasAi = true;
+  for (const m of messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-STREAM_TURNS * 2)) {
+    if (m.role === "user" || hasAi) {
+      newTurn();
+      hasAi = false;
+    }
+    if (m.role === "user") {
+      const urls = m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : [];
+      state.cardTurn = urls.length > 0;
+      caption("you", ...urls.map((u) => h("img", { class: "vs-thumb", src: u, alt: "截图" })),
+        m.text ? h("span", {}, ...renderCorrected(m.text, m.correction)) : null);
+    } else {
+      (m.markers || []).filter((mk) => mk.kind === "gap").forEach(addGapChip);
+      captionAi(m.text, m.markers || []);
+      hasAi = true;
+    }
+  }
+  state.cardTurn = false;
+  streamToBottom();
+}
+// 铺完、字体加载完、输入框开合时，停在最新那一轮
+function streamToBottom() {
+  const box = $("#vs-captions");
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => (box.scrollTop = box.scrollHeight));
+  setTimeout(() => (box.scrollTop = box.scrollHeight), 400);
+}
+// 输入框、输入法弹出时对话流变矮：仍然停在最新那一轮
+new ResizeObserver(() => streamToBottom()).observe($("#vs-captions"));
 // 首页上你这一问：截图缩略图 + 文字
 function captionYou(text, files = []) {
+  newTurn();
   state.cardTurn = files.length > 0;
-  $("#gap-chips").replaceChildren();
   caption("you", ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" })),
     text ? h("span", {}, text) : null);
 }
@@ -1466,7 +1524,12 @@ function gapChip(mk) {
   return h("button", { class: "gap-chip", type: "button", onclick: () => openGapChip(mk) }, `已记：${mk.text} · ${mk.category}`);
 }
 function addGapChip(mk) {
+  if (!$("#gap-chips")) newTurn();
   const box = $("#gap-chips");
+  if (!state.turnGap) {
+    state.turnGap = true;
+    if (state.lastReply) captionAi(state.lastReply, state.lastMarkers);
+  }
   if ([...box.children].some((c) => c.dataset.key === mk.category + mk.text)) return;
   const chip = gapChip(mk);
   chip.dataset.key = mk.category + mk.text;
