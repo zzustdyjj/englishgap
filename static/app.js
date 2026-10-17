@@ -1521,7 +1521,8 @@ function handleMarker(ev, turn) {
 
 // Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
 function gapChip(mk) {
-  return h("button", { class: "gap-chip", type: "button", onclick: () => openGapChip(mk) }, `已记：${mk.text} · ${mk.category}`);
+  return h("button", { class: "gap-chip", type: "button", title: "打开这条 GAP", onclick: () => openGapChip(mk) },
+    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text), h("span", { class: "gc-saved" }, "✓ 已记"));
 }
 function addGapChip(mk) {
   if (!$("#gap-chips")) newTurn();
