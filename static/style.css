@@ -366,7 +366,7 @@ body.on-home #main { display: none; }
 .iris-hit:focus-visible { outline: 2px solid var(--iris-muted); outline-offset: 6px; }
 /* 首页的对话流：铺在雾上面（雾只当背景），最近的在最下面，越往上越淡；可以往上滑。
    空白处点击穿到雾上（漂着的旧 GAP 点了能复习），只有文字本身接手势 */
-#vs-captions { position: absolute; left: 16px; right: 16px; top: calc(var(--sat) + 64px); bottom: calc(var(--controls-h, 80px) + 12px);
+#vs-captions { position: absolute; left: 16px; right: 16px; top: calc(var(--sat) + 64px); bottom: calc(var(--bar-bottom) + var(--bar-h, 58px) + 12px);
                pointer-events: none;
                max-width: 600px; margin: 0 auto; overflow-y: auto; z-index: 2; display: flex; flex-direction: column; gap: 28px;
                text-align: left; padding: 32px 0 14px; scrollbar-width: none; overscroll-behavior: contain;
@@ -399,7 +399,9 @@ body.on-home #main { display: none; }
 .vs-line .fix-error del { color: #ff9a8f; }
 .vs-line .fix-error ins { color: var(--iris-err); text-decoration: none; }
 /* 底部输入栏：＋ / 输入框 / ◉ 通话。输入法弹出时（--kb，安卓壳给）跟着抬上去 */
-.home-controls { position: absolute; left: 12px; right: 12px; bottom: max(calc(14px + var(--sab)), calc(var(--kb, 0px) + 8px));
+/* 输入栏离底边多远：平时让开手势条，输入法弹出时（--kb，安卓壳给）抬到输入法上面。对话流、＋ 菜单都按它排 */
+#home { --bar-bottom: max(calc(14px + var(--sab)), calc(var(--kb, 0px) + 8px)); }
+.home-controls { position: absolute; left: 12px; right: 12px; bottom: var(--bar-bottom);
   max-width: 600px; margin: 0 auto; z-index: 5; display: flex; flex-direction: column; gap: 8px; }
 #home-bar { display: flex; align-items: flex-end; gap: 6px; padding: 6px; border-radius: 28px; color: var(--iris-fg);
   background: var(--iris-card); border: 1px solid var(--iris-line);
@@ -584,7 +586,8 @@ details.extra summary::-webkit-details-marker { display: none; }
 
 
 /* ---------- 首页：＋ 菜单、输入框、回答卡片 ---------- */
-#plus-menu { position: absolute; left: 12px; bottom: calc(var(--controls-h, 80px) + 8px);
+#plus-menu { position: absolute; left: 12px; bottom: calc(var(--bar-bottom) + var(--bar-h, 58px) + 8px);
+  max-height: 60vh; overflow-y: auto;
   width: min(300px, calc(100% - 32px)); z-index: 6; display: flex; flex-direction: column; padding: 6px;
   background: var(--iris-card); border: 1px solid var(--iris-line); border-radius: 16px; color: var(--iris-fg);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
@@ -593,6 +596,7 @@ details.extra summary::-webkit-details-marker { display: none; }
   border: 0; background: transparent; color: inherit; padding: 10px 12px; border-radius: 12px; font-size: 15px; }
 #plus-menu button:hover, #plus-menu button:active { background: var(--dock-hover); }
 #plus-menu small { color: var(--iris-muted); font-size: 12px; }
+#plus-menu .pm-title { padding: 8px 12px 4px; font-size: 12px; letter-spacing: .08em; color: var(--iris-muted); }
 
 #hc-refs { display: flex; gap: 8px; padding: 0 6px; }
 #hc-refs.hidden { display: none; }

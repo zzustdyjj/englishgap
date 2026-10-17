@@ -1747,7 +1747,7 @@ $("#bar-live").addEventListener("click", () => openComposer());
 // 输入栏多高，对话流的底边就在它上面
 new ResizeObserver(() => {
   const r = $(".home-controls").getBoundingClientRect();
-  if (r.height) document.documentElement.style.setProperty("--controls-h", `${Math.round(innerHeight - r.top)}px`);
+  if (r.height) document.documentElement.style.setProperty("--bar-h", `${Math.round(r.height)}px`);
 }).observe($(".home-controls"));
 
 function addRefs(files) {
@@ -1843,10 +1843,15 @@ async function stopDictation(keep) {
 }
 
 // ＋：相册截图 / 视频链接 / 文件
-function closePlusMenu() { $("#plus-menu").classList.add("hidden"); }
+const PLUS_ITEMS = [...$("#plus-menu").children];
+function closePlusMenu() {
+  $("#plus-menu").classList.add("hidden");
+  if ($("#plus-menu").firstElementChild !== PLUS_ITEMS[0]) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
+}
 $("#plus-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   unlockAudio();
+  if ($("#plus-menu").classList.contains("hidden")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
   $("#plus-menu").classList.toggle("hidden");
 });
 document.addEventListener("click", (e) => {
@@ -1859,7 +1864,21 @@ $("#plus-menu").addEventListener("click", (e) => {
   if (act === "images") $("#hc-images").click(); // 系统的照片选择器
   else if (act === "link") openComposer({ placeholder: "粘贴 B 站或 YouTube 视频链接" });
   else if (act === "file") showFileDialog();
+  else if (act === "videos") showVideoMenu();
 });
+
+// ＋ → 听过的视频：最近 7 天精听过的，今天的在前；点一个就打开，从上次停的地方接着听
+async function showVideoMenu() {
+  const list = await api("/api/listen/recent").catch((err) => toast(err.message, 3000));
+  if (!list) return;
+  if (!list.length) return toast("最近 7 天还没有精听过视频：点 ＋ → 视频链接 贴一个", 3000);
+  const menu = $("#plus-menu");
+  const mins = (s) => (s ? `${Math.round(s / 60)} 分钟` : "");
+  menu.replaceChildren(h("div", { class: "pm-title" }, "听过的视频"),
+    ...list.map((v) => h("button", { type: "button", role: "menuitem", onclick: () => { closePlusMenu(); Listen.reopen(v.id); } },
+      v.title, h("small", {}, [v.today ? "今天" : v.date, mins(v.duration), v.summary].filter(Boolean).join(" · ")))));
+  menu.classList.remove("hidden");
+}
 $("#hc-images").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
@@ -1926,6 +1945,8 @@ function keepAliveInApp(on) {
   const plugin = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
   if (!plugin) return;
   (on ? plugin.start() : plugin.stop()).catch((err) => on && toast(err?.message || "后台对话没能开启", 4000));
+  // 声音出口：开麦克风后系统会切到通话模式（不少手机就改走听筒），等它切完再指定：扩声器，戴耳机走耳机
+  if (plugin.audioRoute) setTimeout(() => plugin.audioRoute({ call: on && hf.on }).catch(() => {}), on ? 600 : 0);
 }
 
 const rmsOf = (data) => Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);

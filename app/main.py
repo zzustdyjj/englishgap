@@ -662,7 +662,7 @@ def send_message_stream(
                     if fixed and fixed[0] == user.text:
                         user.correction = fixed[1]
                     if finished:
-                        reply = _listen_fixup(user.text, reply, listen_now)
+                        reply = _listen_fixup(user.text, reply, listen_now, s)
                     ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply)
                     s.add(ai_msg)
                     s.commit()
@@ -763,9 +763,34 @@ COLLAPSE_INTENT = re.compile(r"先收起|收起来|收一下|待会儿?再听|�
 LISTEN_MARKERS = {"listen_mini", "listen_open", "close_listen", "resume"}
 
 
-def _listen_fixup(user_text: str, reply: str, listen: tuple[str, int | None] | None) -> str:
-    """Iris 偶尔说了“好，先收起来”却没写 [收起视频]，或者只写了暗号一句话没说：按用户的话补上。"""
+OPEN_INTENT = re.compile(r"打开|接着听|继续听|回顾|再听|重听|调出来")
+
+
+def _match_video(db: Session, text: str) -> int | None:
+    """按用户说的主题找最近听过的视频：中文两两相邻的字、英文单词，在标题和概要里出现得最多的那个。
+    只有一个明显最像时才算（并列、都对不上就不猜）。"""
+    def grams(s: str) -> set[str]:
+        s = s.lower()
+        han = re.sub(r"[^\u4e00-\u9fff]", " ", s)
+        return ({han[i:i + 2] for i in range(len(han) - 1) if " " not in han[i:i + 2]}
+                | set(re.findall(r"[a-z]{3,}", s)))
+    want = grams(text) - {"视频", "那个", "打开", "一下", "回顾", "接着", "听力", "我想", "刚才", "今天", "昨天"}
+    scored = sorted(((len(want & grams(f"{m.title} {_video_summary(m, 200)}")), m.id) for m in _recent_videos(db)), reverse=True)
+    if not scored or scored[0][0] == 0 or (len(scored) > 1 and scored[1][0] == scored[0][0]):
+        return None
+    return scored[0][1]
+
+
+def _listen_fixup(user_text: str, reply: str, listen: tuple[str, int | None] | None, db: Session | None = None) -> str:
+    """Iris 偶尔说了“好，先收起来”却没写 [收起视频]、说了“打开了”却没写 [打开视频]，或者只写了暗号一句话没说：
+    按用户的话补上。"""
     kinds = {m["kind"] for m in markers.parse(reply)}
+    if (db is not None and OPEN_INTENT.search(user_text or "") and "打开" in reply
+            and not kinds & {"listen_open", "resume", "listen_mini", "close_listen"}):
+        mid = listen[1] if listen and listen[0] == "mini" and "接着" in user_text else _match_video(db, user_text)
+        if mid:
+            reply = f"[打开视频:{mid}] {reply}"
+            kinds.add("listen_open")
     if (listen and listen[0] == "open" and COLLAPSE_INTENT.search(user_text or "")
             and not kinds & {"listen_mini", "close_listen"}):
         reply = f"{reply.rstrip()} [收起视频]"
@@ -776,16 +801,36 @@ def _listen_fixup(user_text: str, reply: str, listen: tuple[str, int | None] | N
     return reply
 
 
+def _recent_videos(db: Session) -> list[Material]:
+    since = datetime.now() - timedelta(days=RECENT_VIDEO_DAYS)
+    return db.scalars(select(Material).where(Material.listen.is_not(None), Material.created_at >= since)
+                      .order_by(Material.created_at.desc()).limit(12)).all()
+
+
+def _video_summary(m: Material, n: int = 60) -> str:
+    """一句话讲的是什么（备课笔记的概要）：标题常常和内容关系不大，靠它按主题对上是哪个视频。"""
+    s = re.sub(r"\s+", " ", ((m.notes or {}).get("summary") or "")).strip()
+    return s if len(s) <= n else s[:n] + "…"
+
+
 def _videos_block(db: Session, mini_id: int | None) -> str:
     """最近 7 天精听过的视频：Iris 据此帮你打开、接着听。"""
-    since = datetime.now() - timedelta(days=RECENT_VIDEO_DAYS)
-    mats = db.scalars(select(Material).where(Material.listen.is_not(None), Material.created_at >= since)
-                      .order_by(Material.created_at.desc()).limit(12)).all()
+    mats = _recent_videos(db)
     if not mats:
         return ""
     lines = "\n".join(f"- 编号 {m.id}《{m.title}》（{m.created_at.month}月{m.created_at.day}日）"
+                      + (f"讲的是：{s}" if (s := _video_summary(m)) else "")
                       + ("（今天在听，现在收起着）" if m.id == mini_id else "") for m in mats)
     return VIDEOS_RULES.format(lines=lines)
+
+
+@app.get("/api/listen/recent")
+def recent_videos(db: Session = Depends(get_db)):
+    """＋ 里的“听过的视频”：最近 7 天精听过的，今天的在前。"""
+    today = daily.day_key()
+    return [{"id": m.id, "title": m.title, "summary": _video_summary(m, 40), "today": daily.day_key(m.created_at) == today,
+             "date": f"{m.created_at.month}月{m.created_at.day}日", "duration": (m.listen or {}).get("duration")}
+            for m in _recent_videos(db)]
 
 
 def _listen_block(m: Material, pos: float | None) -> str:
@@ -1184,7 +1229,8 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                 yield _sse({"type": "error", "detail": rest[0]})
                 return
 
-        fixed_reply = _listen_fixup(transcript, reply, listen_now)
+        with SessionLocal() as s:
+            fixed_reply = _listen_fixup(transcript, reply, listen_now, s)
         if fixed_reply != reply:  # 补上的暗号也告诉前端（语音的暗号是边说边发的）
             new = markers.parse(fixed_reply)[len(markers.parse(reply)):]
             for mk in new:

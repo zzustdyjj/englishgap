@@ -1897,3 +1897,28 @@ def test_overview_counts_due_reviews():
     due = client.get("/api/overview").json()["due"]
     _make_gap("overview check")  # 很久以前就到期的一条
     assert client.get("/api/overview").json()["due"] == due + 1
+
+
+from app.models import Material  # noqa: E402
+
+
+def test_recent_videos_list_and_iris_sees_summaries():
+    from app import main
+    with SessionLocal() as db:
+        m = Material(title="坚持这样练英语听力", kind="audio", status="ready", source_note="",
+                     notes={"summary": "讲六级翻译里长句怎么拆分"}, listen={"duration": 600, "sentences": []})
+        db.add(m)
+        db.commit()
+        mid = m.id
+    items = client.get("/api/listen/recent").json()
+    hit = next(v for v in items if v["id"] == mid)
+    assert hit["today"] and hit["duration"] == 600 and "六级翻译" in hit["summary"]
+    conv = client.post("/api/conversations").json()
+    with SessionLocal() as db:
+        system = main._chat_history(db.get(Conversation, conv["id"]))[0]["content"]
+    assert f"编号 {mid}《坚持这样练英语听力》" in system and "讲的是：讲六级翻译里长句怎么拆分" in system
+    # Iris 说了“打开了”却没写暗号：按用户说的主题找到这个视频，补上
+    with SessionLocal() as db:
+        fixed = main._listen_fixup("把讲长句拆分的那个视频打开", "好，打开了。", None, db)
+        assert fixed.startswith(f"[打开视频:{mid}]")
+        assert main._listen_fixup("打开那个讲做饭的视频", "好，打开了。", None, db) == "好，打开了。"  # 对不上就不猜

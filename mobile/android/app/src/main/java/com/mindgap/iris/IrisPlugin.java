@@ -18,7 +18,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * 网页里调用：Capacitor.Plugins.Iris.start() / stop()（前台服务）、setState()（悬浮窗的样子）、
+ * 网页里调用：Capacitor.Plugins.Iris.start() / stop()（前台服务）、audioRoute()（声音走扩声器还是耳机）、setState()（悬浮窗的样子）、
  * overlay() / requestOverlay()（悬浮窗权限）；悬浮窗上点的操作以 "bubble" 事件发回网页。
  * 别的应用分享过来的截图、链接：发 "share" 事件，网页再调 takeShare() 取走（见 ShareInbox）。
  */
@@ -111,6 +111,14 @@ public class IrisPlugin extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         getContext().stopService(new Intent(getContext(), IrisService.class));
+        AudioRoute.call(getContext(), false);
+        call.resolve();
+    }
+
+    /** 通话开始 / 结束：声音一律走扩声器，戴耳机走耳机（见 AudioRoute）。 */
+    @PluginMethod
+    public void audioRoute(PluginCall call) {
+        AudioRoute.call(getContext(), Boolean.TRUE.equals(call.getBoolean("call", false)));
         call.resolve();
     }
 }
