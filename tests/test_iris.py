@@ -437,7 +437,15 @@ def test_home_recall_lists_recent_gaps_briefly():
     organize.start(cid, wait=True)
     items = client.get("/api/home/recall").json()
     assert any(i["text"].startswith("break the ice") for i in items)
-    assert all(len(i["text"]) <= 48 for i in items)
+    assert all(len(i["text"]) <= 25 for i in items)  # 只漂关键词
+
+
+def test_recall_keywords_are_clipped_between_words():
+    from app.main import _clip_words
+    assert _clip_words("break the ice") == "break the ice"
+    assert _clip_words("I was wondering if you could help me with this") == "I was wondering if you…"
+    long = "间接疑问句要用陈述句语序，比如问别人某句话用英语怎么说的时候"
+    assert len(long) > 24 and _clip_words(long) == long[:24].rstrip("，") + "…"
 
 
 def test_tapping_a_recall_makes_iris_greet_and_ask_it(monkeypatch):

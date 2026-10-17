@@ -1501,15 +1501,25 @@ def delete_gap(gap_id: int, db: Session = Depends(get_db)):
 
 # ---------- 首页：最近整理的 GAP 摘要 ----------
 
+RECALL_CHARS = 24  # 雾里漂的关键词最长多少字
+
+
+def _clip_words(text: str, n: int = RECALL_CHARS) -> str:
+    """太长就在词与词之间截断，加省略号（不把单词从中间切开）。"""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= n:
+        return text
+    cut = text[:n].rsplit(" ", 1)[0] if " " in text[:n] else text[:n]
+    return cut.rstrip(" ,.;:，。；：") + "…"
+
+
 def recall_text(g: Gap) -> str:
-    """一条很短的摘要，让人一眼想起这个 GAP：说错的写 “go → went”，其他写 “表达 · 意思”。"""
+    """雾里漂的关键词，一眼想起这个 GAP：说错的漂改法（“go → went”），其他只漂词、短语本身。"""
     notes = [err.get("note") for e in g.encounters for a in (e.attempts or []) for err in a.get("errors") or []]
     note = next((n for n in notes if n and "→" in n), None)
     if (g.label == "说错" or g.gap_type == "说错写错") and note:
-        return note[:32]
-    meaning = g.unit.sense or re.split(r"[。；;，,\n]", (g.answer or "").strip())[0]
-    meaning = meaning[:14]
-    return f"{g.unit.display[:28]} · {meaning}" if meaning and meaning != g.unit.display else g.unit.display[:32]
+        return _clip_words(note)
+    return _clip_words(g.unit.display)
 
 
 @app.get("/api/home/recall")
