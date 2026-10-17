@@ -928,6 +928,32 @@ def test_video_link_becomes_listening_material(monkeypatch):
     assert audio.exists() and client.delete(f"/api/materials/{m['id']}").status_code == 200 and not audio.exists()
 
 
+def test_bilibili_link_uses_public_api(monkeypatch):
+    """B 站链接（带分 P）走公开接口取音频，不用 yt-dlp 打开网页（服务器 IP 会被拦）。"""
+    calls = []
+
+    def fake_get(url, raw=False):
+        calls.append(url)
+        if raw:
+            return b"audio-bytes"
+        if "/view?" in url:
+            return {"code": 0, "data": {"title": "黄河", "cid": 1, "duration": 100, "owner": {"name": "邹老师"},
+                                        "pages": [{"cid": 1, "duration": 60, "part": "上"}, {"cid": 2, "duration": 40, "part": "下"}]}}
+        return {"code": 0, "data": {"dash": {"audio": [{"bandwidth": 1, "baseUrl": "https://x/low"},
+                                                       {"bandwidth": 9, "baseUrl": "https://x/high"}]}}}
+
+    monkeypatch.setattr(materials, "_bili_get", fake_get)
+    name, info = materials._download("https://www.bilibili.com/video/BV1gGpn6NEVE/?p=2&spm=1")
+    assert info == {"title": "黄河 · 下", "uploader": "邹老师", "duration": 40}
+    assert "cid=2" in calls[1] and calls[2] == "https://x/high"
+    assert (config.UPLOAD_DIR / name).read_bytes() == b"audio-bytes"
+
+
+def test_pages_and_scripts_are_revalidated():
+    """手机 App 的 WebView 会一直用旧缓存：页面和前端代码要求每次先问服务器有没有新版。"""
+    assert client.get("/static/app.js").headers.get("cache-control") == "no-cache"
+
+
 def test_failed_material_cannot_be_attached():
     with SessionLocal() as db:
         busy = materials.Material(title="处理中", kind="text", segments=[{"t": None, "text": "x"}], status="preparing")

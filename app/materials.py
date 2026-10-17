@@ -304,10 +304,46 @@ def _expand(url: str) -> str:
         return r.geturl()
 
 
+BV_ID = re.compile(r"(BV[0-9A-Za-z]{10})")
+BILI_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
+
+
+def _bili_get(url: str, raw: bool = False):
+    import json
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read() if raw else json.load(r)
+
+
+def _download_bilibili(bvid: str, page: int) -> tuple[str, dict]:
+    """B 站：服务器（机房 IP）打开视频网页会被拦（412），但公开接口能用：查视频信息 → 取音频流 → 下载。"""
+    view = _bili_get(f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}")
+    if view.get("code") != 0:
+        raise ValueError(view.get("message") or "视频打不开")
+    d = view["data"]
+    pages = d.get("pages") or [{"cid": d["cid"], "duration": d["duration"], "part": ""}]
+    part = pages[min(max(page, 1), len(pages)) - 1]
+    if (part.get("duration") or 0) > MAX_LINK_MINUTES * 60:
+        raise ValueError(f"视频超过 {MAX_LINK_MINUTES} 分钟，先选其中一段")
+    play = _bili_get(f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={part['cid']}&fnval=16")
+    audios = ((play.get("data") or {}).get("dash") or {}).get("audio") or []
+    if not audios:
+        raise ValueError(play.get("message") or "没拿到音频（可能需要登录或是付费视频）")
+    best = max(audios, key=lambda a: a.get("bandwidth") or 0)
+    name = f"mat-{uuid.uuid4().hex}.m4a"
+    (config.UPLOAD_DIR / name).write_bytes(_bili_get(best.get("baseUrl") or best["base_url"], raw=True))
+    title = d["title"] + (f" · {part['part']}" if len(pages) > 1 and part.get("part") else "")
+    return name, {"title": title, "uploader": (d.get("owner") or {}).get("name") or "", "duration": part.get("duration")}
+
+
 def _download(url: str) -> tuple[str, dict]:
-    """下载视频的音频（不要画面）→ (UPLOAD_DIR 里的文件名, 视频信息)。"""
-    import yt_dlp
+    """下载视频的音频（不要画面）→ (UPLOAD_DIR 里的文件名, 视频信息)。B 站走公开接口，其他网站用 yt-dlp。"""
     url = _expand(url)
+    if "bilibili.com" in url and (bv := BV_ID.search(url)):
+        page = re.search(r"[?&]p=(\d+)", url)
+        return _download_bilibili(bv.group(1), int(page.group(1)) if page else 1)
+    import yt_dlp
     stem = f"mat-{uuid.uuid4().hex}"
     opts = {"format": "bestaudio[ext=m4a]/bestaudio", "outtmpl": str(config.UPLOAD_DIR / f"{stem}.%(ext)s"),
             "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True}

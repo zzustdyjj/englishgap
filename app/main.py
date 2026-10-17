@@ -68,6 +68,10 @@ async def require_password(request: Request, call_next):
     resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")  # 土星页嵌在自己的首页里；别的网站仍然嵌不了
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
+    # 页面和前端代码每次都先问一下服务器有没有新版（没变时只回 304，很快）。
+    # 不加的话手机 App 里的 WebView 会按自己的规则继续用旧缓存，部署了新版本也看不到
+    if path in ("/", "/login", "/listen") or path.startswith("/static/"):
+        resp.headers.setdefault("Cache-Control", "no-cache")
     return resp
 
 
