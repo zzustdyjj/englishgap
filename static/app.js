@@ -45,7 +45,7 @@ const convIcons = (c) => [c.has_image && "📷", c.has_audio && "🎙", c.has_ma
 // mode：voice 首页（Iris，说话）| chat 打字页。两边是同一个会话：今天的会话（凌晨 4 点为界，见 /api/today）
 // awake：Iris 醒着（点过她、还没结束或睡着）；captions：显示字幕（默认不显示，练听力）
 const state = { convId: null, mode: "voice", image: null, status: {}, sending: false, materialId: null,
-  title: null, day: null, awake: false, captions: false, organizing: false, reviewCard: null, reviewRevealed: false };
+  title: null, day: null, awake: false, captions: false, organizing: false };
 
 // ---------- 页面与侧边栏 ----------
 
@@ -931,10 +931,6 @@ async function sendVoice(wav) {
         heard.className = "";
         caption("you", ev.text);
         Iris.say(ev.text); // 你说的词像墨滴一样落进去
-        if (state.reviewCard && !state.reviewRevealed) { // 答过了：卡片展开
-          state.reviewRevealed = true;
-          renderReviewCard();
-        }
       } else if (ev.type === "correction") {
         heard.replaceChildren(...renderCorrected(ev.text, ev.correction));
         caption("you", ...renderCorrected(ev.text, ev.correction));
@@ -1183,8 +1179,6 @@ function unmuteMic() {
 
 function sleepIris() {
   state.awake = false;
-  state.reviewCard = null;
-  renderReviewCard();
   if (hf.on) hfStop();
   stopPlayback();
   voiceVisual();
@@ -1225,7 +1219,7 @@ function applyCaptions() {
   $("#vs-captions").classList.toggle("no-captions", !state.captions);
 }
 $("#home").addEventListener("click", (e) => {
-  if (e.target.closest(".home-controls, .sheet, #review-float, .home-top, .iris-hit, #home-composer, #plus-menu, .vs-reply.card"))
+  if (e.target.closest(".home-controls, .sheet, .home-top, .iris-hit, #home-composer, #plus-menu, .vs-reply.card, .vs-thumb"))
     return;
   homeTap(e);
 });
@@ -1349,7 +1343,7 @@ function dragEnd() {
   navGo();
 }
 $("#home").addEventListener("pointerdown", (e) => {
-  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet, #review-float")) return;
+  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet")) return;
   dragStart("home", e.clientX, e.clientY);
 });
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
@@ -1406,6 +1400,7 @@ function closeSaturn() {
 // 安卓的系统返回（从屏幕左右边缘往里划）：先收抽屉 / 关土星 / 回到 Iris；已经在 Iris 了就返回 false，App 退到后台（不关掉）
 window.irisBack = () => {
   const b = document.body.classList;
+  if (closeLightbox()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
   if (performance.now() - (nav.rightAt || 0) < 800) {
     nav.drag = null;
@@ -1458,10 +1453,6 @@ function newTurn() {
       h("div", { id: "vs-ai", class: "vs-line ai" }))));
   while (box.children.length > STREAM_TURNS) box.firstElementChild.remove();
   Iris.recall([]); // 开始聊了：漂着的旧 GAP 收起来，免得和对话叠在一起
-  if (state.reviewCard && state.reviewRevealed) { // 上一题答过了：复习卡收起来（下一题 Iris 会再浮出新的）
-    state.reviewCard = null;
-    renderReviewCard();
-  }
   state.turnGap = false;
   state.lastReply = "";
   state.lastMarkers = [];
@@ -1471,7 +1462,7 @@ function caption(who, ...nodes) {
   const box = $("#vs-captions");
   if (!$("#vs-ai")) newTurn();
   const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; // 往上翻着看的时候不拽回来
-  $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes);
+  $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== ""));
   if (stick) box.scrollTop = box.scrollHeight;
 }
 function captionAi(reply, markers = []) {
@@ -1479,7 +1470,7 @@ function captionAi(reply, markers = []) {
   state.lastMarkers = markers;
   const card = !!reply && (state.cardTurn || state.turnGap || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip"));
   $("#vs-card")?.classList.toggle("card", card);
-  caption("ai", ...(reply ? [card ? h("div", { class: "md" }, ...renderReply(reply)) : stripMarkdown(reply)] : []),
+  caption("ai", ...(reply ? [h("div", { class: "md" }, ...renderReply(reply))] : []),
     ...(card ? [clipRow(markers)] : []));
 }
 // 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
@@ -1504,6 +1495,31 @@ document.addEventListener("visibilitychange", async () => {
   if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
 });
 
+// 看大图：对话流和“今天”页里的截图点一下全屏看
+function openLightbox(src) {
+  closeLightbox();
+  const img = h("img", { src, alt: "截图" });
+  const box = h("div", { id: "lightbox", role: "dialog", "aria-label": "查看图片" }, img,
+    h("button", { id: "lightbox-close", type: "button", "aria-label": "关闭", onclick: closeLightbox }, "✕"));
+  box.addEventListener("click", (e) => {
+    if (e.target === img) box.classList.toggle("full"); // 适合屏幕 ↔ 放大拖着看
+    else closeLightbox();
+  });
+  document.body.append(box);
+}
+function closeLightbox() {
+  const box = $("#lightbox");
+  if (!box) return false;
+  box.remove();
+  return true;
+}
+document.addEventListener("click", (e) => {
+  const img = e.target.closest(".vs-thumb, .msg > img");
+  if (!img) return;
+  e.stopPropagation();
+  openLightbox(img.src);
+}, true);
+
 // 打开 app：把今天的对话铺回首页
 function renderStream(messages) {
   $("#vs-captions").replaceChildren();
@@ -1516,7 +1532,7 @@ function renderStream(messages) {
     if (m.role === "user") {
       const urls = m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : [];
       state.cardTurn = urls.length > 0;
-      caption("you", ...urls.map((u) => h("img", { class: "vs-thumb", src: u, alt: "截图" })),
+      caption("you", urls.length ? h("div", { class: "vs-thumbs" }, ...urls.map((u) => h("img", { class: "vs-thumb", src: u, alt: "截图" }))) : null,
         m.text ? h("span", {}, ...renderCorrected(m.text, m.correction)) : null);
     } else {
       (m.markers || []).filter((mk) => mk.kind === "gap").forEach(addGapChip);
@@ -1540,7 +1556,7 @@ new ResizeObserver(() => streamToBottom()).observe($("#vs-captions"));
 function captionYou(text, files = []) {
   newTurn();
   state.cardTurn = files.length > 0;
-  caption("you", ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" })),
+  caption("you", files.length ? h("div", { class: "vs-thumbs" }, ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" }))) : null,
     text ? h("span", {}, text) : null);
 }
 
@@ -1552,7 +1568,6 @@ $("#sleep-btn").addEventListener("click", () => state.awake && sleepIris());
 // Iris 回复里的暗号：[确认结束?]（你说先这样、晚安）说完话就睡；[复习:编号] 浮出卡片；[播放:编号] 播放原音
 function handleMarker(ev, turn) {
   if (ev.kind === "confirm_end") playbackIdle().then(() => turn === speech.turn && sleepIris());
-  else if (ev.kind === "review") showReviewCard(ev.gap_id);
   else if (ev.kind === "play") playGapAudio(ev.gap_id, turn);
   // 精听：放资料原声的一段（说完话再放）；[继续] 从停下的地方接着放
   else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
@@ -1589,29 +1604,6 @@ async function openGapChip(mk) {
   const hit = gaps.find((g) => g.unit.toLowerCase() === key) || gaps.find((g) => g.unit.toLowerCase().includes(key));
   if (hit) return openGapDetail(hit.unit);
   toast(`已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
-}
-
-async function showReviewCard(id) {
-  const card = await api(`/api/gaps/${id}/card`).catch(() => null);
-  if (!card) return;
-  state.reviewCard = card;
-  state.reviewRevealed = false;
-  renderReviewCard();
-}
-
-// 答之前只露类别和线索，答完展开；点一下打开 GAP 详情
-function renderReviewCard() {
-  const c = state.reviewCard;
-  const box = $("#review-float");
-  if (!c) return box.classList.add("hidden");
-  const open = state.reviewRevealed;
-  box.replaceChildren(h("button", { class: "rc", type: "button", title: "打开详情", onclick: () => openGapDetail(c.unit) },
-    h("div", { class: "rc-tag" }, `${c.category} · ${c.label}`),
-    h("div", { class: "rc-clue" }, c.clue),
-    open && h("div", { class: "rc-answer" }, c.unit + (c.sense ? `（${c.sense}）` : "")),
-    open && c.answer && h("div", { class: "rc-note" }, c.answer),
-    open && c.my_words && h("div", { class: "rc-note" }, `当时你说：${c.my_words}`)));
-  box.classList.remove("hidden");
 }
 
 async function playGapAudio(id, turn) {

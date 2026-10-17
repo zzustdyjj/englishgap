@@ -376,17 +376,28 @@ body.on-home #main { display: none; }
                mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 calc(100% - 14px), transparent 100%); }
 .vs-turn { pointer-events: auto; }
 #vs-captions, #vs-captions * { touch-action: pan-y; }
-.vs-line { text-shadow: 0 0 14px var(--iris-bg), 0 0 4px var(--iris-bg); }
 #vs-captions::-webkit-scrollbar { display: none; }
-.vs-turn { display: flex; flex-direction: column; gap: 10px; }
+.vs-turn { display: flex; flex-direction: column; gap: 8px; }
 .vs-turn:first-child { margin-top: auto; }
 .vs-turn:has(> .vs-line.you:empty):has(.vs-line.ai:empty) { display: none; }
 #vs-captions.no-captions .vs-reply:not(.card) { display: none; }
-.vs-line { white-space: pre-wrap; text-wrap: balance; }
-.vs-line.ai { font-family: "Instrument Serif", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif; font-size: 21px; line-height: 1.42; color: var(--iris-fg);
-  letter-spacing: .005em; text-wrap: pretty; }
-/* 你说的：靠右、小一号、淡一点；Iris 说的：靠左、衬线大字 */
-.vs-line.you { color: var(--iris-muted); font-size: 14px; line-height: 1.5; align-self: flex-end; max-width: 82%; text-align: right; }
+/* 聊天气泡：只有一种字体、一种字号。你的在右边（带一点主色），Iris 的在左边（毛玻璃）；
+   回答了学习点的，Iris 的气泡顶上多一行小标题（类别 · 词 · ✓ 已记） */
+.vs-line { font: 15.5px/1.6 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  color: var(--iris-fg); text-wrap: pretty; overflow-wrap: anywhere; }
+.vs-line.you { white-space: pre-wrap; }
+.vs-line.you:not(:empty) { align-self: flex-end; max-width: 82%; padding: 9px 14px; border-radius: 18px 18px 6px 18px;
+  background: color-mix(in srgb, var(--iris-c2) 16%, var(--iris-chip)); }
+.vs-reply { align-self: flex-start; max-width: 90%; min-width: 0; }
+.vs-reply:has(.vs-line.ai:not(:empty)) { padding: 10px 14px; border-radius: 18px 18px 18px 6px;
+  background: var(--iris-card); border: 1px solid var(--iris-line);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+.vs-reply.card { width: 90%; }
+.vs-line.ai .md > :first-child { margin-top: 0; }
+.vs-line.ai .md > :last-child { margin-bottom: 0; }
+.vs-line.ai .md p { margin: 0 0 8px; }
+.vs-line.ai .md ul, .vs-line.ai .md ol { margin: 4px 0 8px; padding-left: 1.25em; }
+.vs-line.ai .md li { margin: 2px 0; }
 .vs-line .fix-error del { color: #ff9a8f; }
 .vs-line .fix-error ins { color: var(--iris-err); text-decoration: none; }
 .home-controls { position: absolute; left: 0; right: 0; bottom: calc(22px + var(--sab));
@@ -430,15 +441,6 @@ body[data-iris="thinking"] .mic-ring { opacity: .8; animation: ring-spin 1.2s li
 .sheet-row { display: flex; gap: 8px; }
 .sheet-row button { flex: 1; min-height: 44px; border-radius: 12px; border: 1px solid var(--iris-line); background: transparent; color: var(--iris-fg); }
 .sheet-row button.primary { background: var(--iris-c2); border-color: var(--iris-c2); color: #1a0d0b; font-weight: 600; }
-/* 专门复习时浮出的卡片：答之前只有线索 */
-#review-float { position: absolute; top: calc(56px + var(--sat)); left: 50%; transform: translateX(-50%);
-                width: min(360px, calc(100% - 32px)); z-index: 3; }
-.rc { width: 100%; text-align: left; background: var(--iris-card); border: 1px solid var(--iris-line); color: var(--iris-fg);
-      border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; backdrop-filter: blur(6px); }
-.rc-tag { font-size: 12px; color: var(--iris-muted); letter-spacing: .06em; }
-.rc-clue { font-size: 15px; }
-.rc-answer { font-family: "Instrument Serif", Georgia, serif; font-size: 20px; color: var(--iris-c2); }
-.rc-note { font-size: 13px; color: var(--iris-muted); }
 @media (prefers-reduced-motion: reduce) { .home-controls { transition: none; } }
 
 .brand { display: inline-flex; align-items: center; gap: 8px; }
@@ -546,7 +548,7 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
 /* Iris 当场标出的学习点：“已记”小标签 */
 .gap-chips { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .gap-chips:empty { display: none; }
-.vs-reply .gap-chips { margin: -2px 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--iris-line); }
+.vs-reply .gap-chips { margin: 0 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--iris-line); }
 .gap-chip { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;
   cursor: pointer; text-align: left; color: var(--iris-fg); font: 15px/1.4 system-ui, sans-serif; }
 .gap-chip .gc-cat { font-size: 11px; letter-spacing: .12em; color: var(--iris-c2); flex: none; }
@@ -601,15 +603,10 @@ details.extra summary::-webkit-details-marker { display: none; }
 .hc-btn:focus-visible, #hc-close:focus-visible, #plus-menu button:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; }
 body.composing #vs-captions { bottom: max(calc(250px + var(--sab)), calc(var(--kb, 0px) + 170px)); } /* 输入法弹出时（--kb，安卓壳给）跟着抬上去 */
 
-/* 回答：长了（或问的是截图）变成能滚动的卡片 */
-.vs-reply.card { text-align: left; padding: 14px 16px 12px; border-radius: 18px;
-  background: var(--iris-card); border: 1px solid var(--iris-line); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .22); }
-.vs-reply.card .vs-line { text-shadow: none; }
-.vs-reply.card .vs-line.ai { font-family: system-ui, sans-serif; font-size: 15px; line-height: 1.7; letter-spacing: 0; }
-.vs-reply.card .vs-line.ai .md p { margin: 0 0 8px; }
-.vs-line.you { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
-.vs-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--iris-line); }
+/* 截图：在你的气泡里，点一下看大图 */
+.vs-line.you .vs-thumbs { display: flex; gap: 6px; margin-bottom: 6px; }
+.vs-line.you .vs-thumbs:only-child { margin-bottom: 0; }
+.vs-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; cursor: zoom-in; display: block; }
 
 /* 精听的视频窗（B 站自己的播放器） */
 .lp-player { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; }
@@ -622,3 +619,12 @@ body.composing #vs-captions { bottom: max(calc(250px + var(--sab)), calc(var(--k
 /* 今天：只读记录，学习都在首页 */
 #page-chat #composer { display: none; }
 #page-chat #messages { padding-bottom: 40px; }
+
+/* 看大图：点一下在“适合屏幕”和“原图大小（可拖着看）”之间切换，点空白或 ✕ 关掉 */
+#lightbox { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .92); display: flex; align-items: center;
+  justify-content: center; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+#lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+#lightbox.full { align-items: flex-start; justify-content: flex-start; }
+#lightbox.full img { max-width: none; max-height: none; width: 200%; cursor: zoom-out; }
+#lightbox-close { position: fixed; top: calc(12px + var(--sat)); right: 12px; width: 40px; height: 40px; border-radius: 50%;
+  border: 0; background: rgba(255, 255, 255, .14); color: #fff; font-size: 20px; z-index: 101; }
