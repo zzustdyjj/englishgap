@@ -12,6 +12,8 @@
 
 from datetime import datetime, timedelta
 
+from .daily import day_key
+
 TARGET_R = 0.9  # 回忆概率降到这里就该复习
 INIT_STABILITY = {"practiced": 4.0, "asked": 2.0, "weak": 1.0}
 GAIN = {"spontaneous": 3.5, "pass": 2.5, "hinted": 1.3}
@@ -103,14 +105,14 @@ def event(gap, kind: str, now: datetime | None = None):
         gap.step = 0
     else:
         gain = 1 + (GAIN[kind] - 1) * (1.25 - 0.05 * d)  # 越难涨得越慢
-        if gap.last_reviewed_at and gap.last_reviewed_at.date() == now.date():
+        if gap.last_reviewed_at and day_key(gap.last_reviewed_at) == day_key(now):
             gain = 1 + (gain - 1) * SAME_DAY_GAIN
         s *= gain
         d = max(1.0, d - 0.3) if kind in ("spontaneous", "pass") else min(10.0, d + 0.2)
         gap.streak += 1
         gap.step += 1
         if kind == "spontaneous":
-            gap.used_days = sorted(set(gap.used_days or []) | {now.date().isoformat()})
+            gap.used_days = sorted(set(gap.used_days or []) | {day_key(now)})
     gap.stability, gap.difficulty = round(s, 3), round(d, 2)
     gap.last_recall_at = now
     gap.last_reviewed_at = now
@@ -135,7 +137,7 @@ def pick(gaps, now: datetime | None = None, limit: int = 10) -> list:
     """专门复习挑哪些：到期的里面最快遗忘的优先（犯过多次、主动问过的加权），不同类别穿插，当天复习过的不再问。"""
     now = now or datetime.now()
     due = [g for g in gaps if is_due(g, now)
-           and not (g.last_reviewed_at and g.last_reviewed_at.date() == now.date())]
+           and not (g.last_reviewed_at and day_key(g.last_reviewed_at) == day_key(now))]
     due.sort(key=lambda g: (-_urgency(g, now), g.id))
     by_cat: dict[str, list] = {}
     for g in due:

@@ -319,7 +319,7 @@ def test_only_words_keep_sense_in_key():
 
 from datetime import date, datetime, timedelta  # noqa: E402
 
-from app import schedule  # noqa: E402
+from app import daily, schedule  # noqa: E402
 
 
 class _G:
@@ -365,6 +365,20 @@ def test_stability_grows_by_recall_quality():
     before = g.stability
     schedule.event(g, "pass", now=day1 + timedelta(hours=2))
     assert before < g.stability < before * 1.4
+
+
+def test_day_starts_at_4am_for_reviews():
+    """半夜 1 点算前一天：晚上 11 点复习过，1 点再想起来还是“同一天”，只涨一点点。"""
+    night = (datetime.now() + timedelta(days=3)).replace(hour=23, minute=0, second=0, microsecond=0)
+    g = _G(encounters=[_E()])
+    schedule.reset(g)
+    schedule.event(g, "spontaneous", now=night)
+    before = g.stability
+    schedule.event(g, "pass", now=night + timedelta(hours=2))
+    assert before < g.stability < before * 1.4
+    assert g.used_days == [night.date().isoformat()]
+    g.due_at = night  # 已到期，但当天（4 点前）复习过的不再挑
+    assert schedule.pick([g], now=night + timedelta(hours=3)) == []
 
 
 def test_solved_after_using_it_on_two_days_or_long_stability():
@@ -1711,7 +1725,7 @@ def test_chat_review_pass_used_fail_echo_and_undo(monkeypatch):
     with SessionLocal() as db:
         gp, gu, gf = db.get(Gap, p), db.get(Gap, u), db.get(Gap, f)
         assert gp.step == 1 and gp.due_at > datetime.now() and gp.review_count == counts[p] + 1
-        assert gp.used_days == [date.today().isoformat()]  # 自己用对了：记下这一天
+        assert gp.used_days == [daily.day_key()]  # 自己用对了：记下这一天
         assert gu.review_count == counts[u] + 1 and gu.stability > 2.0  # 没到期也算：自己用对是最强的证据
         assert gf.streak == 0 and gf.lapses == 1 and gf.due_at < datetime.now() + timedelta(days=1)
         attempts = db.scalars(select(ReviewAttempt).where(ReviewAttempt.conversation_id == cid)).all()
