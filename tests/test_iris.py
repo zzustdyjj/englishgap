@@ -505,3 +505,22 @@ def test_voice_question_can_carry_screenshots(monkeypatch):
     done = next(e for e in ev if e["type"] == "done")
     assert len(done["user"]["image_urls"]) == 2
     assert sum(1 for p in seen["last"] if p.get("type") == "image_url") == 2
+
+
+def test_listen_window_markers():
+    assert markers.parse("好，先收起来，待会儿接着听。[收起视频]") == [{"kind": "listen_mini"}]
+    assert markers.parse("好，打开了。[打开视频:12]") == [{"kind": "listen_open", "material_id": 12}]
+    assert markers.parse("[打开视频]") == [{"kind": "listen_open", "material_id": None}]
+    assert markers.strip("先收起来 [收起视频]") == "先收起来"
+
+
+def test_listen_fixup_adds_missing_markers_and_words():
+    from app.main import _listen_fixup
+    # 说了“先收起来”，Iris 忘了写暗号：补上
+    assert _listen_fixup("先收起来，我问个别的", "好，先收起来。你想问什么？", ("open", 1)).endswith("[收起视频]")
+    # 视频窗没开着：不补
+    assert "[收起视频]" not in _listen_fixup("先收起来", "好。", None)
+    # 只写了暗号：补一句话
+    assert markers.strip(_listen_fixup("接着听吧", "[打开视频:1]", ("mini", 1))) == "好，接着听。"
+    # 正常的回复不动
+    assert _listen_fixup("this 怎么读", "读 /ðɪs/。", ("open", 1)) == "读 /ðɪs/。"

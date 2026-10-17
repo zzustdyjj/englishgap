@@ -25,7 +25,7 @@ from . import (auth, clips, config, correct, daily, extract, llm, manage, marker
 from .db import SessionLocal, get_db, init_db
 from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
                      TemplateVersion, Unit)
-from .prompts import (WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
+from .prompts import (VIDEOS_RULES, WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
                       LISTEN_MATERIAL_RULES)
 
@@ -575,6 +575,7 @@ def send_message_stream(
     audio: UploadFile | None = File(None),
     check: bool = Form(True),  # 点改正自动发出的追问不用再纠错
     pos: float | None = Form(None),  # 精听时进度条停在哪（秒）
+    listen: str | None = Form(None),  # 视频窗：open:资料号 展开 | mini:资料号 收起成细条 | 不发 = 关了
     db: Session = Depends(get_db),
 ):
     """发一条消息（文字、截图、语音输入可以一起发），回复边生成边返回（Server-Sent Events）。
@@ -586,7 +587,8 @@ def send_message_stream(
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
     user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
     db.commit()
-    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos)
+    listen_now = _listen_state(listen, pos)
+    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos, listen=listen_now)
     user_out, user_id, typed = message_out(user_msg), user_msg.id, user_msg.text
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL) if audio_path else None
     model = config.VOICE_MODEL if audio_path else None
@@ -659,6 +661,8 @@ def send_message_stream(
                         _set_title(conv2, user.text)
                     if fixed and fixed[0] == user.text:
                         user.correction = fixed[1]
+                    if finished:
+                        reply = _listen_fixup(user.text, reply, listen_now)
                     ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply)
                     s.add(ai_msg)
                     s.commit()
@@ -742,6 +746,46 @@ def today_welcome(db: Session = Depends(get_db)):
 
 
 LISTEN_WINDOW = 60  # 精听：停下位置前后各给多少秒的原文
+RECENT_VIDEO_DAYS = 7  # Iris 能帮你重新打开最近几天精听过的视频
+
+
+def _listen_state(raw: str | None, pos: float | None) -> tuple[str, int | None] | None:
+    """前端的视频窗：("open", 资料号) 展开着 | ("mini", 资料号) 收起成细条 | None 关了。
+    老版本前端只发 pos：有 pos 就当展开着（资料号按最近附上的那份）。"""
+    if raw:
+        mode, _, mid = raw.partition(":")
+        if mode in ("open", "mini") and mid.isdigit():
+            return mode, int(mid)
+    return ("open", None) if pos is not None else None
+
+
+COLLAPSE_INTENT = re.compile(r"先收起|收起来|收一下|待会儿?再听|先不听|先聊(点)?别的|先关(一下)?视频")
+LISTEN_MARKERS = {"listen_mini", "listen_open", "close_listen", "resume"}
+
+
+def _listen_fixup(user_text: str, reply: str, listen: tuple[str, int | None] | None) -> str:
+    """Iris 偶尔说了“好，先收起来”却没写 [收起视频]，或者只写了暗号一句话没说：按用户的话补上。"""
+    kinds = {m["kind"] for m in markers.parse(reply)}
+    if (listen and listen[0] == "open" and COLLAPSE_INTENT.search(user_text or "")
+            and not kinds & {"listen_mini", "close_listen"}):
+        reply = f"{reply.rstrip()} [收起视频]"
+        kinds.add("listen_mini")
+    if not markers.strip(reply) and kinds & LISTEN_MARKERS:
+        say = "好，接着听。" if kinds & {"resume", "listen_open"} else "好。"
+        reply = f"{say} {reply}"
+    return reply
+
+
+def _videos_block(db: Session, mini_id: int | None) -> str:
+    """最近 7 天精听过的视频：Iris 据此帮你打开、接着听。"""
+    since = datetime.now() - timedelta(days=RECENT_VIDEO_DAYS)
+    mats = db.scalars(select(Material).where(Material.listen.is_not(None), Material.created_at >= since)
+                      .order_by(Material.created_at.desc()).limit(12)).all()
+    if not mats:
+        return ""
+    lines = "\n".join(f"- 编号 {m.id}《{m.title}》（{m.created_at.month}月{m.created_at.day}日）"
+                      + ("（今天在听，现在收起着）" if m.id == mini_id else "") for m in mats)
+    return VIDEOS_RULES.format(lines=lines)
 
 
 def _listen_block(m: Material, pos: float | None) -> str:
@@ -773,16 +817,24 @@ def _listen_block(m: Material, pos: float | None) -> str:
     return "".join(out)
 
 
-def _materials_context(conv: Conversation, listen_pos: float | None = None) -> str:
+def _materials_context(conv: Conversation, listen_pos: float | None = None,
+                       listen: tuple[str, int | None] | None = None) -> str:
     """对话挂着的资料：最近附上的那份给备课笔记和原文全文，更早的只给备课笔记（省费用）。
-    最近附上的是精听资料时，只给停下位置附近的原文和词级时间（30 分钟的全文太长，也用不上）。"""
+    视频窗展开着（在精听）：只给那份视频停下位置附近的原文和词级时间（30 分钟的全文太长，也用不上）。
+    收起着、关了：精听视频不放原文，只告诉 Iris 最近听过哪些（他想接着听、回顾时她能打开）。"""
     db = object_session(conv)
-    mats = materials.conversation_materials(db, conv) if db is not None else []
-    if not mats:
+    if db is None:
         return ""
-    last = next((x for x in reversed(conv.messages) if x.role == "material"), None)
-    if last is not None and last.material_mode == "listen" and mats[-1].listen:
-        return _listen_block(mats[-1], listen_pos)
+    mats = materials.conversation_materials(db, conv)
+    if listen and listen[0] == "open":
+        m = db.get(Material, listen[1]) if listen[1] else next((x for x in reversed(mats) if x.listen), None)
+        if m is not None and m.listen:
+            return _listen_block(m, listen_pos)
+    videos = _videos_block(db, listen[1] if listen and listen[0] == "mini" else None)
+    last = next((x for x in reversed(conv.messages) if x.role == "material" and x.material_mode != "listen"), None)
+    mats = [m for m in mats if not m.listen]
+    if not mats:
+        return videos
     out = [MATERIAL_DISCUSS_RULES if last is not None and last.material_mode == "discuss" else MATERIAL_CHAT_RULES]
     for m in mats:
         latest = m is mats[-1]
@@ -792,7 +844,7 @@ def _materials_context(conv: Conversation, listen_pos: float | None = None) -> s
         if latest:
             text = materials.full_text(m) if m.segments else "（还在转写，暂时没有原文）"
             out.append(f"\n原文：\n{text}")
-    return "".join(out)
+    return "".join(out) + videos
 
 
 REVIEW_INTENT = re.compile(r"考考我|复习|测测我|quiz me|test me|review", re.I)
@@ -839,14 +891,14 @@ def _opener_turn(attached: list[str]) -> dict:
 
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
                   live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
-                  current_images: list[str] | None = None) -> list[dict]:
+                  current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
     db = object_session(conv)
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
-              + _materials_context(conv, listen_pos)
+              + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
               + (weave.rules(weave.targets(db, conv)) if db is not None else "")  # 话题自然经过时顺带复习
               + (_drill_block(db, conv) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
@@ -1057,14 +1109,17 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
 
 @app.post("/api/conversations/{conv_id}/voice/stream")
 def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | None = Form(None),
-                      images: list[UploadFile] | None = File(None), db: Session = Depends(get_db)):
+                      listen: str | None = Form(None), images: list[UploadFile] | None = File(None),
+                      db: Session = Depends(get_db)):
     """一轮语音对话（流式）。三件事同时进行：转写原话、生成回复并按句切开、逐句流式合成语音。
     事件：transcript（原话）、sentence（回复的一句）、pcm（一小段语音，24kHz 单声道 16 位，base64）、
     audio_fail（这一句合成失败）、done（保存好的两条消息）；出错时为 error。"""
     conv = _get_conv(db, conv_id)
     image_paths = _save_images(images or [])  # 通话中挂上的截图（跟这句话一起问）
     audio_path = _save_wav(audio)
-    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos, current_images=image_paths)
+    listen_now = _listen_state(listen, pos)
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos, current_images=image_paths,
+                            listen=listen_now)
     context = _last_ai_text(conv)
     out: queue.Queue = queue.Queue()  # 各线程产生的事件，按到达顺序发给前端
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
@@ -1129,6 +1184,12 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                 yield _sse({"type": "error", "detail": rest[0]})
                 return
 
+        fixed_reply = _listen_fixup(transcript, reply, listen_now)
+        if fixed_reply != reply:  # 补上的暗号也告诉前端（语音的暗号是边说边发的）
+            new = markers.parse(fixed_reply)[len(markers.parse(reply)):]
+            for mk in new:
+                yield _sse({"type": "marker", **mk})
+            reply = fixed_reply
         with SessionLocal() as s:
             user_msg = Message(conversation_id=conv_id, role="user", text=transcript, audio_path=audio_path, correction=fix,
                                image_path=image_paths[0] if image_paths else None, more_images=image_paths[1:] or None)

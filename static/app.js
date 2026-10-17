@@ -919,6 +919,7 @@ async function sendVoice(wav) {
   form.append("audio", wav, "speech.wav");
   refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
+  if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
   let reply = "";
   let failed = false;
   try {
@@ -1237,7 +1238,8 @@ function navTarget() {
   if (b.contains("drawer-open") && b.contains("on-home") && !isWide()) return drawerW();
   return 0;
 }
-const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer") };
+const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer"),
+  backdrop: $("#drawer-backdrop") };
 function navApply() {
   const x = nav.x, W = innerWidth, dw = drawerW();
   if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
@@ -1247,13 +1249,16 @@ function navApply() {
     return;
   }
   // 只写 transform / opacity：合成器直接挪图层，不用重新排版
-  navEls.home.style.transform = x ? `translate3d(${x}px,0,0)` : "";
-  navEls.stage.style.transform = x ? `translate3d(${-x}px,0,0)` : ""; // 雾不跟着前景走，在里面自己挪三成
+  const hx = Math.min(0, x); // 只有去土星时首页才跟着走；拉功能栏时首页不动，功能栏盖上来
+  navEls.home.style.transform = hx ? `translate3d(${hx}px,0,0)` : "";
+  navEls.stage.style.transform = hx ? `translate3d(${-hx}px,0,0)` : ""; // 雾不跟着前景走，在里面自己挪三成
+  navEls.backdrop.style.display = x > 0 ? "block" : "";
+  navEls.backdrop.style.opacity = x > 0 ? Math.min(1, x / dw).toFixed(3) : "";
   navEls.saturn.style.transform = `translate3d(${W + x}px,0,0)`;
   navEls.drawer.style.transform = document.body.classList.contains("on-home")
     ? `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` : "";
-  navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0.22 * Math.min(1, x / dw)).toFixed(3);
-  Iris.pan(x * 0.3);
+  navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3);
+  Iris.pan(hx * 0.3);
   if (x < 0) saturnShow();
   // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
   const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag);
@@ -1550,6 +1555,8 @@ function handleMarker(ev, turn) {
   else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
   else if (ev.kind === "resume") enqueueSpeech({ resume: true }, turn);
   else if (ev.kind === "close_listen") enqueueSpeech({ closeListen: true }, turn); // 听完了：回顾完收起进度条
+  else if (ev.kind === "listen_mini") Listen.collapse(); // 先不听了：缩成一条
+  else if (ev.kind === "listen_open") Listen.reopen(ev.material_id); // 接着听 / 打开以前听过的
   else if (ev.kind === "gap") addGapChip(ev);
 }
 
@@ -1756,7 +1763,12 @@ function renderRefs() {
   $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
   updateBar();
 }
-const autoGrow = () => { const t = $("#hc-input"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 140)}px`; };
+// 跟着内容长高（最多 140px）；空了就回到一行高
+const autoGrow = () => {
+  const t = $("#hc-input");
+  t.style.height = "auto";
+  if (t.value) t.style.height = `${Math.min(t.scrollHeight, 140)}px`;
+};
 $("#hc-input").addEventListener("input", () => { autoGrow(); if (!$("#hc-input").value) hc.dictated = false; updateBar(); });
 $("#hc-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); homeSend(); }
@@ -2647,6 +2659,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
   if (audio) form.append("audio", audio, "speech.wav");
   if (!check) form.append("check", "false");
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
+  if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
   let reply = "";
   try {
     const res = await fetch(`/api/conversations/${convId}/messages/stream`, { method: "POST", body: form });

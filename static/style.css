@@ -528,6 +528,15 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
   background: var(--iris-card); color: var(--iris-fg); border: 1px solid var(--iris-line);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); touch-action: pan-y; }
 #listen-panel.hidden { display: none; }
+/* 收起：缩成顶部一条——▶ 标题 · 听到哪 ✕，点一下展开接着听 */
+#listen-panel.mini { padding: 6px 8px 6px 6px; border-radius: 999px; }
+#listen-panel.mini #lp-player, #listen-panel.mini #lp-wait, #listen-panel.mini #lp-body,
+#listen-panel.mini #lp-sync, #listen-panel.mini #lp-fold, #listen-panel.mini #lp-min { display: none; }
+#listen-panel:not(.mini) #lp-go, #listen-panel:not(.mini) #lp-mini-time { display: none; }
+#listen-panel.mini #lp-title { cursor: pointer; }
+#lp-go { width: 32px; height: 32px; border-radius: 50%; background: var(--iris-c2); color: #1a0d0b; opacity: 1; font-size: 12px; padding: 0; }
+/* 视频窗在首页上方时，对话流的顶边退到它下面 */
+#home.with-listen #vs-captions { top: calc(var(--lp-bottom, 120px) + 8px); }
 @media (min-width: 900px) { body:not(.drawer-collapsed) #listen-panel { left: calc(50% + var(--drawer-w) / 2); } }
 .lp-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .lp-head strong { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

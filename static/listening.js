@@ -8,18 +8,22 @@
 const Listen = (() => {
   const audio = new Audio();  // 资料本身：停下的位置就是"卡住的地方"
   audio.preload = "auto";
-  const st = { id: null, data: null, rate: 1, poll: null, link: "" };
+  const st = { id: null, data: null, rate: 1, poll: null, link: "", mini: false, lastId: null };
   const VIDEO = /https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be)\/\S+/i;
   const closedKey = (id) => `listenClosed:${id}`;
+  const posKey = (id) => `listenPos:${id}`; // 听到哪了：收起、关掉 App 再回来，从这里接着听
   const fmt = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
   const el = (id) => document.getElementById(id);
 
   // ---------- 面板 ----------
   const panel = h("section", { id: "listen-panel", class: "hidden", "aria-label": "精听" },
     h("div", { class: "lp-head" },
+      h("button", { id: "lp-go", type: "button", "aria-label": "展开接着听" }, "▶"),
       h("strong", { id: "lp-title" }, "精听"),
+      h("span", { id: "lp-mini-time", class: "lp-time" }),
       h("button", { id: "lp-sync", type: "button", hidden: "" }, "画面跟到这句"),
       h("button", { id: "lp-fold", type: "button", "aria-label": "收起或展开视频" }, "视频 ▾"),
+      h("button", { id: "lp-min", type: "button", "aria-label": "收起成一条" }, "▴"),
       h("button", { id: "lp-close", type: "button", "aria-label": "关掉精听" }, "✕")),
     h("div", { id: "lp-player", class: "lp-player", hidden: "" }),
     h("div", { id: "lp-wait", class: "lp-wait" }),
@@ -36,7 +40,12 @@ const Listen = (() => {
         h("button", { id: "lp-next", type: "button" }, "下一句"),
         h("button", { id: "lp-speed", type: "button" }, "1×"),
         h("button", { id: "lp-stuck", type: "button", class: "lp-stuck" }, "卡住了"))));
-  document.body.append(panel);
+  document.getElementById("home").append(panel);
+  // 视频窗多高（展开 / 收成一条 / 折叠视频），首页对话流的顶边就退到它下面
+  new ResizeObserver(() => {
+    const home = document.getElementById("home");
+    if (panel.offsetHeight) home.style.setProperty("--lp-bottom", `${Math.round(panel.offsetTop + panel.offsetHeight)}px`);
+  }).observe(panel);
 
   // B 站、YouTube 自己的嵌入播放器。at：从第几秒开始放（"画面跟到这句"），不给就停在开头不自动放
   function embedUrl(link, at = null) {
@@ -119,6 +128,8 @@ const Listen = (() => {
     el("lp-played").style.width = `${p}%`;
     el("lp-knob").style.left = `${p}%`;
     el("lp-time").textContent = `${fmt(t)} / ${fmt(st.data.duration)}`;
+    el("lp-mini-time").textContent = fmt(t);
+    savePos(t);
     const k = sentenceAt(t);
     el("lp-where").textContent = `第 ${st.data.sentences[k]?.i ?? 1} / ${st.data.sentences.length} 句`;
     if (Math.abs(t - lastZoom) > 0.4) { lastZoom = t; paintZoom(t); }
@@ -126,6 +137,14 @@ const Listen = (() => {
   audio.addEventListener("timeupdate", tick);
   audio.addEventListener("play", () => { el("lp-play").textContent = "❚❚"; el("lp-play").setAttribute("aria-label", "暂停"); });
   audio.addEventListener("pause", () => { el("lp-play").textContent = "▶"; el("lp-play").setAttribute("aria-label", "播放"); });
+
+  let savedAt = 0;
+  function savePos(t, now = false) {
+    if (!st.id || (!now && Date.now() - savedAt < 4000)) return;
+    savedAt = Date.now();
+    try { localStorage.setItem(posKey(st.id), String(Math.round(t * 10) / 10)); } catch {}
+  }
+  audio.addEventListener("pause", () => savePos(audio.currentTime, true));
 
   function seek(t, play = false) {
     audio.currentTime = Math.max(0, Math.min(t, st.data?.duration || t));
@@ -188,15 +207,17 @@ const Listen = (() => {
   panel.addEventListener("click", (e) => e.stopPropagation());        // 也不算双击唤醒 / 睡觉
   el("lp-close").addEventListener("click", () => close(true));
 
-  // ---------- 打开 / 关闭 ----------
-  // 只在首页显示（今天页是只读记录）
+  // ---------- 打开 / 收起 / 关闭 ----------
+  // 只在首页显示（今天页是只读记录）。收起（mini）：缩成顶部一条，标题 + 听到哪，点一下展开接着听
   function place() {
     const visible = !!st.id && currentPage === "home";
     panel.classList.toggle("hidden", !visible);
-    document.body.classList.toggle("listening", visible);
+    panel.classList.toggle("mini", st.mini);
+    document.body.classList.toggle("listening", visible && !st.mini);
+    document.getElementById("home").classList.toggle("with-listen", visible);
   }
 
-  async function open(id, { quiet = false } = {}) {
+  async function open(id, { quiet = false, mini = false } = {}) {
     if (st.id !== id) {
       audio.pause();
       st.id = id;
@@ -204,10 +225,35 @@ const Listen = (() => {
       st.link = "";
       lastZoom = -1;
     }
+    st.lastId = id;
+    st.mini = mini;
     try { localStorage.removeItem(closedKey(id)); } catch {}
     place();
     await load(quiet);
   }
+  // 先不听了：缩成一条，停下，进度留着
+  function collapse() {
+    if (!st.id) return;
+    audio.pause();
+    st.mini = true;
+    place();
+  }
+  function expand(play = false) {
+    if (!st.id) return;
+    st.mini = false;
+    place();
+    if (play && st.data) start();
+  }
+  // Iris 说“打开视频”：给了编号就开那一份；没给就展开收起着的，或者今天最近听的那个
+  async function reopen(id = null) {
+    id = id || st.id || st.lastId;
+    if (!id) return toast("没找到要打开的视频", 2500);
+    if (id === st.id) return expand();
+    await open(id);
+  }
+  el("lp-min").addEventListener("click", collapse);
+  el("lp-go").addEventListener("click", () => expand(true));
+  el("lp-title").addEventListener("click", () => st.mini && expand());
 
   async function load(quiet) {
     clearTimeout(st.poll);
@@ -241,6 +287,9 @@ const Listen = (() => {
     if (!st.data) {
       st.data = await api(`/api/materials/${id}/listen`);
       audio.src = st.data.audio_url;
+      let at = 0;
+      try { at = Number(localStorage.getItem(posKey(id))) || 0; } catch {}
+      if (at > 0) audio.currentTime = Math.min(at, st.data.duration - 1); // 上次听到哪
       el("lp-wait").hidden = true;
       el("lp-body").hidden = false;
       el("lp-sync").hidden = el("lp-fold").hidden;  // 有视频窗时才有"画面跟到这句"
@@ -256,18 +305,20 @@ const Listen = (() => {
     st.id = null;
     st.data = null;
     st.link = "";
+    st.mini = false;
     el("lp-player").replaceChildren();  // 视频也停掉
     place();
   }
 
-  // 打开 app 时：今天最近附上的资料是精听、而且没被关掉，就把进度条接上
+  // 打开 app 时：今天最近附上的精听没听完（没点 ✕、没说听完了），就收成一条细条提醒你，点一下接着听
   function restore(conv) {
-    const last = [...(conv.messages || [])].reverse().find((m) => m.role === "material");
+    const last = [...(conv.messages || [])].reverse().find((m) => m.role === "material" && m.material?.mode === "listen");
     const mat = last?.material;
-    if (!mat?.id || mat.mode !== "listen") return;
+    if (!mat?.id) return;
+    st.lastId = mat.id;
     let closed = false;
     try { closed = localStorage.getItem(closedKey(mat.id)) === "1"; } catch {}
-    if (!closed) open(mat.id, { quiet: true });
+    if (!closed && st.id !== mat.id) open(mat.id, { quiet: true, mini: true });
   }
 
   // 贴了视频链接：建一份精听资料，附到今天的对话里，视频窗和进度条先浮出来
@@ -286,11 +337,13 @@ const Listen = (() => {
   }
 
   return {
-    open, close, restore, fromText, place,
-    active: () => !!st.data,
+    open, close, restore, fromText, place, collapse, expand, reopen,
+    active: () => !!st.data && !st.mini,
     id: () => st.id,
-    // 发给 Iris 的播放位置：只有进度条在用时才发
-    pos: () => (st.data ? audio.currentTime : null),
+    // 发给 Iris 的播放位置：只有进度条展开着在用时才发
+    pos: () => (st.data && !st.mini ? audio.currentTime : null),
+    // 视频窗的状态：open:资料号 展开 | mini:资料号 收起成细条 | null 关了
+    state: () => (st.id ? `${st.mini ? "mini" : "open"}:${st.id}` : null),
     audioUrl: () => st.data?.audio_url,
     playing: () => !!st.data && !audio.paused,
     pause: () => audio.pause(),

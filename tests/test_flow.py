@@ -955,9 +955,14 @@ def test_video_link_becomes_listening_material(monkeypatch):
     with SessionLocal() as db:
         c = db.get(Conversation, conv["id"])
         at = main._chat_history(c, listen_pos=3.0)[0]["content"]
-        nowhere = main._chat_history(c)[0]["content"]
+        nowhere = main._chat_history(c, listen=("open", m["id"]))[0]["content"]
+        mini = main._chat_history(c, listen=("mini", m["id"]))[0]["content"]
+        closed = main._chat_history(c)[0]["content"]
     assert "他停在 3.0 秒" in at and "longest。 2.10-2.60" in at and "[慢放:" in at
     assert "没有播放位置" in nowhere
+    # 视频窗收起着、关了：不给原文，只告诉 Iris 最近听过哪些（她能用 [打开视频:编号] 打开）
+    assert "longest" not in mini and f"编号 {m['id']}《黄河 · 四六级翻译》" in mini and "现在收起着" in mini
+    assert "longest" not in closed and f"编号 {m['id']}《" in closed and "现在收起着" not in closed
     # 删除资料时整段音频一起删
     audio = config.UPLOAD_DIR / data["audio_url"].removeprefix("/uploads/")
     assert audio.exists() and client.delete(f"/api/materials/{m['id']}").status_code == 200 and not audio.exists()
