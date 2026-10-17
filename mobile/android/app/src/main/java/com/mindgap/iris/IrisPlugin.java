@@ -20,6 +20,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /**
  * 网页里调用：Capacitor.Plugins.Iris.start() / stop()（前台服务）、setState()（悬浮窗的样子）、
  * overlay() / requestOverlay()（悬浮窗权限）；悬浮窗上点的操作以 "bubble" 事件发回网页。
+ * 别的应用分享过来的截图、链接：发 "share" 事件，网页再调 takeShare() 取走（见 ShareInbox）。
  */
 @CapacitorPlugin(name = "Iris")
 public class IrisPlugin extends Plugin {
@@ -29,6 +30,19 @@ public class IrisPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
+        if (ShareInbox.hasPending()) shareArrived();
+    }
+
+    /** 有分享进来了：通知网页来取（网页还没开始听就先留着，开始听时补发）。 */
+    static void shareArrived() {
+        if (instance == null) return;
+        instance.notifyListeners("share", new JSObject(), true);
+    }
+
+    @PluginMethod
+    public void takeShare(PluginCall call) {
+        JSObject s = ShareInbox.take();
+        call.resolve(s == null ? new JSObject() : s);
     }
 
     /** 悬浮窗上点了暂停 / 继续 / 结束：告诉网页。 */

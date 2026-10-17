@@ -512,6 +512,7 @@ async function submitComposer(audio = null) {
   clearImage();
   toggleAttachMenu(false);
   sendText(text, image, audio);
+  if (image) nextSharedImage(); // 一起分享的几张截图：下一张放上来
 }
 
 $("#composer").addEventListener("submit", async (e) => {
@@ -1565,6 +1566,57 @@ function listenToBubble() {
     else if (action === "resume") wakeIris();
     else if (action === "end") endToday();
   });
+}
+
+// ---------- 安卓 App：别的应用"分享到 Iris English" ----------
+// 刷视频时截图 → 分享给 Iris：打开打字页，截图已经放在输入框上，说一句哪里不会（或直接发送）。
+// 分享视频链接：做成精听资料；分享一段文字：放进输入框。几张截图一起分享时一张一张来。
+const shared = { images: [] };
+
+function listenToShare() {
+  const plugin = irisPlugin();
+  if (!plugin?.takeShare) return;
+  plugin.addListener("share", takeShare);
+  takeShare(); // 是被分享打开的：网页加载完时可能已经在等着了
+}
+
+async function takeShare() {
+  let s;
+  try {
+    s = await irisPlugin().takeShare();
+  } catch {
+    return;
+  }
+  const images = s?.images || [];
+  const text = [s?.subject, s?.text].filter(Boolean).join(" ").trim();
+  if (!images.length && !text) return;
+  if (state.awake && hf.on) pauseMic(); // 首页正在听：先停下，免得把你看截图时的自言自语当成在说话
+  showPage("chat");
+  if (!images.length && /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i.test(text)) {
+    return Listen.fromText(text); // 视频链接：精听
+  }
+  if (text) $("#text-input").value = text.replace(/\s+/g, " ").slice(0, 2000);
+  if (!images.length) return $("#text-input").focus();
+  shared.images = images.slice(1);
+  await setImage(base64ToFile(images[0]));
+  toast(`截图放好了：说说哪里不会（打字或点 🎙），不说也可以直接发${shared.images.length ? `。还有 ${shared.images.length} 张，发完这张接着来` : ""}`,
+    4500);
+  if (s.skipped) toast(`一次最多 4 张，另外 ${s.skipped} 张没收`, 3500);
+}
+
+// 一起分享的几张截图：发完一张，下一张自动放上来
+async function nextSharedImage() {
+  const next = shared.images.shift();
+  if (!next) return;
+  await setImage(base64ToFile(next));
+  toast(shared.images.length ? `下一张（还有 ${shared.images.length} 张）` : "最后一张", 2000);
+}
+
+function base64ToFile(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], "screenshot.jpg", { type: "image/jpeg" });
 }
 
 // 第一次醒来时问一次：要不要允许“显示在其他应用上层”
@@ -2632,4 +2684,5 @@ async function showVersions(key, box) {
   listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
+  listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
 })();

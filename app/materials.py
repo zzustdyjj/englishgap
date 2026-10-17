@@ -294,9 +294,20 @@ def start_link(material_id: int):
     _jobs.submit(_safe, _from_link, material_id)
 
 
+def _expand(url: str) -> str:
+    """B 站 App 分享出来的是 b23.tv 短链接：先跳转拿到真正的视频地址。"""
+    if "b23.tv/" not in url:
+        return url
+    import urllib.request
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return r.geturl()
+
+
 def _download(url: str) -> tuple[str, dict]:
     """下载视频的音频（不要画面）→ (UPLOAD_DIR 里的文件名, 视频信息)。"""
     import yt_dlp
+    url = _expand(url)
     stem = f"mat-{uuid.uuid4().hex}"
     opts = {"format": "bestaudio[ext=m4a]/bestaudio", "outtmpl": str(config.UPLOAD_DIR / f"{stem}.%(ext)s"),
             "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True}

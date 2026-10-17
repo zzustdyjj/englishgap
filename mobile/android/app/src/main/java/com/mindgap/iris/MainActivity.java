@@ -1,5 +1,6 @@
 package com.mindgap.iris;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.webkit.WebView;
@@ -38,6 +39,7 @@ public class MainActivity extends BridgeActivity {
                     + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');", null));
             return insets;
         });
+        ShareInbox.accept(this, getIntent()); // 从别的应用"分享到 Iris English"打开的
         // 系统返回（左右边缘往里划）：交给网页——先收抽屉、关土星、回到 Iris；网页说“已经在最外面了”，就退到后台（不关掉，对话不断）
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -47,6 +49,13 @@ public class MainActivity extends BridgeActivity {
                 });
             }
         });
+    }
+
+    /** 已经开着时又有分享进来（launchMode=singleTask，不会新开一个）。 */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        ShareInbox.accept(this, intent);
     }
 
     /** 深色主题：状态栏图标用白色；浅色主题：用黑色。 */
