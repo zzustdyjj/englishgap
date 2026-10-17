@@ -18,6 +18,7 @@ const Listen = (() => {
   const panel = h("section", { id: "listen-panel", class: "hidden", "aria-label": "精听" },
     h("div", { class: "lp-head" },
       h("strong", { id: "lp-title" }, "精听"),
+      h("button", { id: "lp-sync", type: "button", hidden: "" }, "画面跟到这句"),
       h("button", { id: "lp-fold", type: "button", "aria-label": "收起或展开视频" }, "视频 ▾"),
       h("button", { id: "lp-close", type: "button", "aria-label": "关掉精听" }, "✕")),
     h("div", { id: "lp-player", class: "lp-player", hidden: "" }),
@@ -37,15 +38,17 @@ const Listen = (() => {
         h("button", { id: "lp-stuck", type: "button", class: "lp-stuck" }, "卡住了"))));
   document.body.append(panel);
 
-  // B 站、YouTube 自己的嵌入播放器
-  function embedUrl(link) {
+  // B 站、YouTube 自己的嵌入播放器。at：从第几秒开始放（"画面跟到这句"），不给就停在开头不自动放
+  function embedUrl(link, at = null) {
+    const t = at == null ? "" : Math.max(0, Math.floor(at));
     const bv = link.match(/BV[0-9A-Za-z]{10}/);
     if (bv) {
       const p = link.match(/[?&]p=(\d+)/);
-      return `https://player.bilibili.com/player.html?bvid=${bv[0]}&p=${p ? p[1] : 1}&autoplay=0&danmaku=0&high_quality=1`;
+      return `https://player.bilibili.com/player.html?bvid=${bv[0]}&p=${p ? p[1] : 1}&danmaku=0&high_quality=1`
+        + (t === "" ? "&autoplay=0" : `&autoplay=1&t=${t}`);
     }
     const yt = link.match(/(?:youtu\.be\/|[?&]v=)([\w-]{11})/);
-    return yt ? `https://www.youtube.com/embed/${yt[1]}` : null;
+    return yt ? `https://www.youtube.com/embed/${yt[1]}` + (t === "" ? "" : `?autoplay=1&start=${t}`) : null;
   }
   function showPlayer(link) {
     const box = el("lp-player");
@@ -59,8 +62,22 @@ const Listen = (() => {
     try { folded = localStorage.getItem("listenVideoFolded") === "1"; } catch {}
     box.hidden = folded;
     el("lp-fold").hidden = false;
+    el("lp-sync").hidden = !st.data;
     el("lp-fold").textContent = folded ? "视频 ▸" : "视频 ▾";
   }
+  // 画面跟到这句：B 站播放器读不到、也控制不了，只能让它从这句的秒数重新开始放；进度条先停下，免得两边一起出声
+  el("lp-sync").addEventListener("click", () => {
+    if (!st.data || !st.link) return;
+    const s = st.data.sentences[sentenceAt(audio.currentTime)];
+    audio.pause();
+    stopPlayback();
+    const box = el("lp-player");
+    box.hidden = false;
+    el("lp-fold").textContent = "视频 ▾";
+    box.replaceChildren(h("iframe", { src: embedUrl(st.link, s.s - 0.5), title: "视频", allow: "autoplay; fullscreen; encrypted-media",
+      allowfullscreen: "", referrerpolicy: "no-referrer-when-downgrade" }));
+    toast("视频跳到这一句了。要问问题，回到下面的进度条再问", 3000);
+  });
   el("lp-fold").addEventListener("click", () => {
     const box = el("lp-player");
     box.hidden = !box.hidden;
@@ -226,6 +243,7 @@ const Listen = (() => {
       audio.src = st.data.audio_url;
       el("lp-wait").hidden = true;
       el("lp-body").hidden = false;
+      el("lp-sync").hidden = el("lp-fold").hidden;  // 有视频窗时才有"画面跟到这句"
       tick();
       if (!quiet) toast("进度条好了：听到卡住直接开口，或点「卡住了」", 3000);
     }
