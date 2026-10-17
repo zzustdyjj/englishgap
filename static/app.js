@@ -905,6 +905,7 @@ async function sendVoice(wav) {
   scrollToBottom();
   state.cardTurn = false;
   caption("you", h("span", { class: "muted" }, "识别中…"));
+  $("#gap-chips").replaceChildren(); // 新的一轮：上一轮的“已记”标签收掉
   captionAi("");
   pcm.streaming = state.status.tts === "server";
 

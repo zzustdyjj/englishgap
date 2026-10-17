@@ -34,9 +34,12 @@ public class MainActivity extends BridgeActivity {
             float d = getResources().getDisplayMetrics().density;
             insetTop = bars.top / d;
             insetBottom = bars.bottom / d;
+            // 铺满全屏时弹出输入法网页不会变矮：把输入法的高度告诉网页，输入框自己抬到输入法上面
+            float ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom / d;
             v.post(() -> ((WebView) v).evaluateJavascript(
                 "document.documentElement.style.setProperty('--sat','" + insetTop + "px');"
-                    + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');", null));
+                    + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');"
+                    + "document.documentElement.style.setProperty('--kb','" + ime + "px');", null));
             return insets;
         });
         ShareInbox.accept(this, getIntent()); // 从别的应用"分享到 Iris English"打开的
