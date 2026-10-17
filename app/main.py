@@ -27,7 +27,7 @@ from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Mess
                      TemplateVersion, Unit)
 from .prompts import (CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
                       TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
-                      LISTEN_SYSTEM, LISTEN_CONTEXT, LISTEN_MATERIAL_RULES)
+                      LISTEN_MATERIAL_RULES)
 
 MaterialMode = Literal["ask", "discuss", "listen"]  # 附资料时选的用法：我来问 | 陪我聊 | 精听（贴链接的音频资料，带进度条）
 
@@ -35,7 +35,8 @@ MaterialMode = Literal["ask", "discuss", "listen"]  # 附资料时选的用法�
 Mode = Literal["chat", "voice"]
 DEFAULT_TITLES = {"chat": "新对话", "voice": "语音对话", "screenshot": "截图提问", "text": "文字对话"}
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 约 5 分钟 16kHz 录音
-MAX_HISTORY_IMAGES = 2  # 每次只把最近的几张截图原图发给模型，更早的截图靠 AI 当时的回答
+MAX_HISTORY_IMAGES = 2  # 每次只把最近几条带截图的消息的原图发给模型，更早的截图靠 AI 当时的回答
+MAX_IMAGES_PER_MESSAGE = 3  # 一次最多引用 3 张截图
 
 MAX_MATERIAL_IMAGE_BYTES = 10 * 1024 * 1024  # 图片资料每张上限（前端会先缩小到 2000 像素左右）
 ALLOWED_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
@@ -45,6 +46,7 @@ with SessionLocal() as _db:
     clips.remove_orphans(_db)  # 上次没清掉的原声片段
     manage.remove_empty_conversations(_db)  # 开了没说话就关掉浏览器留下的空对话
 organize.recover()  # 上次整理到一半就停了的，标为失败
+organize.start_nightly()  # 每天凌晨 4 点后自动整理前一天
 app = FastAPI(title="Personal English Agent")
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
 app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
@@ -70,7 +72,7 @@ async def require_password(request: Request, call_next):
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     # 页面和前端代码每次都先问一下服务器有没有新版（没变时只回 304，很快）。
     # 不加的话手机 App 里的 WebView 会按自己的规则继续用旧缓存，部署了新版本也看不到
-    if path in ("/", "/login", "/listen") or path.startswith("/static/"):
+    if path in ("/", "/login") or path.startswith("/static/"):
         resp.headers.setdefault("Cache-Control", "no-cache")
     return resp
 
@@ -142,6 +144,7 @@ def message_out(m: Message) -> dict:
         "text": markers.strip(m.text) if m.role == "assistant" else m.text,
         "markers": markers.parse(m.text) if m.role == "assistant" else [],
         "image_url": _image_url(m.image_path),
+        "image_urls": [_image_url(p) for p in m.images],
         "audio_url": _image_url(m.audio_path),
         "recorded": m.record_batch_id is not None,
         "batch_id": m.record_batch_id,
@@ -517,19 +520,30 @@ def _correction_of(f) -> dict | None:
         return None
 
 
-def _add_user_message(db: Session, conv: Conversation, text: str, image: UploadFile | None,
-                      audio_path: str | None = None) -> Message:
-    text = text.strip()
-    image_path = None
-    if image is not None and image.filename:
+def _save_images(images: list[UploadFile | None]) -> list[str]:
+    files = [i for i in images if i is not None and i.filename]
+    if len(files) > MAX_IMAGES_PER_MESSAGE:
+        raise HTTPException(400, f"一次最多 {MAX_IMAGES_PER_MESSAGE} 张截图")
+    paths = []
+    for image in files:
         ext = ALLOWED_IMAGE_TYPES.get(image.content_type or "")
         if ext is None:
             raise HTTPException(400, "只支持 PNG / JPEG / WebP / GIF 图片")
-        image_path = f"{uuid.uuid4().hex}{ext}"
-        (config.UPLOAD_DIR / image_path).write_bytes(image.file.read())
-    if not text and not image_path and not audio_path:
+        path = f"{uuid.uuid4().hex}{ext}"
+        (config.UPLOAD_DIR / path).write_bytes(image.file.read())
+        paths.append(path)
+    return paths
+
+
+def _add_user_message(db: Session, conv: Conversation, text: str, image: UploadFile | None,
+                      audio_path: str | None = None, more: list[UploadFile] | None = None) -> Message:
+    """more：同一条消息里另外的截图（一次最多 3 张，第一张放 image_path）。"""
+    text = text.strip()
+    paths = _save_images([image, *(more or [])])
+    if not text and not paths and not audio_path:
         raise HTTPException(400, "请输入问题或选择截图")
-    user_msg = Message(conversation_id=conv.id, role="user", text=text, image_path=image_path, audio_path=audio_path)
+    user_msg = Message(conversation_id=conv.id, role="user", text=text, image_path=paths[0] if paths else None,
+                       more_images=paths[1:] or None, audio_path=audio_path)
     conv.messages.append(user_msg)  # 同时放进已加载的消息列表，组装上下文时才包含这一条
     _set_title(conv, text)
     return user_msg
@@ -544,6 +558,7 @@ def send_message_stream(
     conv_id: int,
     text: str = Form(""),
     image: UploadFile | None = File(None),
+    images: list[UploadFile] | None = File(None),  # 一次引用几张截图（最多 3 张，和 image 合在一起算）
     audio: UploadFile | None = File(None),
     check: bool = Form(True),  # 点改正自动发出的追问不用再纠错
     pos: float | None = Form(None),  # 精听时进度条停在哪（秒）
@@ -556,7 +571,7 @@ def send_message_stream(
     conv = _get_conv(db, conv_id)
     context = _last_ai_text(conv)
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
-    user_msg = _add_user_message(db, conv, text, image, audio_path)
+    user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
     db.commit()
     history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos)
     user_out, user_id, typed = message_out(user_msg), user_msg.id, user_msg.text
@@ -576,7 +591,7 @@ def send_message_stream(
     # 纠错：文字直接查；语音输入等转写出来再查（查的是存进消息的完整文字）
     f_corr = _pool.submit(lambda: (lambda t: (t, correct.check(t, context) if check else None))(full_text()))
 
-    voice_only = f_text is not None and not typed and user_msg.image_path is None
+    voice_only = f_text is not None and not typed and not user_msg.images
 
     def events():
         yield _sse({"type": "user", "message": user_out})
@@ -797,7 +812,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     history: list[dict] = [{"role": "system", "content": system}]
     shown = memory.visible_messages(conv)  # 太长时较早的部分只给摘要
-    with_images = [m.id for m in shown if m.role == "user" and m.image_path]
+    with_images = [m.id for m in shown if m.role == "user" and m.images]
     recent_images = set(with_images[-MAX_HISTORY_IMAGES:])
     attached: list[str] = []  # 附上资料不单独成一条消息，提示并进下一条用户消息，免得连着两条 user
     for m in shown:
@@ -811,9 +826,9 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
                 parts.append({"type": "text", "text": m.text or ("（语音）" if m.audio_path else "（请看截图）")})
             if fixes := correct.summary(m.correction):
                 parts.append({"type": "text", "text": f"（系统已在这句上标出：{fixes}）"})
-            if m.image_path and m.id in recent_images:
-                parts.append(llm.image_part(config.UPLOAD_DIR / m.image_path))
-            elif m.image_path:
+            if m.images and m.id in recent_images:
+                parts += [llm.image_part(config.UPLOAD_DIR / p) for p in m.images]
+            elif m.images:
                 parts.append({"type": "text", "text": "（这里有一张较早的截图，已不再附上，请参考你当时的回答）"})
             if live:
                 parts.append(llm.audio_part(config.UPLOAD_DIR / m.audio_path))
@@ -1255,6 +1270,21 @@ class TTSIn(BaseModel):
 def _tts_cache_name(text: str) -> str:
     """同样的文字、模型、音色只合成一次。"""
     return "tts-" + hashlib.sha1(f"{config.TTS_MODEL}|{config.TTS_VOICE}|{text}".encode()).hexdigest()[:20] + ".wav"
+
+
+@app.post("/api/transcribe")
+def dictate(audio: UploadFile = File(...)):
+    """输入框里的 🎙：说的话只转成文字放进输入框（可以改了再发），不直接发给 Iris。"""
+    audio_path = _save_wav(audio)
+    try:
+        text = llm.complete(_transcribe_messages(audio_path), config.VOICE_MODEL).strip()
+    except llm.LLMError as e:
+        raise HTTPException(502, f"没转出来：{e}")
+    finally:
+        (config.UPLOAD_DIR / audio_path).unlink(missing_ok=True)
+    if voice.is_no_speech(text):
+        raise HTTPException(400, voice.NO_SPEECH)
+    return {"text": text}
 
 
 @app.post("/api/tts")
@@ -2133,150 +2163,3 @@ def export_gaps(
                         headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
     return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
                         headers={"Content-Disposition": f'inline; filename="{stem}.html"'})
-
-
-
-# ---------- 精听模式（原型）：用户边听素材边问，Iris 照着提前备好的底稿讲 ----------
-# 素材在 data/listen/<编号>/：audio.m4a + listen.json（逐句原文、逐词时间、讲解底稿），
-# 由 iris-smoke/prep_listen.py 生成。这里不建对话、不进 GAP 库；每一问记在 log.jsonl，以后整理成听力 GAP。
-
-LISTEN_DIR = config.DATA_DIR / "listen"
-LISTEN_ID = re.compile(r"^[\w-]{1,80}$")
-# 回复里说了要放原声、却忘了写暗号：替它补上（慢放他停下的那句），否则他什么也听不到
-SAYS_PLAY = re.compile(r"慢放|再放|放一遍|放给你|听一遍|再听|你听")
-
-
-def _listen_doc(lid: str) -> dict:
-    path = LISTEN_DIR / lid / "listen.json"
-    if not LISTEN_ID.match(lid) or not path.is_file():
-        raise HTTPException(404, "没有这段素材")
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _listen_context(doc: dict, pos: float) -> tuple[str, int]:
-    """他停在 pos 秒：找到正在听 / 刚听完的那句，把它和前后各一句的逐词时间、底稿交给模型。返回 (上下文, 句子下标)。"""
-    sents = doc["sentences"]
-    idx = 0
-    for k, s in enumerate(sents):
-        if s["start"] <= pos + 0.3:
-            idx = k
-    near = range(max(0, idx - 10), min(len(sents), idx + 11))  # 长素材只列附近的原文
-    all_lines = "\n".join(f"{sents[k]['i']}. [{sents[k]['start']:.1f}–{sents[k]['end']:.1f}] {sents[k]['en']}" for k in near)
-    blocks = []
-    for k in (idx, idx - 1, idx + 1):
-        if not 0 <= k < len(sents):
-            continue
-        s = sents[k]
-        mark = "（他正在听 / 刚听完的这句，最可能问它）" if k == idx else ("（上一句）" if k < idx else "（下一句）")
-        lines = [f"### 第 {s['i']} 句{mark} [{s['start']:.1f}–{s['end']:.1f}]", s["en"], f"意思：{s.get('zh', '')}",
-                 "逐词时间：" + " · ".join(f"{w} {a:.2f}-{b:.2f}" for a, b, w in s["words"])]
-        if s.get("vocab"):
-            lines.append("生词：" + "；".join(f"{v['term']}（{v['meaning']}）" for v in s["vocab"]))
-        for t in s.get("traps", []):
-            at = f"{t['at'][0]:.2f}-{t['at'][1]:.2f}" if t.get("at") else "时间没定位到"
-            lines.append(f"- 可能听不出：{t['words']}（{t['kind']}，{at}）：{t['how']}。提示：{t['tip']}")
-        blocks.append("\n".join(lines))
-    ctx = LISTEN_CONTEXT.format(title=doc["title"], duration=doc["duration"], all_lines=all_lines, pos=pos,
-                                focus="\n\n".join(blocks))
-    return ctx, idx
-
-
-@app.get("/listen")
-def listen_page():
-    return FileResponse(config.BASE_DIR / "static" / "listen.html")
-
-
-@app.get("/api/listen")
-def listen_list():
-    items = []
-    for f in sorted(LISTEN_DIR.glob("*/listen.json")) if LISTEN_DIR.is_dir() else []:
-        doc = json.loads(f.read_text(encoding="utf-8"))
-        items.append({"id": doc["id"], "title": doc["title"], "duration": doc["duration"], "sentences": len(doc["sentences"])})
-    return items
-
-
-@app.get("/api/listen/{lid}")
-def listen_get(lid: str):
-    return _listen_doc(lid)
-
-
-@app.get("/api/listen/{lid}/audio")
-def listen_audio(lid: str):
-    _listen_doc(lid)
-    return FileResponse(LISTEN_DIR / lid / "audio.m4a", media_type="audio/mp4")
-
-
-@app.post("/api/listen/{lid}/ask")
-def listen_ask(lid: str, pos: float = Form(0.0), history: str = Form("[]"), text: str = Form(""),
-               audio: UploadFile | None = File(None)):
-    """精听时问一句（说话或打字）。事件和语音对话相同：transcript、sentence、pcm、marker（clip / resume）、done。"""
-    doc = _listen_doc(lid)
-    ctx, idx = _listen_context(doc, pos)
-    msgs = [{"role": "system", "content": LISTEN_SYSTEM + "\n\n" + ctx}]
-    try:
-        past = json.loads(history)
-    except ValueError:
-        past = []
-    for h in past[-12:]:
-        if h.get("role") in ("user", "assistant") and h.get("text"):
-            msgs.append({"role": h["role"], "content": str(h["text"])[:2000]})
-    audio_path = _save_wav(audio) if audio else None
-    if not audio_path and not text.strip():
-        raise HTTPException(400, "说一句或打一句再发")
-    note = f"（我停在 {pos:.1f} 秒）"
-    content = [llm.audio_part(config.UPLOAD_DIR / audio_path), {"type": "text", "text": note}] if audio_path \
-        else [{"type": "text", "text": f"{text.strip()} {note}"}]
-    msgs.append({"role": "user", "content": content})
-
-    out: queue.Queue = queue.Queue()
-    stop = threading.Event()
-    if audio_path:
-        f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
-        f_text.add_done_callback(lambda f: out.put(("transcript", f)))
-    use_tts = _spoken_reply(msgs, out, stop)
-
-    def events():
-        waiting = {"reply"} | ({"tts"} if use_tts else set()) | ({"transcript"} if audio_path else set())
-        said, reply, played = text.strip(), "", False
-        while waiting:
-            kind, *rest = out.get()
-            if kind == "transcript":
-                waiting.discard("transcript")
-                try:
-                    said = rest[0].result().strip()
-                except llm.LLMError:
-                    said = ""  # 转写失败不影响回答：模型直接听的原声
-                if said and voice.is_no_speech(said):
-                    stop.set()
-                    yield _sse({"type": "error", "detail": voice.NO_SPEECH})
-                    return
-                yield _sse({"type": "transcript", "text": said})
-            elif kind == "marker":
-                played = played or rest[0]["kind"] in ("clip", "resume")
-                yield _sse({"type": "marker", **rest[0]})
-            elif kind == "sentence":
-                yield _sse({"type": "sentence", "index": rest[0], "text": rest[1]})
-            elif kind == "pcm":
-                yield _sse({"type": "pcm", "index": rest[0], "rate": tts.PCM_RATE, "data": base64.b64encode(rest[1]).decode()})
-            elif kind == "audio_fail":
-                yield _sse({"type": "audio_fail", "index": rest[0], "text": rest[1]})
-            elif kind == "reply_done":
-                waiting.discard("reply")
-                reply = rest[0]
-                if not played and SAYS_PLAY.search(reply) and doc["sentences"]:
-                    s = doc["sentences"][idx]
-                    clip = {"kind": "clip", "start": max(0.0, s["start"] - 0.2), "end": s["end"] + 0.3, "rate": markers.SLOW_RATE}
-                    reply += f" [慢放:{clip['start']:.2f}-{clip['end']:.2f}]"
-                    yield _sse({"type": "marker", **clip, "auto": True})
-            elif kind == "tts_done":
-                waiting.discard("tts")
-            elif kind == "error":
-                yield _sse({"type": "error", "detail": rest[0]})
-                return
-        with open(LISTEN_DIR / lid / "log.jsonl", "a", encoding="utf-8") as f:  # 卡在哪、问了什么：以后整理成听力 GAP
-            f.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "pos": round(pos, 2),
-                                "sentence": doc["sentences"][idx]["i"] if doc["sentences"] else None,
-                                "user": said, "user_audio": audio_path, "reply": reply}, ensure_ascii=False) + "\n")
-        yield _sse({"type": "done", "user": said, "reply": reply})
-
-    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

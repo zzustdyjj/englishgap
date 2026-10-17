@@ -405,7 +405,7 @@ void main(){
         && x >= v.box.x0 && x <= v.box.x1 && y >= v.box.y0 && y <= v.box.y1);
       if (w && recallHandler) return recallHandler(w.item);
     }
-    tapHandler?.();
+    tapHandler?.(e);
   }
 
   return {

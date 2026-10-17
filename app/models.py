@@ -60,7 +60,8 @@ class Message(Base):
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"))
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | material（附上了一份资料，text 为当时的标题）
     text: Mapped[str] = mapped_column(Text, default="")
-    image_path: Mapped[str | None] = mapped_column(String(300))  # 相对 UPLOAD_DIR
+    image_path: Mapped[str | None] = mapped_column(String(300))  # 相对 UPLOAD_DIR；一次发了几张截图时是第一张
+    more_images: Mapped[list | None] = mapped_column(JSON)  # 同一条消息里的第 2、3 张截图（相对 UPLOAD_DIR）
     audio_path: Mapped[str | None] = mapped_column(String(300))  # 用户录音或 AI 语音，相对 UPLOAD_DIR
     record_batch_id: Mapped[int | None] = mapped_column(ForeignKey("record_batches.id"))
     misheard: Mapped[bool] = mapped_column(default=False)  # 用户在这条 AI 语音上点了“没听懂”
@@ -70,6 +71,11 @@ class Message(Base):
     # None 表示没检查（纯中文或还没出结果）
     correction: Mapped[dict | None] = mapped_column(JSON)
     image_text: Mapped[str | None] = mapped_column(Text)  # 图片里抄下的文字：整理模型只读文字时用
+
+    @property
+    def images(self) -> list[str]:
+        """这条消息的所有截图，按发的顺序。"""
+        return ([self.image_path] if self.image_path else []) + list(self.more_images or [])
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")

@@ -22,17 +22,17 @@
   </div>
   <nav class="drawer-nav">
     <button data-page="home" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11.2C10.4 8.6 10.6 5.2 12 2.6c1.4 2.6 1.6 6 0 8.6z"/><path d="M11.4 10.6C9.2 9.4 7.9 7.2 8.1 4.6c2 .9 3.3 3 3.3 6z"/><path d="M12.6 10.6c2.2-1.2 3.5-3.4 3.3-6-2 .9-3.3 3-3.3 6z"/><path d="M12 11.2c-2.6-.9-5.6-.2-7.6 2.2 1.1 1.6 2.8 2.1 4.3 1.6 1.5-.6 2.5-2 3.3-3.8z"/><path d="M12 11.2c2.6-.9 5.6-.2 7.6 2.2-1.1 1.6-2.8 2.1-4.3 1.6-1.5-.6-2.5-2-3.3-3.8z"/><path d="M12 12.5v9"/><path d="M12 20.2c1.3-1.8 2.9-2.8 4.6-3.1"/></svg><span class="nav-label">Iris</span></button>
+    <button data-page="chat" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg><span class="nav-label">今天</span></button>
     <button data-page="gaps" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-18 12 12)"><ellipse cx="12" cy="12" rx="10.4" ry="3.2"/></g><circle class="occlude" cx="12" cy="12" r="5"/><g transform="rotate(-18 12 12)"><path d="M22.4 12A10.4 3.2 0 0 1 1.6 12"/></g></svg><span class="nav-label">GAP 库</span></button>
     <button data-page="materials" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.6c3-1.2 6-1 9 1 3-2 6-2.2 9-1v12.8c-3-1.2-6-1-9 1-3-2-6-2.2-9-1z"/><path d="M12 6.6v12.8"/></svg><span class="nav-label">资料</span></button>
-    <a href="/listen" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4" height="6.5" rx="1.6"/><rect x="16.5" y="14" width="4" height="6.5" rx="1.6"/></svg><span class="nav-label">精听</span></a>
     <button data-page="library" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 19.5v-6M10 19.5V6.5M14.5 19.5v-9M19 19.5v-4.5"/></svg><span class="nav-label">库状态</span></button>
-    <button data-page="history" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 12a8.4 8.4 0 1 0 2.4-5.9"/><path d="M3.4 3.8v4.1h4.1"/><path d="M12 7.6V12l2.9 1.9"/></svg><span class="nav-label">历史</span></button>
     <button data-page="settings" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h9.5M18.5 7.5H20M4 16.5h3.5M12.5 16.5H20"/><circle cx="16" cy="7.5" r="2.2"/><circle cx="10" cy="16.5" r="2.2"/></svg><span class="nav-label">设置</span></button>
   </nav>
 </aside>
 <div id="drawer-backdrop"></div>
 
-<!-- 首页：沉睡的 Iris。点一下她醒来，直接开口说话；右划拉出功能，左划进土星（GAP 库） -->
+<!-- 首页：一切学习都在这里。双击唤醒 Iris 直接开口说；＋ 引用截图、视频链接、文件；打字或说话转文字提问。
+     右划拉出功能，左划进土星（GAP 库） -->
 <section id="home" class="hidden" aria-label="Iris">
   <div id="iris-stage"><div id="home-veil"></div></div>
   <div id="home-status" role="status"></div>
@@ -41,9 +41,32 @@
     <div id="vs-ai" class="vs-line ai"></div>
   </div>
   <div id="review-float" class="hidden"></div>
+  <div id="plus-menu" class="hidden" role="menu">
+    <button type="button" data-plus="images" role="menuitem">相册截图<small>一次最多 3 张</small></button>
+    <button type="button" data-plus="link" role="menuitem">视频链接<small>B 站、YouTube，边听边问</small></button>
+    <button type="button" data-plus="file" role="menuitem">文件<small>文章、PDF、Word、录音</small></button>
+  </div>
+  <form id="home-composer" class="hidden">
+    <div id="hc-refs"></div>
+    <div class="hc-box">
+      <textarea id="hc-input" rows="1" placeholder="说说哪里不会"></textarea>
+      <button type="button" id="hc-mic" class="hc-btn" aria-label="说话转成文字">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      </button>
+      <button type="submit" id="hc-send" class="hc-btn send" aria-label="发送">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      </button>
+    </div>
+    <button type="button" id="hc-close" aria-label="收起输入框">⌄</button>
+    <input type="file" id="hc-images" accept="image/*" multiple hidden>
+  </form>
   <div class="home-controls">
     <div class="home-dock">
-      <button id="kbd-btn" class="dock-btn" type="button" aria-label="打字、发图片、引用资料">
+      <button id="plus-btn" class="dock-btn" type="button" aria-label="引用截图、视频链接或文件" aria-haspopup="menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>引用</span>
+      </button>
+      <button id="kbd-btn" class="dock-btn" type="button" aria-label="打字">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg>
         <span>打字</span>
       </button>
@@ -51,17 +74,13 @@
         <span class="mic-ring" aria-hidden="true"></span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path class="mic-slash" d="M4 4l16 16"/></svg>
       </button>
-      <button id="end-btn" class="dock-btn" type="button" aria-label="结束今天的对话">
+      <button id="sleep-btn" class="dock-btn" type="button" aria-label="让 Iris 睡觉">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
-        <span>结束</span>
+        <span>睡觉</span>
       </button>
     </div>
   </div>
   <div id="swipe-hint" aria-hidden="true"><span>‹ 功能</span><span>GAP 库 ›</span></div>
-  <div id="end-sheet" class="sheet hidden">
-    <p>结束今天的对话，开始整理？<br><small>同一天点一下 Iris 还能接着聊</small></p>
-    <div class="sheet-row"><button id="end-no" type="button">继续聊</button><button id="end-yes" class="primary" type="button">结束</button></div>
-  </div>
 </section>
 
 <!-- 土星：GAP 库。一个 GAP 一块石头（three.js，放在 iframe 里，第一次进来才加载） -->
@@ -74,7 +93,7 @@
     <span id="top-actions"></span>
   </header>
 
-  <!-- 打字：今天的会话，文字、截图、语音输入、资料 -->
+  <!-- 今天：今天的完整记录（只读，学习都在首页进行） -->
   <section id="page-chat" class="page hidden">
     <div id="messages"></div>
     <form id="composer">

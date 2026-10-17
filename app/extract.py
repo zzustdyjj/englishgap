@@ -111,14 +111,17 @@ def candidate_units(db: Session, transcript: str) -> list[Unit]:
 def ensure_image_text(messages: list[Message]):
     """整理模型只读文字时，图片先用看得懂图的模型抄成文字（存进消息，只抄一次）。"""
     for m in messages:
-        if m.image_path and m.image_text is None:
-            try:
-                m.image_text = llm.complete([
-                    {"role": "system", "content": OCR_SYSTEM},
-                    {"role": "user", "content": [llm.image_part(config.UPLOAD_DIR / m.image_path)]},
-                ]).strip()[:4000]
-            except (llm.LLMError, OSError):
-                m.image_text = ""
+        if m.images and m.image_text is None:
+            texts = []
+            for p in m.images:  # 一次发了几张：逐张抄，用分隔线隔开
+                try:
+                    texts.append(llm.complete([
+                        {"role": "system", "content": OCR_SYSTEM},
+                        {"role": "user", "content": [llm.image_part(config.UPLOAD_DIR / p)]},
+                    ]).strip())
+                except (llm.LLMError, OSError):
+                    texts.append("")
+            m.image_text = "\n---\n".join(texts)[:4000]
 
 
 def _build_prompt(messages: list[Message], candidates: list[Unit], text_only: bool = False,
@@ -139,10 +142,11 @@ def _build_prompt(messages: list[Message], candidates: list[Unit], text_only: bo
     for m in messages:
         speaker = "用户" if m.role == "user" else "AI"
         line = f"{speaker}{'（语音）' if m.audio_path else ''}：{m.text}"
-        if m.image_path:
+        for p in m.images:  # 一条消息可能带几张截图，各自编号，遭遇的现场可以指向其中任一张
             n = len(image_map) + 1
-            image_map[n] = m.image_path
+            image_map[n] = p
             line += f" [图片{n}]"
+        if m.images:
             if text_only:
                 line += f"（图里的文字：{m.image_text or '没有抄出文字'}）"
         if m.audio_path:
@@ -154,8 +158,8 @@ def _build_prompt(messages: list[Message], candidates: list[Unit], text_only: bo
         if m.role == "user" and (fixes := correct.summary(m.correction)):
             line += f" 【系统标出：{fixes}】"
         parts.append({"type": "text", "text": line})
-        if m.image_path and not text_only:
-            parts.append(llm.image_part(config.UPLOAD_DIR / m.image_path))
+        if m.images and not text_only:
+            parts += [llm.image_part(config.UPLOAD_DIR / p) for p in m.images]
         # 只附上用户的录音（发音证据）；AI 的语音由已知文字合成，不必再听
         if m.audio_path and m.role == "user" and with_audio:
             parts.append(llm.audio_part(config.UPLOAD_DIR / m.audio_path))

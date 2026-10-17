@@ -635,6 +635,27 @@ def test_history_sends_only_recent_images():
     assert "较早的截图" in str(history[1]["content"])
 
 
+def test_up_to_three_screenshots_in_one_message():
+    conv = new_conv("screenshot")
+    shot = lambda i: ("images", (f"s{i}.png", PNG, "image/png"))  # noqa: E731
+    r = client.post(f"/api/conversations/{conv}/messages/stream", data={"text": "这几张里我哪里不会"},
+                    files=[shot(i) for i in range(3)])
+    assert r.status_code == 200, r.text
+    user = client.get(f"/api/conversations/{conv}").json()["messages"][0]
+    assert len(user["image_urls"]) == 3 and user["image_url"] == user["image_urls"][0]
+    with SessionLocal() as db:
+        history = main._chat_history(db.get(Conversation, conv))
+    assert sum(p["type"] == "image_url" for m in history if isinstance(m["content"], list) for p in m["content"]) == 3
+    too_many = client.post(f"/api/conversations/{conv}/messages/stream", data={"text": "x"}, files=[shot(i) for i in range(4)])
+    assert too_many.status_code == 400
+
+
+def test_dictation_only_returns_text():
+    r = client.post("/api/transcribe", files={"audio": ("a.wav", WAV, "audio/wav")})
+    assert r.status_code == 200 and r.json()["text"]
+    assert client.post("/api/transcribe", files={"audio": ("a.wav", SILENT_WAV, "audio/wav")}).status_code == 400
+
+
 def _batch_ids(conv: int) -> list[int]:
     return [b["id"] for b in client.get(f"/api/conversations/{conv}").json()["batches"]]
 
@@ -944,7 +965,8 @@ def test_bilibili_link_uses_public_api(monkeypatch):
 
     monkeypatch.setattr(materials, "_bili_get", fake_get)
     name, info = materials._download("https://www.bilibili.com/video/BV1gGpn6NEVE/?p=2&spm=1")
-    assert info == {"title": "黄河 · 下", "uploader": "邹老师", "duration": 40}
+    assert info == {"title": "黄河 · 下", "uploader": "邹老师", "duration": 40,
+                    "webpage_url": "https://www.bilibili.com/video/BV1gGpn6NEVE?p=2"}  # 展开后的地址，首页视频窗用它嵌入
     assert "cid=2" in calls[1] and calls[2] == "https://x/high"
     assert (config.UPLOAD_DIR / name).read_bytes() == b"audio-bytes"
 

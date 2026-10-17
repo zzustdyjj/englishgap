@@ -185,7 +185,7 @@ def delete_conversations(db: Session, ids: list[int]) -> int:
     """删除对话和它们的截图、录音文件。已记录的 GAP 和文字上下文保留，指向这些文件的地方清空。
     返回删掉了几段。"""
     convs = [c for i in dict.fromkeys(ids) if (c := db.get(Conversation, i)) is not None]
-    paths = {p for c in convs for m in c.messages for p in (m.image_path, m.audio_path) if p}
+    paths = {p for c in convs for m in c.messages for p in (*m.images, m.audio_path) if p}
     for c in convs:
         db.delete(c)
     if paths:

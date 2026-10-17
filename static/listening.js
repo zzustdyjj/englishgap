@@ -1,12 +1,14 @@
-// 精听：对话里贴一个视频链接 → 服务器下载音频、识别出每句话 → 对话上方浮出按句分段的进度条。
-// 听到卡住的地方点「卡住了」（或直接开口），Iris 知道停在哪一句，回答里直接放原声片段，说"继续"就接着放。
-// 依赖 app.js 里的全局函数：h、api、jsonBody、toast、ensureConversation、useMaterial、currentPage、
-// hf / pauseMic / wakeIris（免按键语音）、unlockAudio。
+// 精听：首页上贴一个视频链接 → 服务器下载音频、识别出每句话 → 首页上方浮出视频窗和按句分段的进度条。
+// 开始听 Iris 就醒着陪你：听到卡住直接开口（素材自动停在这一句），或点「卡住了」；她回答里直接放原声片段，
+// 说"继续"接着放，说"听完了"她回顾一下你卡住的地方再收起。
+// 视频窗是 B 站自己的播放器：我们读不到它播到哪，进度条是另一个播放器（我们下载的音频），两者不同步。
+// 依赖 app.js 里的全局函数：h、api、jsonBody、toast、useMaterial、currentPage、state、hf、wakeIris、unmuteMic、
+// stopPlayback、unlockAudio。
 
 const Listen = (() => {
   const audio = new Audio();  // 资料本身：停下的位置就是"卡住的地方"
   audio.preload = "auto";
-  const st = { id: null, data: null, rate: 1, poll: null, mutedMic: false };
+  const st = { id: null, data: null, rate: 1, poll: null, link: "" };
   const VIDEO = /https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be)\/\S+/i;
   const closedKey = (id) => `listenClosed:${id}`;
   const fmt = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
@@ -16,8 +18,9 @@ const Listen = (() => {
   const panel = h("section", { id: "listen-panel", class: "hidden", "aria-label": "精听" },
     h("div", { class: "lp-head" },
       h("strong", { id: "lp-title" }, "精听"),
-      h("a", { id: "lp-video", class: "lp-link", target: "_blank", rel: "noopener" }, "看视频"),
-      h("button", { id: "lp-close", type: "button", "aria-label": "关掉进度条" }, "✕")),
+      h("button", { id: "lp-fold", type: "button", "aria-label": "收起或展开视频" }, "视频 ▾"),
+      h("button", { id: "lp-close", type: "button", "aria-label": "关掉精听" }, "✕")),
+    h("div", { id: "lp-player", class: "lp-player", hidden: "" }),
     h("div", { id: "lp-wait", class: "lp-wait" }),
     h("div", { id: "lp-body" },
       h("div", { id: "lp-track", class: "lp-track", role: "slider", "aria-label": "整段进度", tabindex: "0" },
@@ -33,6 +36,37 @@ const Listen = (() => {
         h("button", { id: "lp-speed", type: "button" }, "1×"),
         h("button", { id: "lp-stuck", type: "button", class: "lp-stuck" }, "卡住了"))));
   document.body.append(panel);
+
+  // B 站、YouTube 自己的嵌入播放器
+  function embedUrl(link) {
+    const bv = link.match(/BV[0-9A-Za-z]{10}/);
+    if (bv) {
+      const p = link.match(/[?&]p=(\d+)/);
+      return `https://player.bilibili.com/player.html?bvid=${bv[0]}&p=${p ? p[1] : 1}&autoplay=0&danmaku=0&high_quality=1`;
+    }
+    const yt = link.match(/(?:youtu\.be\/|[?&]v=)([\w-]{11})/);
+    return yt ? `https://www.youtube.com/embed/${yt[1]}` : null;
+  }
+  function showPlayer(link) {
+    const box = el("lp-player");
+    const src = link && embedUrl(link);
+    if (!src) { box.replaceChildren(); box.hidden = true; el("lp-fold").hidden = true; return; }
+    if (box.firstChild?.src !== src) {
+      box.replaceChildren(h("iframe", { src, title: "视频", allow: "autoplay; fullscreen; encrypted-media", allowfullscreen: "",
+        referrerpolicy: "no-referrer-when-downgrade" }));
+    }
+    let folded = false;
+    try { folded = localStorage.getItem("listenVideoFolded") === "1"; } catch {}
+    box.hidden = folded;
+    el("lp-fold").hidden = false;
+    el("lp-fold").textContent = folded ? "视频 ▸" : "视频 ▾";
+  }
+  el("lp-fold").addEventListener("click", () => {
+    const box = el("lp-player");
+    box.hidden = !box.hidden;
+    el("lp-fold").textContent = box.hidden ? "视频 ▸" : "视频 ▾";
+    try { localStorage.setItem("listenVideoFolded", box.hidden ? "1" : ""); } catch {}
+  });
 
   function sentenceAt(t) {
     const s = st.data?.sentences || [];
@@ -73,12 +107,7 @@ const Listen = (() => {
     if (Math.abs(t - lastZoom) > 0.4) { lastZoom = t; paintZoom(t); }
   }
   audio.addEventListener("timeupdate", tick);
-  audio.addEventListener("play", () => {
-    el("lp-play").textContent = "❚❚";
-    el("lp-play").setAttribute("aria-label", "暂停");
-    // 免按键语音开着时，麦克风会把视频声音当成你在说话：放的时候先关麦，点「卡住了」再打开
-    if (typeof hf !== "undefined" && hf.on && !hf.muted) { pauseMic(); st.mutedMic = true; }
-  });
+  audio.addEventListener("play", () => { el("lp-play").textContent = "❚❚"; el("lp-play").setAttribute("aria-label", "暂停"); });
   audio.addEventListener("pause", () => { el("lp-play").textContent = "▶"; el("lp-play").setAttribute("aria-label", "播放"); });
 
   function seek(t, play = false) {
@@ -87,9 +116,12 @@ const Listen = (() => {
     tick();
     if (play) start();
   }
+  // 开始放：Iris 一直醒着陪你听（听的时候开口要更响一点才算插话，见 app.js 的 hfFrame）
   function start(interrupt = true) {
     unlockAudio();
-    if (interrupt && typeof stopPlayback === "function") stopPlayback();  // 自己点播放：Iris 正在说就先停下
+    if (interrupt) stopPlayback();  // 自己点播放：Iris 正在说就先停下
+    if (!state.awake) wakeIris();
+    else if (hf.on && hf.muted) unmuteMic();
     audio.playbackRate = st.rate;
     audio.play().catch(() => toast("点一下播放键开始"));
   }
@@ -109,15 +141,12 @@ const Listen = (() => {
     audio.playbackRate = st.rate;
     el("lp-speed").textContent = `${st.rate}×`;
   });
-  // 卡住了：停下，打开麦克风（首页）或者光标放进输入框（打字页），直接说哪里没听出来
+  // 卡住了（开口打断不灵时的兜底）：停下，Iris 开始听，直接说哪里没听出来
   el("lp-stuck").addEventListener("click", async () => {
     audio.pause();
-    if (currentPage === "chat") {
-      el("text-input")?.focus();
-      return toast("停在这里了：打字或按话筒说哪里没听出来", 2500);
-    }
-    st.mutedMic = false;
-    await wakeIris();
+    stopPlayback();
+    if (!state.awake) await wakeIris();
+    else if (hf.on && hf.muted) unmuteMic();
     toast("停在这里了：直接说哪里没听出来", 2500);
   });
   const track = el("lp-track");
@@ -139,20 +168,14 @@ const Listen = (() => {
     if (e.key === "ArrowLeft") seek(audio.currentTime - 5);
   });
   panel.addEventListener("pointerdown", (e) => e.stopPropagation());  // 面板上的手势不算首页滑动
+  panel.addEventListener("click", (e) => e.stopPropagation());        // 也不算双击唤醒 / 睡觉
   el("lp-close").addEventListener("click", () => close(true));
 
   // ---------- 打开 / 关闭 ----------
-  function show() {
-    panel.classList.remove("hidden");
-    place();
-  }
-  // 首页时贴在屏幕上方；打字页时贴在顶栏下面
+  // 只在首页显示（今天页是只读记录）
   function place() {
-    if (!st.id) return;
-    const onChat = currentPage === "chat";
-    const visible = onChat || currentPage === "home";
+    const visible = !!st.id && currentPage === "home";
     panel.classList.toggle("hidden", !visible);
-    panel.classList.toggle("on-chat", onChat);
     document.body.classList.toggle("listening", visible);
   }
 
@@ -161,10 +184,11 @@ const Listen = (() => {
       audio.pause();
       st.id = id;
       st.data = null;
+      st.link = "";
       lastZoom = -1;
     }
     try { localStorage.removeItem(closedKey(id)); } catch {}
-    show();
+    place();
     await load(quiet);
   }
 
@@ -180,18 +204,17 @@ const Listen = (() => {
     }
     if (st.id !== id) return;
     el("lp-title").textContent = m.title;
-    el("lp-video").href = m.link || "#";
-    el("lp-video").hidden = !m.link;
+    if (m.link !== st.link) { st.link = m.link; showPlayer(m.link); }  // 下载完会换成真正的视频地址（短链接展开后）
     if (m.status === "failed") {
       el("lp-wait").textContent = m.error || "处理出错了";
       el("lp-wait").hidden = false;
       el("lp-body").hidden = true;
       return;
     }
-    if (!m.listen) {  // 还在下载、识别：先去 B 站看无字幕的那段，回来就好了
+    if (!m.listen) {  // 还在下载、识别：先在上面的视频窗里看无字幕的那段，回来就好了
       const p = m.progress || {};
       el("lp-wait").textContent = p.stage === "识别" && p.total
-        ? `正在识别每句话 ${p.done}/${p.total} 分钟…可以先点「看视频」把开头听一遍`
+        ? `正在识别每句话 ${p.done}/${p.total} 分钟…可以先看一遍无字幕的视频`
         : "正在下载音频…";
       el("lp-wait").hidden = false;
       el("lp-body").hidden = true;
@@ -204,7 +227,7 @@ const Listen = (() => {
       el("lp-wait").hidden = true;
       el("lp-body").hidden = false;
       tick();
-      if (!quiet) toast("进度条好了：听到卡住的地方点「卡住了」", 3000);
+      if (!quiet) toast("进度条好了：听到卡住直接开口，或点「卡住了」", 3000);
     }
   }
 
@@ -214,8 +237,9 @@ const Listen = (() => {
     if (byUser && st.id) { try { localStorage.setItem(closedKey(st.id), "1"); } catch {} }
     st.id = null;
     st.data = null;
-    panel.classList.add("hidden");
-    document.body.classList.remove("listening");
+    st.link = "";
+    el("lp-player").replaceChildren();  // 视频也停掉
+    place();
   }
 
   // 打开 app 时：今天最近附上的资料是精听、而且没被关掉，就把进度条接上
@@ -228,7 +252,7 @@ const Listen = (() => {
     if (!closed) open(mat.id, { quiet: true });
   }
 
-  // 输入框里贴了视频链接：建一份精听资料，附到今天的对话里，进度条先浮出来显示进度
+  // 贴了视频链接：建一份精听资料，附到今天的对话里，视频窗和进度条先浮出来
   async function fromText(text) {
     const m = text.match(VIDEO);
     if (!m) return false;
@@ -250,6 +274,8 @@ const Listen = (() => {
     // 发给 Iris 的播放位置：只有进度条在用时才发
     pos: () => (st.data ? audio.currentTime : null),
     audioUrl: () => st.data?.audio_url,
+    playing: () => !!st.data && !audio.paused,
+    pause: () => audio.pause(),
     // Iris 说"继续"：从停下的地方接着放
     resume: () => { if (st.data) start(false); },
   };

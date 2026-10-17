@@ -347,7 +347,9 @@ def _download_bilibili(bvid: str, page: int) -> tuple[str, dict]:
     name = f"mat-{uuid.uuid4().hex}.m4a"
     (config.UPLOAD_DIR / name).write_bytes(_bili_get(best.get("baseUrl") or best["base_url"], raw=True))
     title = d["title"] + (f" · {part['part']}" if len(pages) > 1 and part.get("part") else "")
-    return name, {"title": title, "uploader": (d.get("owner") or {}).get("name") or "", "duration": part.get("duration")}
+    url = f"https://www.bilibili.com/video/{bvid}" + (f"?p={page}" if page > 1 else "")
+    return name, {"title": title, "uploader": (d.get("owner") or {}).get("name") or "", "duration": part.get("duration"),
+                  "webpage_url": url}
 
 
 def _download(url: str) -> tuple[str, dict]:
@@ -420,7 +422,7 @@ def _from_link(material_id: int):
     parts = [pcm[i:i + step] for i in range(0, len(pcm), step)]
     chunks = [voice.write_wav(p, rate, f"mat-{uuid.uuid4().hex}.wav") for p in parts]
     title = (info.get("title") or "").strip()[:200]
-    fields = {"audio_chunks": chunks, "source_note": info.get("uploader") or ""}
+    fields = {"audio_chunks": chunks, "source_note": info.get("uploader") or "", "link": info.get("webpage_url") or url}
     if title:
         fields["title"] = title
     _update(material_id, progress={"done": 0, "total": len(parts), "stage": "识别"}, **fields)

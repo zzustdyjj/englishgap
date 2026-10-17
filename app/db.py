@@ -35,6 +35,7 @@ _ADDED_COLUMNS = [
     ("encounters", "clip_path", "VARCHAR(300)"),
     ("materials", "word_times", "JSON"),
     ("materials", "listen", "JSON"),
+    ("messages", "more_images", "JSON"),
     ("messages", "material_mode", "VARCHAR(10)"),
     ("materials", "images", "JSON"),
     ("review_attempts", "record_batch_id", "INTEGER"),

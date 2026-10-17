@@ -90,6 +90,22 @@ def test_end_organizes_into_new_categories_then_only_new_part():
     assert client.post(f"/api/conversations/{cid}/end").json()["status"] == ""
 
 
+def test_nightly_organizes_past_days_but_not_today():
+    """不用手动结束：过了凌晨 4 点，前一天的会话自动整理；今天的白天还在学，不动。"""
+    cid = _fresh_today()
+    _say(cid, "ghosted 是什么意思")
+    now = datetime.now()
+    assert cid not in organize.nightly(now)  # 今天的不整理
+    day = datetime.fromisoformat(daily.day_key(now))
+    tomorrow_4am = day + timedelta(days=1, hours=config.DAY_START_HOUR, minutes=5)
+    assert cid in organize.nightly(tomorrow_4am)
+    assert client.get(f"/api/conversations/{cid}/organize").json()["pending"] == 0
+    assert cid not in organize.nightly(tomorrow_4am)  # 整理过的不重复
+    _say(cid, "and ghosting?")
+    week_later = tomorrow_4am + timedelta(days=organize.NIGHTLY_LOOKBACK_DAYS + 1)
+    assert cid not in organize.nightly(week_later)  # 超过一周的不自动补
+
+
 def test_calendar_marks_days_green_or_red():
     cid = _fresh_today()
     _say(cid, "swamped 是什么意思")
@@ -272,10 +288,10 @@ def test_markers_parse_and_strip():
 
 
 def test_listen_markers_play_clips_and_resume():
-    text = "这里是 while，读得很轻。[慢放:15.6-17.4][放：17.4 - 15.6] [继续]"
+    text = "这里是 while，读得很轻。[慢放:15.6-17.4][放：17.4 - 15.6] [继续][收起]"
     assert markers.parse(text) == [{"kind": "clip", "start": 15.6, "end": 17.4, "rate": markers.SLOW_RATE},
                                    {"kind": "clip", "start": 15.6, "end": 17.4, "rate": 1.0},
-                                   {"kind": "resume"}]
+                                   {"kind": "resume"}, {"kind": "close_listen"}]
     assert markers.strip(text) == "这里是 while，读得很轻。"
 
 

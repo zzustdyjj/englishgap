@@ -36,6 +36,8 @@ ASR_MODEL = os.getenv("ASR_MODEL") or "fun-asr-realtime"
 ASR_API_KEY = os.getenv("ASR_API_KEY") or LLM_API_KEY
 # 贴视频链接时下载音频、切分段用的 ffmpeg（不在 PATH 里时写完整路径）
 FFMPEG = os.getenv("FFMPEG") or "ffmpeg"
+# 每天凌晨 4 点后自动整理前一天（演示模式和测试里不跑；设成 off 可以关掉）
+NIGHTLY_ORGANIZE = os.getenv("NIGHTLY_ORGANIZE", "on") != "off" and LLM_MODEL != "mock"
 
 # 访问密码；为空则不需要登录（仅限本机使用）。通过公网地址访问时必须设置
 ACCESS_PASSWORD = os.getenv("ACCESS_PASSWORD") or None

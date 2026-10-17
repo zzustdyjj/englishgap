@@ -1,18 +1,21 @@
-"""会话结束后的异步整理：用户确认结束 → 后台把这段会话里还没整理的部分交给整理模型，
-识别 GAP 入库、判定复习结果，再更新用户画像。不发通知；结果在“库状态”日历里看。
+"""每晚自动整理：一天过去（凌晨 4 点）后，后台把那天会话里还没整理的部分交给整理模型，
+识别 GAP 入库、判定复习结果，再更新用户画像。白天只管学，不用手动结束。结果在“库状态”日历里看。
 
 状态存在会话上（organize_status），服务重启也不丢；整理到一半重启的，标为失败，可以重试。
 """
 
+import logging
 import threading
-from datetime import datetime
+import time
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
-from . import extract, record_all
+from . import config, daily, extract, record_all
 from .db import SessionLocal
 from .models import Conversation
 
+log = logging.getLogger(__name__)
 _after_hooks: list = []  # 整理完一段会话后要做的事（如更新画像）：hook(db, conv, results)
 
 
@@ -80,3 +83,47 @@ def recover():
         for conv in db.scalars(select(Conversation).where(Conversation.organize_status == "running")):
             conv.organize_status, conv.organize_error = "failed", "服务重启，整理中断了，可以重试"
         db.commit()
+
+
+# ---------- 每晚自动整理 ----------
+
+NIGHTLY_LOOKBACK_DAYS = 7  # 只补最近一周没整理的（更早的去日历上点）
+CHECK_SECONDS = 600
+
+
+def due(db, now: datetime | None = None) -> list[int]:
+    """已经过去的日子里还有没整理内容的会话。今天的不算（白天还在学）；整理失败的不自动重试，免得反复失败反复花钱。"""
+    today = daily.day_key(now)
+    oldest = (date.fromisoformat(today) - timedelta(days=NIGHTLY_LOOKBACK_DAYS)).isoformat()
+    ids = []
+    for c in db.scalars(select(Conversation).order_by(Conversation.id)):
+        if c.organize_status in ("running", "failed"):
+            continue
+        if oldest <= daily.day_of(c) < today and extract.pending_count(c):
+            ids.append(c.id)
+    return ids
+
+
+def nightly(now: datetime | None = None) -> list[int]:
+    """把该整理的一段一段整理完（一段做完再下一段），返回整理了哪些会话。"""
+    with SessionLocal() as db:
+        ids = due(db, now)
+    for conv_id in ids:
+        start(conv_id, wait=True)
+    return ids
+
+
+def start_nightly():
+    """后台每 10 分钟看一眼：过了凌晨 4 点，前一天的就整理掉；服务重启后也会补上。"""
+    if not config.NIGHTLY_ORGANIZE:
+        return
+
+    def loop():
+        while True:
+            try:
+                nightly()
+            except Exception:  # noqa: BLE001  这一轮出错下一轮再试
+                log.exception("每晚整理出错")
+            time.sleep(CHECK_SECONDS)
+
+    threading.Thread(target=loop, daemon=True, name="nightly-organize").start()
