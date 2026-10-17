@@ -487,3 +487,21 @@ def test_welcome_back_only_after_a_while_and_once():
     assert msg and msg["kind"] == "welcome" and msg["role"] == "assistant" and msg["text"]
     assert client.post("/api/today/welcome").json()["message"] is None  # 上一句已经是招呼：不再打
     assert client.get("/api/today").json()["messages"][-1]["kind"] == "welcome"
+
+
+def test_voice_question_can_carry_screenshots(monkeypatch):
+    """通话中点 ＋ 挂上的截图，跟说的下一句话一起发：模型看得到图，消息里存着图。"""
+    seen = {}
+    real = llm.stream
+
+    def spy(msgs, model=None):
+        if "转写" not in str(msgs[0]["content"]):
+            seen["last"] = msgs[-1]["content"]
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "stream", spy)
+    cid = _fresh_today()
+    files = [("audio", ("a.wav", WAV, "audio/wav")), ("images", ("a.png", PNG, "image/png")), ("images", ("b.png", PNG, "image/png"))]
+    ev = _events(client.post(f"/api/conversations/{cid}/voice/stream", files=files))
+    done = next(e for e in ev if e["type"] == "done")
+    assert len(done["user"]["image_urls"]) == 2
+    assert sum(1 for p in seen["last"] if p.get("type") == "image_url") == 2

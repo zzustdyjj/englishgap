@@ -907,14 +907,17 @@ async function sendVoice(wav) {
   const aiEl = h("div", { class: "msg assistant" }, ...renderVoicePending(""));
   $("#messages").append(aiEl);
   scrollToBottom();
+  const refs = hc.refs.splice(0); // 通话中挂上的截图：跟这句话一起发
+  renderRefs();
   newTurn();
-  state.cardTurn = false;
-  caption("you", h("span", { class: "muted" }, "识别中…"));
+  state.cardTurn = refs.length > 0;
+  caption("you", thumbsOf(refs), h("span", { class: "muted" }, "识别中…"));
   captionAi("");
   pcm.streaming = state.status.tts === "server";
 
   const form = new FormData();
   form.append("audio", wav, "speech.wav");
+  refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   let reply = "";
   let failed = false;
@@ -929,11 +932,11 @@ async function sendVoice(wav) {
       if (ev.type === "transcript") {
         heard.textContent = ev.text;
         heard.className = "";
-        caption("you", ev.text);
+        caption("you", thumbsOf(refs), h("span", {}, ev.text));
         Iris.say(ev.text); // 你说的词像墨滴一样落进去
       } else if (ev.type === "correction") {
         heard.replaceChildren(...renderCorrected(ev.text, ev.correction));
-        caption("you", ...renderCorrected(ev.text, ev.correction));
+        caption("you", thumbsOf(refs), h("span", {}, ...renderCorrected(ev.text, ev.correction)));
         (ev.correction?.edits || []).filter((e) => e.type === "error").forEach((e) => Iris.markError(e.original));
       } else if (ev.type === "marker") {
         handleMarker(ev, turn);
@@ -967,7 +970,10 @@ async function sendVoice(wav) {
     failed = true;
     aiEl.remove();
     caption("you");
-    if (!reply && isNoSpeech(err)) userEl.remove(); // 没人说话：这条语音不留，重说就行
+    if (!reply && isNoSpeech(err)) { // 没人说话：这条语音不留，重说就行；截图放回去
+      userEl.remove();
+      if (refs.length) { hc.refs.unshift(...refs); renderRefs(); }
+    }
     else if (!reply) markVoiceFailed(userEl, heard, wav);
     toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
   } finally {
@@ -1111,12 +1117,12 @@ function setVoiceBusy(on) {
   voiceVisual();
 }
 
-// ● 暂停 / 继续听（醒着时）；睡着时不响应，只能双击唤醒
-// 在听：麦克风开着、没暂停
+// 在听：麦克风开着、没暂停（打字时、悬浮窗点了暂停时会暂停）
 const listeningOn = () => hf.on && !hf.muted;
-$("#mic-btn").addEventListener("click", () => {
-  if (!state.awake) return toast("双击唤醒 Iris", 1500);
-  listeningOn() ? pauseMic() : wakeIris();
+// ◉ 通话：开始（Iris 醒来，一直听）/ 结束（Iris 睡着）。白天学的东西每天凌晨 4 点自动整理
+$("#call-btn").addEventListener("click", () => {
+  unlockAudio();
+  state.awake ? sleepIris() : wakeIris();
 });
 
 // ---------- 首页：Iris ----------
@@ -1190,25 +1196,22 @@ function voiceVisual() {
   const capturing = listeningOn() && hf.state === "capturing";
   let mode, text;
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
-  else if (!state.awake) [mode, text] = ["sleep", "双击，唤醒 Iris"];
+  else if (!state.awake) [mode, text] = ["sleep", ""];
   else if (capturing) [mode, text] = ["listening", "在听你说"];
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
   else if (speech.playing || pcm.sources.size) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
   else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
-  else if (listeningOn()) [mode, text] = ["awake", "直接说就行"];
-  else if (hc.pausedHf) [mode, text] = ["awake", "在输入框里问 · 想说话点框里的 🎙"];
-  else [mode, text] = ["awake", "麦克风已暂停 · 点麦克风继续"];
+  else if (listeningOn()) [mode, text] = ["awake", "直接说就行 · 点这里打字"];
+  else [mode, text] = ["awake", "暂停了 · 点这里打字，点 ■ 结束"];
   Iris.setMode(mode);
   Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
   else if (mode !== "listening") Iris.level(0);
   $("#home-status").textContent = text;
-  const mic = $("#mic-btn");
-  mic.setAttribute("aria-pressed", String(state.awake && !listeningOn()));
-  mic.setAttribute("aria-label", listeningOn() ? "暂停麦克风" : "打开麦克风");
-  mic.classList.toggle("off", !listeningOn());
-  mic.classList.toggle("asleep", !state.awake);
-  $("#sleep-btn").disabled = !state.awake;
+  const call = $("#call-btn");
+  call.classList.toggle("live", state.awake);
+  call.setAttribute("aria-label", state.awake ? "结束通话" : "和 Iris 通话");
+  if (typeof updateBar === "function") updateBar();
   bubbleState(!state.awake ? "sleep" : listeningOn() ? mode : "paused");
   document.body.classList.toggle("iris-awake", state.awake);
   document.body.dataset.iris = mode; // 底栏麦克风的光环跟着状态动
@@ -1217,30 +1220,6 @@ function voiceVisual() {
 // 字幕：和回答卡片一起，默认显示；设置里可以关掉（语音对话只听不看，练听力）。打字、截图提问的回答总是显示
 function applyCaptions() {
   $("#vs-captions").classList.toggle("no-captions", !state.captions);
-}
-$("#home").addEventListener("click", (e) => {
-  if (e.target.closest(".home-controls, .sheet, .home-top, .iris-hit, #home-composer, #plus-menu, .vs-reply.card, .vs-thumb"))
-    return;
-  homeTap(e);
-});
-
-// 双击：睡着时唤醒（直接开始听），醒着时让她睡（不整理，整理每晚自动做）。单击不做事，防误触；前几次轻轻提示一下
-const tap = { last: 0, x: 0, y: 0, timer: 0 };
-function homeTap(e) {
-  const now = performance.now(), x = e?.clientX ?? 0, y = e?.clientY ?? 0;
-  clearTimeout(tap.timer);
-  if (now - tap.last < 350 && Math.hypot(x - tap.x, y - tap.y) < 40) {
-    tap.last = 0;
-    return state.awake ? sleepIris() : wakeIris();
-  }
-  Object.assign(tap, { last: now, x, y });
-  tap.timer = setTimeout(singleTapHint, 380);
-}
-function singleTapHint() {
-  if (state.awake) return;
-  let n = 0;
-  try { n = Number(localStorage.getItem("tapHints")) || 0; localStorage.setItem("tapHints", String(n + 1)); } catch {}
-  if (n < 3) toast("双击唤醒 Iris", 1500);
 }
 // ===== 首页左右划：右划拉出功能（抽屉），左划进土星（GAP 库）=====
 // 三处是同一片雾里的三个位置。只有一个数 nav.x：首页前景的横向位移（px）。0 = 首页，-屏宽 = 土星，+抽屉宽 = 功能。
@@ -1413,7 +1392,7 @@ window.irisBack = () => {
   if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
   if (b.contains("saturn-open")) { closeSaturn(); return true; }
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
-  if (!$("#home-composer").classList.contains("hidden")) { closeComposer(); return true; }
+  if (document.body.classList.contains("composing")) { closeComposer(); return true; }
   if (currentPage !== "home") { showPage("home"); return true; }
   return false;
 };
@@ -1490,7 +1469,7 @@ document.addEventListener("visibilitychange", async () => {
   hiddenAt = 0;
   // 部署了新版：没在说话、没在打字时直接刷新（刷新后今天的对话照样铺回来）
   const v = await api("/api/version").catch(() => null);
-  if (v && build && v.build !== build && !state.awake && !state.sending && $("#home-composer").classList.contains("hidden"))
+  if (v && build && v.build !== build && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
     return location.reload();
   if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
 });
@@ -1556,14 +1535,12 @@ new ResizeObserver(() => streamToBottom()).observe($("#vs-captions"));
 function captionYou(text, files = []) {
   newTurn();
   state.cardTurn = files.length > 0;
-  caption("you", files.length ? h("div", { class: "vs-thumbs" }, ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" }))) : null,
-    text ? h("span", {}, text) : null);
+  caption("you", thumbsOf(files), text ? h("span", {}, text) : null);
 }
+const thumbsOf = (files) => (files.length
+  ? h("div", { class: "vs-thumbs" }, ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" })))
+  : null);
 
-$("#kbd-btn").addEventListener("click", () => openComposer());
-
-// 睡觉：和醒着时双击一样。不整理——白天学的东西每天凌晨 4 点自动整理
-$("#sleep-btn").addEventListener("click", () => state.awake && sleepIris());
 
 // Iris 回复里的暗号：[确认结束?]（你说先这样、晚安）说完话就睡；[复习:编号] 浮出卡片；[播放:编号] 播放原音
 function handleMarker(ev, turn) {
@@ -1717,29 +1694,55 @@ function listenToBubble() {
   });
 }
 
-// ---------- 首页：输入框和 ＋ ----------
-// 打字、引用截图（相册或别的应用分享进来，最多 3 张）、🎙 说话转成文字（可以改了再发）。
-// 打字问的只显示回答；说话转文字问的回答读出来。输入框开着时免按键语音先停，免得你对着截图念叨被当成对 Iris 说话。
+// ---------- 首页：输入栏 ----------
+// ＋ 截图（相册或别的应用分享进来，最多 3 张）、视频链接、文件；中间打字，🎙 说话转成文字（可以改了再发）；右边 ◉ 通话。
+// 打字问的只显示回答；说话转文字问的回答读出来。通话中点中间一栏改成打字：先停下听，发完接着听。
+// 通话中点 ＋ 选的截图挂在输入栏上方，跟你说的下一句话一起发。
 const VIDEO_LINK = /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i;
 const MAX_REFS = 3;
 const hc = { refs: [], dictated: false, rec: false, viaHf: false, chunks: [], pausedHf: false };
 
-function openComposer({ focus = true, placeholder = "说说哪里不会" } = {}) {
+// 中间一栏：不在通话、或通话中在打字 → 输入框；通话中 → 状态。右边：有内容可发 → 发送，否则 → 通话
+function updateBar() {
+  const typing = document.body.classList.contains("composing");
+  const showInput = !state.awake || typing;
+  const draft = !!($("#hc-input").value.trim() || hc.refs.length);
+  $("#hc-input").classList.toggle("hidden", !showInput);
+  $("#hc-mic").classList.toggle("hidden", !showInput);
+  $("#bar-live").classList.toggle("hidden", showInput);
+  const send = showInput && draft;
+  $("#hc-send").classList.toggle("hidden", !send);
+  $("#call-btn").classList.toggle("hidden", send);
+}
+function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   closePlusMenu();
-  const box = $("#home-composer");
-  if (box.classList.contains("hidden") && listeningOn()) { pauseMic(); hc.pausedHf = true; }
-  box.classList.remove("hidden");
+  if (!document.body.classList.contains("composing") && listeningOn()) { pauseMic(); hc.pausedHf = true; }
   document.body.classList.add("composing");
   $("#hc-input").placeholder = placeholder;
   renderRefs();
+  updateBar();
   if (focus) $("#hc-input").focus();
 }
 function closeComposer() {
   if (hc.rec) stopDictation(false);
-  $("#home-composer").classList.add("hidden");
   document.body.classList.remove("composing");
+  $("#hc-input").placeholder = "问点什么…";
+  $("#hc-input").blur();
   if (hc.pausedHf) { hc.pausedHf = false; if (state.awake && hf.on) unmuteMic(); }
+  updateBar();
 }
+$("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
+// 点别处、什么也没写：收起（通话中就接着听）
+$("#hc-input").addEventListener("blur", () => setTimeout(() => {
+  if (document.activeElement !== $("#hc-input") && !hc.rec && !$("#hc-input").value.trim()) closeComposer();
+}, 200));
+$("#bar-live").addEventListener("click", () => openComposer());
+// 输入栏多高，对话流的底边就在它上面
+new ResizeObserver(() => {
+  const r = $(".home-controls").getBoundingClientRect();
+  if (r.height) document.documentElement.style.setProperty("--controls-h", `${Math.round(innerHeight - r.top)}px`);
+}).observe($(".home-controls"));
+
 function addRefs(files) {
   const room = MAX_REFS - hc.refs.length;
   if (files.length > room) toast(`一次最多 ${MAX_REFS} 张截图，多的没放进来`, 2500);
@@ -1751,14 +1754,14 @@ function renderRefs() {
     h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
     h("button", { type: "button", "aria-label": "去掉这张", onclick: () => { hc.refs.splice(i, 1); renderRefs(); } }, "×"))));
   $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
+  updateBar();
 }
 const autoGrow = () => { const t = $("#hc-input"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 140)}px`; };
-$("#hc-input").addEventListener("input", () => { autoGrow(); if (!$("#hc-input").value) hc.dictated = false; });
+$("#hc-input").addEventListener("input", () => { autoGrow(); if (!$("#hc-input").value) hc.dictated = false; updateBar(); });
 $("#hc-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); homeSend(); }
 });
-$("#home-composer").addEventListener("submit", (e) => { e.preventDefault(); homeSend(); });
-$("#hc-close").addEventListener("click", closeComposer);
+$("#home-bar").addEventListener("submit", (e) => { e.preventDefault(); homeSend(); });
 
 async function homeSend() {
   if (hc.rec) await stopDictation(true);
@@ -1786,12 +1789,12 @@ $("#hc-mic").addEventListener("click", async () => {
   }
   hc.rec = true;
   $("#hc-mic").classList.add("rec");
-  $("#hc-input").placeholder = "在听…说完再点一下";
+  $("#hc-input").placeholder = "在听…说完再点一下 🎙";
 });
 async function stopDictation(keep) {
   hc.rec = false;
   $("#hc-mic").classList.remove("rec");
-  $("#hc-input").placeholder = "说说哪里不会";
+  $("#hc-input").placeholder = "问点什么…";
   let wav = null, speech = 0;
   if (hc.viaHf) {
     hc.viaHf = false;
@@ -1850,7 +1853,8 @@ $("#hc-images").addEventListener("change", async (e) => {
   e.target.value = "";
   if (!files.length) return;
   addRefs(await Promise.all(files.map(shrinkImage)));
-  openComposer();
+  if (state.awake && !document.body.classList.contains("composing")) toast("截图挂好了：直接开口问", 2500);
+  else openComposer();
 });
 
 // ---------- 安卓 App：别的应用"分享到 Iris English" ----------
@@ -1878,8 +1882,9 @@ async function takeShare() {
   if (!images.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 视频链接：精听
   if (images.length) addRefs(images.map(base64ToFile));
   if (text) $("#hc-input").value = text.replace(/\s+/g, " ").slice(0, 2000);
+  if (state.awake && images.length && !text) return toast("截图挂好了：直接开口问", 2500); // 通话中：说出来就行
   openComposer();
-  if (images.length) toast("截图放好了：说说哪里不会（打字或点 🎙 说），也可以直接发", 3500);
+  if (images.length) toast("截图放好了：打字问，或点 🎙 说出来", 3500);
 }
 
 function base64ToFile(b64) {
@@ -2972,7 +2977,6 @@ async function showVersions(key, box) {
   Iris.setStyle(irisStyle());
   applyTheme();
   applyInsets();
-  Iris.onTap(homeTap);
   Iris.onRecallTap(recallAsk);
   listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));

@@ -838,7 +838,8 @@ def _opener_turn(attached: list[str]) -> dict:
 
 
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
-                  live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None) -> list[dict]:
+                  live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
+                  current_images: list[str] | None = None) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
@@ -882,6 +883,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
         history.append(_opener_turn(attached))
     if current_audio:
         parts = [{"type": "text", "text": t} for t in attached]
+        parts += [llm.image_part(config.UPLOAD_DIR / p) for p in current_images or []]
         history.append({"role": "user", "content": parts + [llm.audio_part(config.UPLOAD_DIR / current_audio)]})
     return history
 
@@ -1055,13 +1057,14 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
 
 @app.post("/api/conversations/{conv_id}/voice/stream")
 def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | None = Form(None),
-                      db: Session = Depends(get_db)):
+                      images: list[UploadFile] | None = File(None), db: Session = Depends(get_db)):
     """一轮语音对话（流式）。三件事同时进行：转写原话、生成回复并按句切开、逐句流式合成语音。
     事件：transcript（原话）、sentence（回复的一句）、pcm（一小段语音，24kHz 单声道 16 位，base64）、
     audio_fail（这一句合成失败）、done（保存好的两条消息）；出错时为 error。"""
     conv = _get_conv(db, conv_id)
+    image_paths = _save_images(images or [])  # 通话中挂上的截图（跟这句话一起问）
     audio_path = _save_wav(audio)
-    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos)
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos, current_images=image_paths)
     context = _last_ai_text(conv)
     out: queue.Queue = queue.Queue()  # 各线程产生的事件，按到达顺序发给前端
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
@@ -1084,7 +1087,8 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                     return
                 if voice.is_no_speech(transcript):  # 模型说没人说话：这一轮的回答不要了，后台也停下
                     stop.set()
-                    (config.UPLOAD_DIR / audio_path).unlink(missing_ok=True)
+                    for p in [audio_path, *image_paths]:
+                        (config.UPLOAD_DIR / p).unlink(missing_ok=True)
                     yield _sse({"type": "error", "detail": voice.NO_SPEECH})
                     return
                 yield _sse({"type": "transcript", "text": transcript})
@@ -1126,7 +1130,8 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                 return
 
         with SessionLocal() as s:
-            user_msg = Message(conversation_id=conv_id, role="user", text=transcript, audio_path=audio_path, correction=fix)
+            user_msg = Message(conversation_id=conv_id, role="user", text=transcript, audio_path=audio_path, correction=fix,
+                               image_path=image_paths[0] if image_paths else None, more_images=image_paths[1:] or None)
             ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply,
                              audio_path=voice.write_wav(pcm, tts.PCM_RATE) if pcm else None)
             s.add_all([user_msg, ai_msg])
