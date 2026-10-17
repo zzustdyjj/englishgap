@@ -470,6 +470,11 @@ def test_welcome_back_only_after_a_while_and_once():
         for m in db.query(Message).filter(Message.conversation_id == cid):
             m.created_at = datetime.now() - timedelta(minutes=30)
         db.commit()
+    assert client.post("/api/today/welcome").json()["message"] is None  # 才离开半小时：不打
+    with SessionLocal() as db:
+        for m in db.query(Message).filter(Message.conversation_id == cid):
+            m.created_at = datetime.now() - timedelta(hours=2)
+        db.commit()
     msg = client.post("/api/today/welcome").json()["message"]
     assert msg and msg["kind"] == "welcome" and msg["role"] == "assistant" and msg["text"]
     assert client.post("/api/today/welcome").json()["message"] is None  # 上一句已经是招呼：不再打

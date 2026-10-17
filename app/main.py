@@ -77,6 +77,17 @@ async def require_password(request: Request, call_next):
     return resp
 
 
+# 前端代码的版本：启动时按文件内容算一次。App 从后台切回来时比一下，变了就刷新页面
+# （App 一直挂在后台的话，WebView 不会重新加载页面，部署了新版也看不到）
+BUILD = hashlib.md5(b"".join(p.read_bytes() for p in sorted((config.BASE_DIR / "static").glob("*.*"))
+                             if p.suffix in (".js", ".css", ".html"))).hexdigest()[:12]
+
+
+@app.get("/api/version")
+def version():
+    return {"build": BUILD}
+
+
 def _https(request: Request) -> bool:
     return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
@@ -703,7 +714,7 @@ def _set_title(conv: Conversation, text: str):
         conv.title = text[:30]
 
 
-WELCOME_AFTER = timedelta(minutes=10)  # 离开多久再回来，Iris 才打招呼
+WELCOME_AFTER = timedelta(hours=1)  # 离开多久再回来，Iris 才打招呼
 
 
 @app.post("/api/today/welcome")

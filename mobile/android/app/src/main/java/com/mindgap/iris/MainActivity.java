@@ -2,6 +2,7 @@ package com.mindgap.iris;
 
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.webkit.WebView;
 
@@ -41,6 +42,13 @@ public class MainActivity extends BridgeActivity {
                     + "document.documentElement.style.setProperty('--sab','" + insetBottom + "px');"
                     + "document.documentElement.style.setProperty('--kb','" + ime + "px');", null));
             return insets;
+        });
+        // 手势导航下，从屏幕左边缘往右划是系统“返回”，网页收不到，拉不出功能栏。
+        // 左边缘中间这一段让给 App：从这里划进来就是拉抽屉（系统每条边最多让出 200dp）
+        webView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            float d = getResources().getDisplayMetrics().density;
+            int band = (int) (200 * d), y = (bottom - top - band) / 2;
+            ViewCompat.setSystemGestureExclusionRects(v, java.util.Collections.singletonList(new Rect(0, y, (int) (40 * d), y + band)));
         });
         ShareInbox.accept(this, getIntent()); // 从别的应用"分享到 Iris English"打开的
         // 系统返回（左右边缘往里划）：交给网页——先收抽屉、关土星、回到 Iris；网页说“已经在最外面了”，就退到后台（不关掉，对话不断）

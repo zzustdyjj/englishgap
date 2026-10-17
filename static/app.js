@@ -135,8 +135,10 @@ function chooseDialog(message, buttons) {
 // ---------- 今天的会话 ----------
 
 // 打开 app 就接上今天的会话；过了凌晨 4 点自动换成新的一天
+const PREVIEW_NEW_DAY = new URLSearchParams(location.search).has("newday");
 async function loadToday() {
   const conv = await api("/api/today");
+  if (PREVIEW_NEW_DAY) conv.messages = [];
   state.convId = conv.id;
   state.title = conv.title;
   state.day = conv.day;
@@ -1181,6 +1183,8 @@ function unmuteMic() {
 
 function sleepIris() {
   state.awake = false;
+  state.reviewCard = null;
+  renderReviewCard();
   if (hf.on) hfStop();
   stopPlayback();
   voiceVisual();
@@ -1454,6 +1458,10 @@ function newTurn() {
       h("div", { id: "vs-ai", class: "vs-line ai" }))));
   while (box.children.length > STREAM_TURNS) box.firstElementChild.remove();
   Iris.recall([]); // 开始聊了：漂着的旧 GAP 收起来，免得和对话叠在一起
+  if (state.reviewCard && state.reviewRevealed) { // 上一题答过了：复习卡收起来（下一题 Iris 会再浮出新的）
+    state.reviewCard = null;
+    renderReviewCard();
+  }
   state.turnGap = false;
   state.lastReply = "";
   state.lastMarkers = [];
@@ -1477,19 +1485,23 @@ function captionAi(reply, markers = []) {
 // 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
 // 今天还没聊过、刚离开没多久，服务器就不打招呼
 async function welcomeBack() {
-  if (state.awake || state.sending) return;
+  if (state.awake || state.sending || PREVIEW_NEW_DAY) return;
   const res = await api("/api/today/welcome", { method: "POST" }).catch(() => null);
   if (!res?.message || state.awake || state.sending) return;
   newTurn();
   captionAi(res.message.text);
 }
-let hiddenAt = 0;
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) {
-    hiddenAt = 0;
-    loadToday().then(welcomeBack).catch(() => {});
-  }
+let hiddenAt = 0, build = null;
+api("/api/version").then((v) => (build = v.build)).catch(() => {});
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return void (hiddenAt = Date.now());
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  // 部署了新版：没在说话、没在打字时直接刷新（刷新后今天的对话照样铺回来）
+  const v = await api("/api/version").catch(() => null);
+  if (v && build && v.build !== build && !state.awake && !state.sending && $("#home-composer").classList.contains("hidden"))
+    return location.reload();
+  if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
 });
 
 // 打开 app：把今天的对话铺回首页
