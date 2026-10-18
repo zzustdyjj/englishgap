@@ -737,3 +737,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .login-card .err { color: var(--iris-c2); margin: 0; font-size: 13px; }
 
 .app-version { text-align: center; margin: 32px 0 8px; letter-spacing: .08em; font-size: 12px; }
+
+/* 页面上从左往右划拉出功能栏：横向手势归我们，竖着照常滚动 */
+#main { touch-action: pan-y; }
+.cat-pills { touch-action: pan-x pan-y; }

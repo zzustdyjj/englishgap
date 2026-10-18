@@ -1407,15 +1407,43 @@ window.irisBack = () => {
     navGo();
     return true;
   }
-  if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
+  if (b.contains("drawer-open")) { // 功能栏开着：在首页就收起；在功能栏的页面上就回 Iris（不然收起又拉出，来回打转）
+    b.remove("drawer-open");
+    if (currentPage !== "home" && !isWide()) showPage("home");
+    return true;
+  }
   if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
   if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
   if (pageBack()) return true;
+  // 功能栏里的页面（同一级）：返回是拉出功能栏，从那里选去哪（大多数抽屉式 App 都这样）
+  if (DRAWER_PAGES.has(currentPage) && !isWide()) { b.add("drawer-open"); return true; }
   if (currentPage !== "home") { showPage(navStack.pop() || "home", { back: true }); return true; }
   return false;
 };
+const DRAWER_PAGES = new Set([...document.querySelectorAll("#drawer .nav-item[data-page]")].map((b) => b.dataset.page)
+  .filter((p) => p !== "home"));
+
+// 页面上从左往右划：拉出功能栏（和返回键一样）；功能栏开着时往左划：收起。首页有自己的手势（见上面的 nav）
+let pageSwipe = null;
+addEventListener("pointerdown", (e) => {
+  if (currentPage === "home" || isWide() || e.pointerType === "mouse" || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
+  pageSwipe = { x: e.clientX, y: e.clientY, t: performance.now() };
+}, true);
+addEventListener("pointerup", (e) => {
+  const s = pageSwipe;
+  pageSwipe = null;
+  if (!s || performance.now() - s.t > 800) return;
+  const dx = e.clientX - s.x, dy = e.clientY - s.y;
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+  const open = document.body.classList.contains("drawer-open");
+  if ((dx > 0) === open) return;
+  document.body.classList.toggle("drawer-open", !open);
+  swallowClickUntil = performance.now() + 400; // 划完紧跟着的那次点击不算（不然会点开手指底下的那一条）
+}, true);
+addEventListener("pointercancel", () => (pageSwipe = null), true);
+
 // 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
 function pageBack() {
   if (currentPage === "history" && !$("#day-view").classList.contains("hidden")) { loadHistory(); return true; }
