@@ -1,0 +1,20 @@
+// 只给本机测试 APK 使用正式签名，以便测试已安装的正式 App，避免卸载/清数据。
+// 密钥配置仍在被 Git 忽略的 keystore.properties；不输出任何密钥或密码。
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        def path = System.getenv('SATURN_SIGNING_PROPERTIES')
+        def source = path ? new File(path) : new File(project.rootDir, 'keystore.properties')
+        if (!source.isFile()) throw new GradleException('原生悬浮窗测试需要本机正式签名配置。')
+        def props = new Properties()
+        source.withInputStream { props.load(it) }
+        def keyFile = new File(props['storeFile'])
+        if (!keyFile.isAbsolute()) keyFile = new File(source.parentFile, props['storeFile'])
+        project.android.signingConfigs.debug {
+            storeFile = keyFile
+            storePassword = props['storePassword']
+            keyAlias = props['keyAlias']
+            keyPassword = props['keyPassword']
+        }
+    }
+}

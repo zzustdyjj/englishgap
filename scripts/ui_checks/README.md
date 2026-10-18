@@ -76,3 +76,20 @@ Remove-Item Env:CDP_URL
 交互原则参考 Apple [Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/)：新输入接管当前画面，不等待旧动画结束。`static/interaction.js` 按物理手势识别点按和尾随 click；导航从当前位移改向；卡片只有可见部分接收输入，退出遮罩不阻挡下一次操作；异步选择只接受最新请求。
 
 历史列表动效单独运行 `python scripts/ui_checks/history_cascade.py`。它使用 Web Animations 的时间取样检查真实渲染出的高度和透明度，另用 CDP 触摸验证展开中点按；系统要求减少动态效果时，列表直接展开或收起。截图为 `history-opening.png`。
+
+## 原生土星悬浮窗
+
+`BubbleOverlayTest` 在手机上直接展示原生控件，检查品牌、状态文字、两个操作、结束确认和吸边中重新按住；不打开麦克风或发送学习消息。手机需已有悬浮窗权限。
+
+在 `mobile/android` 内、使用 JDK 21：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest
+.\gradlew.bat :app:assembleDebugAndroidTest -I ../../scripts/ui_checks/android_overlay.gradle
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w com.saturn.english.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+测试 APK 复用本机正式签名，目标 App 保持正式包；不要为签名冲突卸载主 App 或清数据。在 worktree 内可用 `SATURN_SIGNING_PROPERTIES` 指向主仓库的本机签名配置文件，不能把配置复制进提交。只构建 `:app:` 测试，第三方库的示例测试不在本项目范围内。
+
+传入 `-e preview true` 可把展开的悬浮窗留在屏幕上约 20 秒供实拍。测试还会保存深浅底色快照到手机的 `Android/data/com.saturn.english/files/ui-checks/overlay-expanded*.png`。验收后可卸载仅用于测试的 `com.saturn.english.test`。
