@@ -47,6 +47,29 @@ with sync_playwright() as pw:
            nav.drag=null;nav.rightAt=0;cancelAnimationFrame(nav.raf);nav.raf=0;
            nav.x=nav.target=0;navApply();showPage('home');""")
         page.wait_for_timeout(340)
+    # 从栏内的滚动容器起手，也应当横向跟手；不能只测右侧的遮罩。
+    for selector,label in (('#drawer button[data-page=gaps]','功能按钮'),('.drawer-nav','栏内空白'),('.dh-item','历史条目')):
+        reset();J("document.body.classList.add('drawer-open');toggleDrawerHistory(true)")
+        page.wait_for_timeout(900)
+        box=page.locator(selector).first.bounding_box()
+        x=box['x']+box['width']-24
+        y=box['y']+(box['height']*.7 if selector=='.drawer-nav' else box['height']/2)
+        touch('touchStart',x,y)
+        for delta in (20,45,75,110,145,180):
+            touch('touchMove',x-delta,y);page.wait_for_timeout(16)
+        check(f'从{label}上左划时功能栏跟手移动',J('nav.drag?.axis === "x" && nav.x < drawerW()-100'))
+        touch('touchEnd');page.wait_for_timeout(750)
+        check(f'从{label}上左划可以收起且不误打开页面',J('nav.x===0 && currentPage==="home"'))
+    reset();J("document.body.classList.add('drawer-open');toggleDrawerHistory(true)");page.wait_for_timeout(900)
+    J("""window.__drawerDays=drawerHist.days;
+      drawerHist.days=Array.from({length:25},(_,i)=>({...drawerHist.days[0],conversation_id:99500+i,title:'滚动测试 '+i}));
+      drawerHist.shown=25;renderDrawerHistory();document.querySelector('.drawer-nav').scrollTop=0;""")
+    touch('touchStart',180,500)
+    for y in (470,430,380,320,250,200):
+        touch('touchMove',180,y);page.wait_for_timeout(16)
+    touch('touchEnd');page.wait_for_timeout(250)
+    check('栏内历史仍可上下滚动，且不误打开对话或关闭功能栏',J('document.querySelector(".drawer-nav").scrollTop>100 && nav.x===drawerW() && currentPage==="home"'))
+    J('drawerHist.days=window.__drawerDays;delete window.__drawerDays;drawerHist.shown=6;renderDrawerHistory();document.querySelector(".drawer-nav").scrollTop=0')
     for delay in (0,20,50):
         reset();touch('touchStart',40,500)
         for x in (80,120,160,210):

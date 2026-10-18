@@ -745,7 +745,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 
 /* 功能栏：所有页面拉出的手感一样（位移都由 app.js 的 navApply 写，不用 CSS 过渡） */
 @media (max-width: 899px) { #drawer { transition: none; } }
-.drawer-nav { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+/* 这里是触摸起点最近的滚动容器，必须自身保留竖向滚动、把横向拖动交给导航。 */
+.drawer-nav { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; }
 .drawer-nav::-webkit-scrollbar { display: none; }
 /* 历史对话：可展开的一行，下面是每天的对话 */
 .nav-chev { width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;

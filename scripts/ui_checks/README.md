@@ -25,7 +25,7 @@ python -m uvicorn app.main:app --port 8001
 | `saturn_from_pages.py` | 各页面往左划进土星（设置页不行），返回回到原来的页面 |
 | `startup_and_drawer_list.py` | 启动时 JS 还没跑起来那一刻屏幕是首页的样子（不闪顶栏）；点功能栏里的对话会收起；列表有“收起” |
 | `rapid_back_and_drawer_intent.py` | 卡片快速返回 / 首帧取消 / 退场重开、抽屉拖动与取消不误触、17 天历史分页重绘不误开对话；失败返回非零退出码 |
-| `interruptible_transitions.py` | 0/20/50ms 连续点按、动画中返回与取消、卡片和土星退出时点按、列表按住刷新、历史/精听请求乱序与菜单取消；支持真机 CDP |
+| `interruptible_transitions.py` | 栏内按钮/空白/历史条目左划收起、长历史上下滚动、0/20/50ms 连续点按、动画中返回与取消、卡片和土星退出时点按、列表按住刷新、历史/精听请求乱序与菜单取消；支持真机 CDP |
 | `phone_probe.py` | **真机**：接上手机的 WebView 调试端口，记录一次右划过程中的 pointer 事件（看手势被谁收走） |
 | `phone_swipe.py` | **真机**：用 `adb shell input swipe` 在手机上真实地划，截图看结果 |
 
