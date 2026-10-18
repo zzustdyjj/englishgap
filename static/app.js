@@ -76,7 +76,7 @@ function showPage(name, { back = false } = {}) {
   currentPage = name;
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
-  document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   document.body.classList.toggle("on-chat", name === "chat");
   document.body.classList.toggle("on-home", name === "home");
   $("#home").classList.toggle("hidden", name !== "home");
@@ -116,7 +116,7 @@ function closeDrawerOnNarrow() {
 }
 $("#menu-btn").addEventListener("click", toggleDrawer);
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
-document.querySelectorAll(".nav-item[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
+document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1244,7 +1244,7 @@ const drawerW = () => $("#drawer").offsetWidth || 272;
 function navTarget() {
   const b = document.body.classList;
   if (b.contains("saturn-open")) return -innerWidth;
-  if (b.contains("drawer-open") && b.contains("on-home") && !isWide()) return drawerW();
+  if (b.contains("drawer-open") && !isWide()) return drawerW();
   return 0;
 }
 const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer"),
@@ -1264,8 +1264,7 @@ function navApply() {
   navEls.backdrop.style.display = x > 0 ? "block" : "";
   navEls.backdrop.style.opacity = x > 0 ? Math.min(1, x / dw).toFixed(3) : "";
   navEls.saturn.style.transform = `translate3d(${W + x}px,0,0)`;
-  navEls.drawer.style.transform = document.body.classList.contains("on-home")
-    ? `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` : "";
+  navEls.drawer.style.transform = `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)`;
   navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3);
   Iris.pan(hx * 0.3);
   if (x < 0) saturnShow();
@@ -1313,7 +1312,7 @@ function dragMove(x, y) {
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
-  const lo = d.from === "drawer" ? 0 : -innerWidth, hi = d.from === "saturn" || isWide() ? 0 : drawerW();
+  const lo = d.from === "drawer" || d.from === "page" ? 0 : -innerWidth, hi = d.from === "saturn" || isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
   if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
@@ -1341,7 +1340,7 @@ $("#home").addEventListener("pointerdown", (e) => {
 });
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
   el.addEventListener("pointerdown", (e) => {
-    if (currentPage === "home" && document.body.classList.contains("drawer-open") && !isWide()) dragStart("drawer", e.clientX, e.clientY);
+    if (document.body.classList.contains("drawer-open") && !isWide()) dragStart("drawer", e.clientX, e.clientY);
   });
 }
 addEventListener("pointermove", (e) => dragMove(e.clientX, e.clientY));
@@ -1420,33 +1419,60 @@ window.irisBack = () => {
   // 功能栏里的页面（同一级）：返回是拉出功能栏，从那里选去哪（大多数抽屉式 App 都这样）
   if (DRAWER_PAGES.has(currentPage) && !isWide()) { b.add("drawer-open"); return true; }
   if (currentPage !== "home") { showPage(navStack.pop() || "home", { back: true }); return true; }
-  return false;
+  // 首页什么都没开着：第一下只提示，两秒内再按一下才退到后台（防误触）
+  if (performance.now() - (state.backAt || 0) < 2000) return false;
+  state.backAt = performance.now();
+  toast("再按一次返回键退出", 2000);
+  return true;
 };
-const DRAWER_PAGES = new Set([...document.querySelectorAll("#drawer .nav-item[data-page]")].map((b) => b.dataset.page)
-  .filter((p) => p !== "home"));
+const DRAWER_PAGES = new Set(["gaps", "materials", "settings", "history", "chat"]);
 
-// 页面上从左往右划：拉出功能栏（和返回键一样）；功能栏开着时往左划：收起。首页有自己的手势（见上面的 nav）
-let pageSwipe = null;
-addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || isWide() || e.pointerType === "mouse" || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
-  pageSwipe = { x: e.clientX, y: e.clientY, t: performance.now() };
-}, true);
-addEventListener("pointerup", (e) => {
-  const s = pageSwipe;
-  pageSwipe = null;
-  if (!s || performance.now() - s.t > 800) return;
-  const dx = e.clientX - s.x, dy = e.clientY - s.y;
-  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
-  const open = document.body.classList.contains("drawer-open");
-  if ((dx > 0) === open) return;
-  document.body.classList.toggle("drawer-open", !open);
-  swallowClickUntil = performance.now() + 400; // 划完紧跟着的那次点击不算（不然会点开手指底下的那一条）
-}, true);
-addEventListener("pointercancel", () => (pageSwipe = null), true);
+// 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
+$("#main").addEventListener("pointerdown", (e) => {
+  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open")
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
+  dragStart("page", e.clientX, e.clientY);
+});
+
+// ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
+const drawerHist = { open: false, shown: 6, days: [] };
+try { drawerHist.open = localStorage.getItem("drawerHistory") === "1"; } catch {}
+async function loadDrawerHistory() {
+  if (!drawerHist.open) return;
+  const days = await api("/api/days").catch(() => null);
+  if (days) drawerHist.days = days;
+  renderDrawerHistory();
+}
+function renderDrawerHistory() {
+  const box = $("#drawer-history");
+  $("#nav-history").setAttribute("aria-expanded", String(drawerHist.open));
+  $("#nav-history").classList.toggle("open", drawerHist.open);
+  box.hidden = !drawerHist.open;
+  if (!drawerHist.open) return;
+  const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
+  const rows = drawerHist.days.slice(0, drawerHist.shown).map((d) => h("button", {
+    type: "button", class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
+    onclick: () => { drawerHist.viewing = d.conversation_id; openDay(d.conversation_id); },
+  }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
+  box.replaceChildren(...[...rows,
+    !drawerHist.days.length && h("div", { class: "dh-empty" }, "还没有对话"),
+    drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
+      onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+  ].filter(Boolean));
+}
+$("#nav-history").addEventListener("click", () => {
+  drawerHist.open = !drawerHist.open;
+  try { localStorage.setItem("drawerHistory", drawerHist.open ? "1" : ""); } catch {}
+  if (drawerHist.open) { drawerHist.shown = 6; loadDrawerHistory(); }
+  renderDrawerHistory();
+});
+// 每次拉出功能栏：列表刷新一下（今天的主题、新的一天）
+new MutationObserver(() => document.body.classList.contains("drawer-open") && loadDrawerHistory())
+  .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+renderDrawerHistory();
 
 // 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
 function pageBack() {
-  if (currentPage === "history" && !$("#day-view").classList.contains("hidden")) { loadHistory(); return true; }
   if (currentPage === "materials" && typeof mat !== "undefined") {
     if (mat.current != null) { mat.current = null; loadMaterials(); return true; }
     if ($("#mat-form").children.length) { $("#mat-form").replaceChildren(); return true; }

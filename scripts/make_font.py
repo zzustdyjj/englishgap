@@ -14,7 +14,7 @@ from fontTools.varLib import instancer
 
 SRC = sys.argv[1] if len(sys.argv) > 1 else r"C:\Windows\Fonts\NotoSerifSC-VF.ttf"
 OUT = Path(__file__).resolve().parent.parent / "static" / "fonts"
-TEXT = ("Iris GAP 库 资料 精听 库状态 历史 设置 导出 复习 今天 学习资料 MindGap English"
+TEXT = ("Iris GAP 库 资料 精听 库状态 历史 设置 导出 复习 今天 学习资料 MindGap English 历史对话 Saturn"
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ·")
 
 OUT.mkdir(exist_ok=True)

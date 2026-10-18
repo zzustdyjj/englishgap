@@ -427,8 +427,21 @@ def _day_summary(db: Session, day: str, convs: list[Conversation]) -> dict:
         status = "done"
     main = next((c for c in convs if c.day), convs[0])
     return {"day": day, "title": daily.day_title(day), "conversation_id": main.id, "gaps": gap_count,
+            "topic": _day_topic(db, ids),
             "pending": pending, "status": status,
             "error": next((c.organize_error for c in convs if c.organize_status == "failed"), None)}
+
+
+def _day_topic(db: Session, conv_ids: list[int]) -> str:
+    """这天聊了什么（功能栏“历史对话”里显示）：整理过的取那天记下的前三个 GAP，还没整理的取第一句问话。"""
+    names = db.scalars(select(Unit.display).join(Gap).join(Encounter).where(Encounter.conversation_id.in_(conv_ids))
+                       .order_by(Encounter.id).limit(12)).all()
+    names = list(dict.fromkeys(names))[:3]
+    if names:
+        return " · ".join(names)
+    first = db.scalar(select(Message.text).where(Message.conversation_id.in_(conv_ids), Message.role == "user",
+                                                 Message.text != "").order_by(Message.id).limit(1))
+    return re.sub(r"\s+", " ", first or "").strip()[:40]
 
 
 def _days(db: Session, month: str | None = None) -> list[dict]:
