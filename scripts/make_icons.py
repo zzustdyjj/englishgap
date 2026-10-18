@@ -1,4 +1,4 @@
-"""App 图标：深色底上一朵白色细线鸢尾（和抽屉里的 Iris 图标、通知栏小图标、悬浮球里是同一朵）。
+"""App 图标（Saturn English）：深色底上一颗土星——暖色的星球，一道倾斜的细环，和 GAP 库里的土星同一个配色。
 生成网页图标、安卓桌面图标（旧式 / 圆形 / 自适应前景+背景）、启动图。
 需要：pip install playwright（用本机的 Edge 渲染，channel="msedge"）。
 用法：python scripts/make_icons.py    改完后要重新打 APK，手机桌面上才会变。
@@ -15,15 +15,21 @@ IRIS = ('<path d="M12 11.2C10.4 8.6 10.6 5.2 12 2.6c1.4 2.6 1.6 6 0 8.6z"/><path
         '<path d="M12.6 10.6c2.2-1.2 3.5-3.4 3.3-6-2 .9-3.3 3-3.3 6z"/><path d="M12 11.2c-2.6-.9-5.6-.2-7.6 2.2 1.1 1.6 2.8 2.1 4.3 1.6 1.5-.6 2.5-2 3.3-3.8z"/>'
         '<path d="M12 11.2c2.6-.9 5.6-.2 7.6 2.2-1.1 1.6-2.8 2.1-4.3 1.6-1.5-.6-2.5-2-3.3-3.8z"/><path d="M12 12.5v9"/><path d="M12 20.2c1.3-1.8 2.9-2.8 4.6-3.1"/>')
 DEFS = '''<defs>
-  <radialGradient id="bg" cx=".5" cy=".42" r=".75"><stop offset="0" stop-color="#2a1d2b"/><stop offset="1" stop-color="#0d0a10"/></radialGradient>
-  <radialGradient id="orb" cx=".42" cy=".38" r=".62"><stop offset="0" stop-color="#ffd2a0"/><stop offset=".35" stop-color="#ff8a5c"/>
-    <stop offset=".7" stop-color="#e8508a" stop-opacity=".85"/><stop offset="1" stop-color="#e8508a" stop-opacity="0"/></radialGradient>
-  <filter id="mist" x="-50%" y="-50%" width="200%" height="200%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="3" seed="7"/>
-    <feDisplacementMap in="SourceGraphic" scale="14"/><feGaussianBlur stdDeviation="2.2"/></filter>
+  <radialGradient id="bg" cx=".5" cy=".42" r=".75"><stop offset="0" stop-color="#241a26"/><stop offset="1" stop-color="#0b090e"/></radialGradient>
+  <radialGradient id="planet" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="#ffe6c8"/><stop offset=".45" stop-color="#f2be8e"/>
+    <stop offset="1" stop-color="#b8674f"/></radialGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#f2c99a" stop-opacity=".28"/>
+    <stop offset="1" stop-color="#f2c99a" stop-opacity="0"/></radialGradient>
+  <linearGradient id="ring" x1="0" x2="1"><stop offset="0" stop-color="#f6dcc0" stop-opacity=".35"/><stop offset=".5" stop-color="#fff1e2"/>
+    <stop offset="1" stop-color="#f6dcc0" stop-opacity=".35"/></linearGradient>
 </defs>'''
-# 只有一朵白色细线鸢尾（不打光），画在 100×100 的坐标里，居中
-MARK = (f'<g transform="translate(15.8 15.7) scale(2.85)" fill="none" stroke="#fff6ee" stroke-width="1.3" stroke-linecap="round" '
-        f'stroke-linejoin="round">{IRIS}</g>')
+# 土星，画在 100×100 的坐标里，居中。环：后半圈（上弧）先画、被星球挡住；前半圈（下弧）最后画、压在星球上
+RING_BACK = ('<g transform="rotate(-16 50 50)" fill="none" stroke="url(#ring)" stroke-linecap="butt">'
+             '<path d="M15 50 A35 9.5 0 0 1 85 50" stroke-width="2.4"/><path d="M10 50 A40 11.5 0 0 1 90 50" stroke-width=".9" opacity=".55"/></g>')
+RING_FRONT = ('<g transform="rotate(-16 50 50)" fill="none" stroke="url(#ring)" stroke-linecap="butt">'
+              '<path d="M85 50 A35 9.5 0 0 1 15 50" stroke-width="2.4"/><path d="M90 50 A40 11.5 0 0 1 10 50" stroke-width=".9" opacity=".55"/></g>')
+MARK = (f'<circle cx="50" cy="50" r="34" fill="url(#glow)"/>{RING_BACK}'
+        f'<circle cx="50" cy="50" r="19.5" fill="url(#planet)"/>{RING_FRONT}')
 
 
 def svg(kind):

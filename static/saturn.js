@@ -1,4 +1,5 @@
-// 土星：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
+// Saturn：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
+// 底部图例点一类：这一类亮着，其他的隐下去。右上角进 GAP 列表、库状态。
 // 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾）。
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
@@ -125,7 +126,7 @@ scene.add(ringGroup);
 let rocks = null, dust = null, rockData = [], signature = "";
 const RING_IN = 0.8, BAND = 0.11, DUST = RING_IN + BAND * 6 + 0.08;
 
-function buildRing(gaps, firstTime) {
+function buildRing(gaps) {
   if (rocks) { ringGroup.remove(rocks); rocks.geometry.dispose(); }
   const now = Date.now();
   rockData = gaps.map((g) => {
@@ -134,22 +135,18 @@ function buildRing(gaps, firstTime) {
     const ang = Math.random() * Math.PI * 2;
     const rad = solved ? DUST + Math.random() * 0.18 : RING_IN + band * BAND + Math.random() * BAND * 0.9;
     const due = g.status === "active" && (!g.due_at || new Date(g.due_at).getTime() <= now);
-    const fresh = now - new Date(g.created_at).getTime() < 3 * 86400 * 1000;
     const seen = Math.min(6, g.encounters?.length || 1);
     const stab = g.stability ? Math.min(1, Math.log2(1 + g.stability) / 6) : 0.3;
-    return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: (solved ? 0.01 : 0.016) + seen * 0.004,
+    return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: (solved ? 0.008 : 0.012) + seen * 0.003,
       spin: Math.random() * 2 - 1, due, solved, stab, color: solved ? "#8c8590" : CATEGORIES[band][1],
-      enter: fresh && firstTime ? 1 : 0 }; // 新来的从外面缓缓飞进环里
+      cat: solved ? "已解决" : CATEGORIES[band][0], fade: 1 }; // fade：1 正常，选了别的类别时慢慢隐到很淡
   });
   const geo = new THREE.IcosahedronGeometry(1, 0);
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.05, flatShading: true });
   rocks = new THREE.InstancedMesh(geo, mat, Math.max(1, rockData.length));
   rocks.count = rockData.length;
   const c = new THREE.Color();
-  rockData.forEach((r, i) => {
-    c.set(r.color).multiplyScalar(0.55 + 0.45 * r.stab); // 记得越牢越亮
-    rocks.setColorAt(i, c);
-  });
+  rockData.forEach((r, i) => rocks.setColorAt(i, rockColor(r, c)));
   ringGroup.add(rocks);
   if (!dust) { // 环上的细尘，让它远看也像一道环
     const n = 2600, pos = new Float32Array(n * 3);
@@ -164,22 +161,36 @@ function buildRing(gaps, firstTime) {
   }
 }
 
+// 记得越牢越亮；被图例“隐下去”时压到很暗（深色背景上就是半透明的感觉）
+const tmpColor = new THREE.Color();
+function rockColor(r, c = tmpColor) {
+  return c.set(r.color).multiplyScalar((0.55 + 0.45 * r.stab) * (0.1 + 0.9 * r.fade));
+}
+let focusCat = null; // 图例选中的类别（null = 全部）
+
 const dummy = new THREE.Object3D();
 function updateRocks(t, dt) {
   if (!rocks) return;
   const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
+  let recolor = false;
   rockData.forEach((r, i) => {
     r.ang += dt * (0.03 / Math.sqrt(r.rad)); // 内圈转得快；整体很慢，显得稳
-    if (r.enter > 0) r.enter = Math.max(0, r.enter - dt / 3.5);
-    const rad = r.rad + r.enter * 1.6;
-    dummy.position.set(Math.cos(r.ang) * rad, r.y + r.enter * 0.6, Math.sin(r.ang) * rad);
+    const want = !focusCat || r.cat === focusCat ? 1 : 0;
+    if (r.fade !== want) {
+      r.fade = want > r.fade ? Math.min(1, r.fade + dt * 3) : Math.max(0, r.fade - dt * 3);
+      rocks.setColorAt(i, rockColor(r));
+      recolor = true;
+    }
+    dummy.position.set(Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
-    const s = r.size * (r.due ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
+    const lift = focusCat && r.cat === focusCat ? 1.5 : 1; // 选中的这一类稍微大一点
+    const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
     dummy.scale.set(s, s * 0.8, s * 0.9);
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
   });
   rocks.instanceMatrix.needsUpdate = true;
+  if (recolor) rocks.instanceColor.needsUpdate = true;
   rocks.material.emissive = new THREE.Color(0xff9f6a).multiplyScalar(0.25 * pulse);
 }
 
@@ -227,8 +238,25 @@ $("#ui-toggle").addEventListener("click", () => {
   applyUi(off);
   try { localStorage.setItem("solarUiOff", off ? "1" : ""); } catch {}
 });
-$("#legend").innerHTML = CATEGORIES.map(([c, col]) => `<span><i style="background:${col}"></i>${c}</span>`).join("")
-  + `<span><i style="background:#8c8590"></i>已解决</span><span>发光：今天到期</span>`;
+$("#legend").innerHTML = [...CATEGORIES, ["已解决", "#8c8590"]]
+  .map(([c, col]) => `<button type="button" data-cat="${c}" aria-pressed="false"><i style="background:${col}"></i>${c}</button>`).join("");
+$("#legend").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-cat]");
+  if (!b) return;
+  focusCat = focusCat === b.dataset.cat ? null : b.dataset.cat; // 再点一下同一类：恢复全部
+  $("#legend").classList.toggle("picking", !!focusCat);
+  for (const x of $("#legend").querySelectorAll("button")) {
+    x.classList.toggle("on", x.dataset.cat === focusCat);
+    x.setAttribute("aria-pressed", String(x.dataset.cat === focusCat));
+  }
+});
+// 右上角：GAP 列表、库状态（在 App 里打开对应页面，返回时回到这里）
+for (const b of document.querySelectorAll(".tool[data-open]")) {
+  b.addEventListener("click", () => {
+    if (embedded) tell({ type: "saturn:open", page: b.dataset.open });
+    else location.href = `/#${b.dataset.open}`;
+  });
+}
 
 // ---------- 手势：抓住土星转；在星空里往右划回 Iris；点石头 ----------
 const pointer = { down: false };
@@ -286,6 +314,7 @@ function tap(x, y) {
   const m = new THREE.Matrix4(), v = new THREE.Vector3();
   let best = null, bestD = 32;
   for (let i = 0; i < rockData.length; i++) {
+    if (rockData[i].fade < 0.5) continue;
     rocks.getMatrixAt(i, m);
     v.setFromMatrixPosition(m).applyMatrix4(rocks.matrixWorld).project(camera);
     if (v.z > 1) continue;
@@ -321,10 +350,7 @@ async function load() {
   if (r.status === 401) { if (!embedded) location.href = "/login"; return; }
   const gaps = (await r.json()).filter((g) => !g.unit.ignored);
   const sig = gaps.map((g) => `${g.id}:${g.status}:${g.due_at}:${g.stability}`).join(",");
-  if (sig !== signature) { buildRing(gaps, !signature); signature = sig; }
-  const due = gaps.filter((g) => g.status === "active" && (!g.due_at || new Date(g.due_at) <= new Date())).length;
-  $("#title").textContent = `GAP 库 · ${gaps.length}`;
-  $("#sub").textContent = due ? `今天有 ${due} 个到期` : gaps.length ? "今天没有到期的" : "还没有 GAP，和 Iris 聊聊天就会有";
+  if (sig !== signature) { buildRing(gaps); signature = sig; }
 }
 
 // ---------- 动画：只在看得见时渲染 ----------

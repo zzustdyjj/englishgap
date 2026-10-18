@@ -65,6 +65,7 @@ let currentPage = null;
 
 function showPage(name) {
   if (currentPage === "home" && name !== "home") closeVoiceScreen();
+  if (name !== "gaps" && name !== "library") state.fromSaturn = false;
   currentPage = name;
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
@@ -90,6 +91,9 @@ function setTopbar() {
   const actions = [];
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
+  }
+  if (state.fromSaturn && (currentPage === "gaps" || currentPage === "library")) {
+    actions.push(h("button", { class: "ghost top-btn", title: "回到土星", onclick: backFromPage }, "Saturn ›"));
   }
   $("#top-actions").replaceChildren(...actions);
 }
@@ -1398,9 +1402,16 @@ window.irisBack = () => {
   if (b.contains("saturn-open")) { closeSaturn(); return true; }
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
-  if (currentPage !== "home") { showPage("home"); return true; }
+  if (currentPage !== "home") { backFromPage(); return true; }
   return false;
 };
+// 从土星点进来的页面（GAP 列表、库状态）：返回回到土星；别的页面回到 Iris
+function backFromPage() {
+  const toSaturn = state.fromSaturn;
+  state.fromSaturn = false;
+  showPage("home");
+  if (toSaturn) openSaturn();
+}
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
@@ -1409,6 +1420,11 @@ addEventListener("message", (e) => {
   else if (m.type === "saturn:drag") dragMove(m.x, m.y);
   else if (m.type === "saturn:drag-end") dragEnd();
   else if (m.type === "saturn:close") closeSaturn();
+  else if (m.type === "saturn:open" && PAGES[m.page]) { // 土星页右上角：GAP 列表、库状态。返回时回到土星
+    closeSaturn();
+    state.fromSaturn = true;
+    showPage(m.page);
+  }
   else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
     closeSaturn();
     if (currentPage !== "home") showPage("home");
@@ -1426,7 +1442,7 @@ addEventListener("keydown", (e) => {
 // ---------- 首页的对话流 ----------
 // 今天的对话从下往上排，越往上越淡，往上滑能看今天更早的。闲聊是字幕；
 // 回答了学习点（带 [GAP:…]）、截图提问、精听放原声的，这一轮的回答是卡片
-const STREAM_TURNS = 60; // 首页最多留多少轮（更早的去抽屉“今天”看）
+const STREAM_TURNS = 60; // 首页最多留多少轮（更早的去抽屉“历史”看）
 function newTurn() {
   const box = $("#vs-captions");
   for (const id of ["vs-you", "vs-card", "gap-chips", "vs-ai"]) box.querySelector(`#${id}`)?.removeAttribute("id");
@@ -1888,7 +1904,7 @@ $("#hc-images").addEventListener("change", async (e) => {
   else openComposer();
 });
 
-// ---------- 安卓 App：别的应用"分享到 Iris English" ----------
+// ---------- 安卓 App：别的应用"分享到 Saturn English" ----------
 // 刷视频时截图 → 分享给 Iris：回到首页，截图成为输入框里的引用（最多 3 张），打字或说话转文字问哪里不会。
 // 分享视频链接：做成精听资料；分享一段文字：放进输入框。
 

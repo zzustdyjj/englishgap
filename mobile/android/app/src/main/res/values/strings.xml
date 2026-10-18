@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Iris English</string>
-    <string name="title_activity_main">Iris English</string>
+    <string name="app_name">Saturn English</string>
+    <string name="title_activity_main">Saturn English</string>
     <string name="package_name">com.mindgap.iris</string>
     <string name="custom_url_scheme">com.mindgap.iris</string>
 </resources>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07060b">
-<title>GAP 库</title>
+<title>Saturn</title>
 <script>if (window.parent !== window) document.documentElement.classList.add("embedded");</script>
 <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif+SC:wght@300;400&display=swap">
@@ -22,20 +22,27 @@ body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); 
 .top { position: fixed; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: flex-start; z-index: 3;
        pointer-events: none; }
 .top .heading { flex: 1; text-align: center; transition: opacity .6s; }
-#title { font: 300 15px/1.6 "Noto Serif SC", "Songti SC", serif; letter-spacing: .3em; padding-left: .3em; opacity: .8; }
-#sub { font: 300 11px/1.6 var(--font-ui); letter-spacing: .12em; color: var(--muted); opacity: .8; }
-.top .spacer { width: 44px; }
+/* 标题只有一个词：Saturn。宽字距的衬线大写，很淡 */
+#title { font: 400 17px/1.6 var(--font-word); letter-spacing: .62em; padding-left: .62em; text-transform: uppercase; opacity: .78;
+         margin-top: 8px; }
+.top .spacer { width: 132px; }
+.top .tools { display: flex; }
 /* 右上角很淡的小眼睛：隐藏所有文字，只剩土星 */
-#ui-toggle { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg); opacity: .35;
+#ui-toggle, .tool { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg); opacity: .35;
              display: flex; align-items: center; justify-content: center; padding: 0; }
-#ui-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+#ui-toggle svg, .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
 #ui-toggle .slash { display: none; }
 body.ui-off #ui-toggle .slash { display: inline; }
-body.ui-off #legend, body.ui-off .top .heading { opacity: 0 !important; }
+body.ui-off #legend, body.ui-off .top .heading, body.ui-off .tool { opacity: 0 !important; pointer-events: none; }
 #legend { position: fixed; left: 16px; right: 16px; bottom: calc(var(--sab) + 22px); display: flex; flex-wrap: wrap; justify-content: center;
-          gap: 4px 14px; font: 300 11px/1.6 var(--font-ui); letter-spacing: .1em; color: var(--muted); z-index: 2; transition: opacity .6s;
-          pointer-events: none; opacity: .75; }
-#legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+          gap: 2px 4px; font: 300 11px/1.6 var(--font-ui); letter-spacing: .1em; color: var(--muted); z-index: 2; transition: opacity .6s; }
+/* 图例：点一类，这一类的石头亮着，其他的隐下去；再点一下恢复 */
+#legend button { border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; padding: 8px 8px;
+                 border-radius: 999px; opacity: .75; transition: opacity .3s, background .3s; }
+#legend button:active { background: rgba(255, 255, 255, .06); }
+#legend.picking button { opacity: .35; }
+#legend.picking button.on { opacity: 1; color: var(--fg); }
+#legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 #card { position: fixed; left: 12px; right: 12px; bottom: calc(var(--sab) + 16px); z-index: 4; background: var(--card);
         border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; backdrop-filter: blur(14px);
         transform: translateY(calc(100% + 60px)); visibility: hidden; transition: visibility .35s, transform .35s cubic-bezier(.2,.8,.2,1);
@@ -60,10 +67,18 @@ body.ui-off #back-hint { opacity: 0; }
 <canvas id="scene" aria-label="土星：环里每块石头是一个 GAP。右划回到 Iris"></canvas>
 <div class="top">
   <span class="spacer"></span>
-  <div class="heading"><div id="title">GAP 库</div><div id="sub"></div></div>
+  <div class="heading"><div id="title">Saturn</div></div>
+  <div class="tools">
+  <button class="tool" type="button" data-open="gaps" aria-label="GAP 列表：搜索、编辑每一条">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7h11M8.5 12h11M8.5 17h11"/><circle cx="4.6" cy="7" r=".6"/><circle cx="4.6" cy="12" r=".6"/><circle cx="4.6" cy="17" r=".6"/></svg>
+  </button>
+  <button class="tool" type="button" data-open="library" aria-label="库状态：每天整理了什么">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>
+  </button>
   <button id="ui-toggle" type="button" aria-label="隐藏文字" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16"/></svg>
   </button>
+  </div>
 </div>
 <div id="back-hint" aria-hidden="true"></div>
 <div id="legend"></div>
