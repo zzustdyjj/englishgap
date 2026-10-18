@@ -1248,7 +1248,7 @@ function navTarget() {
   return 0;
 }
 const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer"),
-  backdrop: $("#drawer-backdrop") };
+  backdrop: $("#drawer-backdrop"), main: $("#main") };
 function navApply() {
   const x = nav.x, W = innerWidth, dw = drawerW();
   if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
@@ -1260,6 +1260,7 @@ function navApply() {
   // 只写 transform / opacity：合成器直接挪图层，不用重新排版
   const hx = Math.min(0, x); // 只有去土星时首页才跟着走；拉功能栏时首页不动，功能栏盖上来
   navEls.home.style.transform = hx ? `translate3d(${hx}px,0,0)` : "";
+  navEls.main.style.transform = hx && currentPage !== "home" ? `translate3d(${hx}px,0,0)` : ""; // 页面上往左拖进土星：页面也跟着走
   navEls.stage.style.transform = hx ? `translate3d(${-hx}px,0,0)` : ""; // 雾不跟着前景走，在里面自己挪三成
   navEls.backdrop.style.display = x > 0 ? "block" : "";
   navEls.backdrop.style.opacity = x > 0 ? Math.min(1, x / dw).toFixed(3) : "";
@@ -1312,7 +1313,8 @@ function dragMove(x, y) {
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
-  const lo = d.from === "drawer" || d.from === "page" ? 0 : -innerWidth, hi = d.from === "saturn" || isWide() ? 0 : drawerW();
+  const lo = d.from === "drawer" || (d.from === "page" && !SATURN_FROM(currentPage)) ? 0 : -innerWidth;
+  const hi = d.from === "saturn" || isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
   if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
@@ -1426,6 +1428,8 @@ window.irisBack = () => {
   return true;
 };
 const DRAWER_PAGES = new Set(["gaps", "materials", "settings", "history", "chat"]);
+// 往左拖进土星：首页和各个页面都可以，设置页不行
+const SATURN_FROM = (page) => page !== "settings";
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
