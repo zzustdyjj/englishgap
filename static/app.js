@@ -1234,7 +1234,10 @@ function applyCaptions() {
 // ===== 首页左右划：右划拉出功能（抽屉），左划进土星（GAP 库）=====
 // 三处是同一片雾里的三个位置。只有一个数 nav.x：首页前景的横向位移（px）。0 = 首页，-屏宽 = 土星，+抽屉宽 = 功能。
 // 手指按住拖，前景跟手；雾固定在屏幕上，只挪三成（视差）；往土星那边雾慢慢沉进深空。松手过了一半就过去，不到就弹回。
-let swallowClickUntil = 0; // 划完紧跟着的那次 click 吞掉，免得顺手把 Iris 叫醒
+// 划完抬手时浏览器会顺带产生一次 click：只吞这一次（抬手后几十毫秒内），之后主动点的都算数——
+// 功能栏、土星还在滑的时候就能点里面的东西，不用等它停稳
+let swallowClickUntil = 0;
+const SWALLOW_MS = 80;
 addEventListener("click", (e) => {
   if (performance.now() < swallowClickUntil) { e.stopPropagation(); e.preventDefault(); }
 }, true);
@@ -1322,8 +1325,8 @@ function dragMove(x, y) {
 function dragEnd() {
   const d = nav.drag;
   nav.drag = null;
-  if (!d || d.axis !== "x") return;
-  swallowClickUntil = performance.now() + 400;
+  if (!d || d.axis !== "x") { navGo(); return; } // 只是点了一下（没拖）：滑到一半被按停的动画接着走完
+  swallowClickUntil = performance.now() + SWALLOW_MS;
   learnedSwipe();
   const v = d.vx; // px/ms，快速一甩也算
   let dest;
@@ -1437,6 +1440,29 @@ $("#main").addEventListener("pointerdown", (e) => {
       || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
   dragStart("page", e.clientX, e.clientY);
 });
+
+// ---------- 功能栏里的点按：不等浏览器的 click ----------
+// 功能栏还在滑、或者刚划出来就点，浏览器常把这一下当成“按停滑动”，不发 click——点了没反应。
+// 所以按下、抬起在同一个按钮上、手指没怎么动，就立刻执行；之后浏览器要是再补一次 click，忽略掉（不执行两次）
+const drawerTap = { el: null, x: 0, y: 0 };
+$("#drawer").addEventListener("pointerdown", (e) => {
+  Object.assign(drawerTap, { el: e.target.closest("button"), x: e.clientX, y: e.clientY });
+});
+$("#drawer").addEventListener("pointerup", (e) => {
+  const el = e.target.closest("button");
+  const ok = el && el === drawerTap.el && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) < 10;
+  drawerTap.el = null;
+  if (!ok) return;
+  el.dataset.tappedAt = String(performance.now());
+  el.click();
+});
+$("#drawer").addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (el && e.isTrusted && performance.now() - Number(el.dataset.tappedAt || 0) < 700) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}, true);
 
 // ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
 const drawerHist = { open: false, shown: 6, days: [] };
