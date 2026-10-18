@@ -49,6 +49,5 @@ Files: settings/overlay copy in static/app.js, app/build.gradle, handoff/README.
 
 - [x] Expose enable/disable edge handle, bump 1.0.5/code6, document actual behavior and verification limits.
 - [x] Run pre-existing UI checks again plus capture/voice checks, review full diff independently and resolve material findings.
-- [ ] Commit task paths, ff-only main, deploy web changes, build official APK, verify certificate/debug setting, install -r and exercise Home/edge/capture/cancel/end on phone.
-- [ ] Stop test servers, remove test-only APK and archive worktree after successful handoff.
-
+- [x] Commit task paths, ff-only main, deploy web changes, build official APK, verify certificate/debug setting, install -r and exercise Home/edge/capture/cancel/end on phone.
+- [x] Stop test servers, remove test-only APK and archive worktree after successful handoff.
