@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "mobile/android/app/src/main/res"
 ICONS = ROOT / "static/icons"
 SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("icon-source.png")
-BG = (17, 16, 19)  # 源图四周的底色：自适应图标的背景、启动图的底都用它，接得上
-
 src = Image.open(SRC).convert("RGBA")
+# 底色：取源图四个角的平均色。自适应图标的背景、启动图的底都用它，和图接得上
+_corners = [src.convert("RGB").getpixel((x, y)) for x in (2, src.width - 3) for y in (2, src.height - 3)]
+BG = tuple(sum(c[i] for c in _corners) // len(_corners) for i in range(3))
 
 
 def scaled(size):
