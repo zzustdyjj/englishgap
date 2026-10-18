@@ -53,10 +53,15 @@ def record_one(conv_id: int) -> list[dict]:
             conv = db.get(Conversation, conv_id)
             if conv is None:
                 return []
+            results: list[dict] = []
             try:
-                return extract.record(db, conv)
-            except extract.NothingToRecord:
-                return []
+                while extract.pending_count(conv):  # 分段整理：每段做完就存，中途出错前面的不丢，重试从断的地方接着
+                    try:
+                        results += extract.record(db, conv, limit=extract.CHUNK_MESSAGES)
+                    except extract.NothingToRecord:
+                        break
+                    db.expire(conv, ["messages"])
+                return results
             except Exception:
                 db.rollback()
                 raise

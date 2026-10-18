@@ -1474,10 +1474,10 @@ def test_record_first_then_delete_skips_failures(monkeypatch):
     ask(bad, "what does 'kerfuffle' mean")
     real = extract.record
 
-    def flaky(db, conv):
+    def flaky(db, conv, **kw):
         if conv.id == bad:
             raise llm.LLMError("模型出错")
-        return real(db, conv)
+        return real(db, conv, **kw)
 
     monkeypatch.setattr(extract, "record", flaky)
     r = client.post("/api/conversations/delete", json={"ids": [ok, bad], "record_first": True})

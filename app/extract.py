@@ -4,19 +4,21 @@
 """
 
 import difflib
+import logging
 import re
 from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import clips, config, correct, llm, schedule, taxonomy, weave
+from . import clips, config, correct, llm, schedule, taxonomy, weave, markers
 from .grammar_points import GRAMMAR_PREFIX, normalize_point
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, Unit, UnitAlias
 from .prompts import EXTRACT_REVIEW_RULES, EXTRACT_SYSTEM, OCR_SYSTEM
 
 UNIT_TYPES = {"word", "chunk", "expression", "grammar", "pronunciation"}
 GAP_TYPES = {"看不懂", "不会用", "说错写错", "听不出", "分不清"}
+log = logging.getLogger(__name__)
 LEVELS = {"已解释", "提示下复述", "独立说出", "新场景用对"}
 SKILLS = {"读", "听", "说", "写"}
 PRONUNCIATION_PREFIX = "发音:"
@@ -538,10 +540,51 @@ def pending_count(conv: Conversation) -> int:
     return len(_unrecorded(conv))
 
 
-def record(db: Session, conv: Conversation) -> list[dict]:
+CHUNK_MESSAGES = 24  # 一次交给整理模型的消息数（约 12 轮）：太长了模型读不过来，会漏记
+
+
+def _chunk(pending: list[Message], limit: int) -> list[Message]:
+    """前 limit 条，往后补到 AI 的回答为止：一问一答不拆开。"""
+    if len(pending) <= limit:
+        return pending
+    end = limit
+    while end < len(pending) and pending[end].role != "user":
+        end += 1
+    return pending[:end]
+
+
+def _candidates(messages: list[Message]) -> list[dict]:
+    """Iris 当场标出的学习点（[GAP:类别:内容]），去重。"""
+    seen, out = set(), []
+    for m in messages:
+        if m.role != "assistant":
+            continue
+        for g in markers.gaps(m.text):
+            key = g["text"].lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(g)
+    return out
+
+
+def _uncovered(cands: list[dict], items: list, skipped: list) -> list[str]:
+    """当场标了、整理结果里既没记也没说为什么不记的。"""
+    seen = " ".join(str(x).lower() for x in [
+        *((i.get("unit") or {}).get("display", "") for i in items if isinstance(i, dict)),
+        *((i.get("unit") or {}).get("key", "") for i in items if isinstance(i, dict)),
+        *((s.get("text", "") if isinstance(s, dict) else s) for s in skipped or []),
+    ])
+    # 语法、发音点入库时会换成规范的名字（如“wish + past tense”记成“虚拟语气…”），按文字对不上，不查
+    return [c["text"] for c in cands if c["category"] not in ("语法", "发音") and c["text"].lower() not in seen]
+
+
+def record(db: Session, conv: Conversation, limit: int | None = None) -> list[dict]:
+    """记录还没整理的消息。limit：只做前面这么多条（分段整理，见 organize / record_all）。"""
     pending = _unrecorded(conv)
     if not pending:
         raise NothingToRecord()
+    if limit:
+        pending = _chunk(pending, limit)
 
     candidates = candidate_units(db, "\n".join(m.text for m in pending))
     known = {u.id for u in candidates}
@@ -572,6 +615,10 @@ def record(db: Session, conv: Conversation) -> list[dict]:
         parts.insert(0, {"type": "text", "text": f"这段对话附上了学习资料{titles}。"
                          "用户问到资料里的内容时，encounter.source_text 照抄资料里的原句，scene 写明是在看哪份资料时遇到的。"
                          "用户自己说的、写的句子（包括说错的）不是资料里的，source_text 不要写资料原句。"})
+    cands = _candidates(pending)
+    if cands:  # 当场标出的学习点：逐条决定记不记，不能悄悄漏掉
+        parts.append({"type": "text", "text": "\n【Iris 当场标出的候选，逐条决定：记就输出一条 items；不记就写进 skipped 并说明原因】\n"
+                      + "\n".join(f"- {c['category']}：{c['text']}" for c in cands)})
     drill_ids = weave.drilled_ids(pending)  # 专门复习时 Iris 问到的
     review_gaps = weave.judge_list(db, conv, candidates, drill_ids)  # 学生可能在对话里自己用上了以前的 GAP
     if review_gaps:
@@ -582,6 +629,8 @@ def record(db: Session, conv: Conversation) -> list[dict]:
     except llm.LLMError:  # 输出很长时偶尔会写坏 JSON：再要一次
         data = llm.parse_json(llm.complete(messages, model=model))
     items = data.get("items") or []
+    if missed := _uncovered(cands, items, data.get("skipped")):
+        log.warning("会话 %s 整理时漏了当场标出的候选：%s", conv.id, "、".join(missed))
 
     items = _ensure_misheard_items(pending, items, audio_map)
 

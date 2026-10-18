@@ -124,7 +124,7 @@ def test_failed_organize_is_red_and_can_retry(monkeypatch):
     cid = _fresh_today()
     _say(cid, "hang out 是什么意思")
 
-    def boom(db, conv):
+    def boom(db, conv, **_):
         raise llm.LLMError("模型调用失败：额度用完了")
     monkeypatch.setattr(extract, "record", boom)
     client.post(f"/api/conversations/{cid}/end")
@@ -524,3 +524,27 @@ def test_listen_fixup_adds_missing_markers_and_words():
     assert markers.strip(_listen_fixup("接着听吧", "[打开视频:1]", ("mini", 1))) == "好，接着听。"
     # 正常的回复不动
     assert _listen_fixup("this 怎么读", "读 /ðɪs/。", ("open", 1)) == "读 /ðɪs/。"
+
+
+def test_long_day_is_organized_in_chunks_with_live_tags_as_checklist(monkeypatch):
+    """一天几十轮一次交给模型会漏记（10 月 17 日：50 个当场标记，0 个新 GAP）：分段整理，当场标的学习点逐条列给模型。"""
+    cid = _fresh_today()
+    with SessionLocal() as db:
+        for i in range(30):
+            db.add_all([Message(conversation_id=cid, role="user", text=f"word{i} 是什么意思"),
+                        Message(conversation_id=cid, role="assistant", text=f"[GAP:单词:word{i}] word{i} 的意思是……")])
+        db.commit()
+    prompts = []
+    real = llm.complete
+
+    def spy(msgs, model=None):
+        if "提炼" in str(msgs[0]["content"]):
+            prompts.append(str(msgs[1]["content"]))
+        return real(msgs, model)
+    monkeypatch.setattr(llm, "complete", spy)
+    organize.start(cid, wait=True)
+    assert len(prompts) >= 3  # 60 条消息分成几段
+    assert all("Iris 当场标出的候选" in p for p in prompts)
+    assert "word0" in prompts[0] and "word29" in prompts[-1] and "word29" not in prompts[0]
+    with SessionLocal() as db:
+        assert extract.pending_count(db.get(Conversation, cid)) == 0
