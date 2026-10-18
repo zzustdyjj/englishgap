@@ -26,6 +26,7 @@ python -m uvicorn app.main:app --port 8001
 | `startup_and_drawer_list.py` | 启动时 JS 还没跑起来那一刻屏幕是首页的样子（不闪顶栏）；点功能栏里的对话会收起；列表有“收起” |
 | `rapid_back_and_drawer_intent.py` | 卡片快速返回 / 首帧取消 / 退场重开、抽屉拖动与取消不误触、17 天历史分页重绘不误开对话；失败返回非零退出码 |
 | `interruptible_transitions.py` | 栏内按钮/空白/历史条目左划收起、长历史上下滚动、0/20/50ms 连续点按、动画中返回与取消、卡片和土星退出时点按、列表按住刷新、历史/精听请求乱序与菜单取消；支持真机 CDP |
+| `history_cascade.py` | 历史列表高度过渡、条目错落淡入、收起中反向展开、动画中点开、相同数据刷新不重播、减少动态效果 |
 | `phone_probe.py` | **真机**：接上手机的 WebView 调试端口，记录一次右划过程中的 pointer 事件（看手势被谁收走） |
 | `phone_swipe.py` | **真机**：用 `adb shell input swipe` 在手机上真实地划，截图看结果 |
 
@@ -73,3 +74,5 @@ Remove-Item Env:CDP_URL
 真机模式只查看页面和操作界面，不发送学习消息；慢请求用内存里的模拟 api 复现，不改真实资料。正式 APK 默认不开 WebView 调试，测试后应恢复正式签名版。`UI_ASSETS_ROOT` 可指向隔离 worktree，在手机会话里临时拦截网页和静态文件来预览候选代码，结束后取消拦截并刷新；它不部署服务器。
 
 交互原则参考 Apple [Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/)：新输入接管当前画面，不等待旧动画结束。`static/interaction.js` 按物理手势识别点按和尾随 click；导航从当前位移改向；卡片只有可见部分接收输入，退出遮罩不阻挡下一次操作；异步选择只接受最新请求。
+
+历史列表动效单独运行 `python scripts/ui_checks/history_cascade.py`。它使用 Web Animations 的时间取样检查真实渲染出的高度和透明度，另用 CDP 触摸验证展开中点按；系统要求减少动态效果时，列表直接展开或收起。截图为 `history-opening.png`。

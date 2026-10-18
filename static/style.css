@@ -750,11 +750,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .drawer-nav::-webkit-scrollbar { display: none; }
 /* 历史对话：可展开的一行，下面是每天的对话 */
 .nav-chev { width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
-            stroke-linejoin: round; opacity: .55; transition: transform .25s; }
+            stroke-linejoin: round; opacity: .55; transition: transform .38s cubic-bezier(.22,1,.36,1); }
 #nav-history.open .nav-chev { transform: rotate(90deg); }
 #nav-history.open { opacity: .9; }
-.drawer-history { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 10px 46px; }
+.drawer-history { overflow: clip; flex-shrink: 0; }
+.dh-list { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 10px 46px; }
 .drawer-history[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .nav-chev { transition: none; } }
 .dh-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; text-align: left; border: 0;
            border-radius: 12px; padding: 8px 10px; background: transparent; color: var(--iris-fg); }
 .dh-item:active { background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }

@@ -94,6 +94,7 @@ with sync_playwright() as pw:
     page.locator('.dh-actions button').first.tap()
     check("最后一页显示十七天且不再有更多", page.locator('.dh-item').count() == 17 and page.locator('.dh-actions button').count() == 1)
     page.locator('.dh-actions button').last.tap()
+    page.wait_for_function("document.querySelector('#drawer-history').hidden")  # 收起现在会先柔和退场。
     check("长列表可以收起", J("document.querySelector('#drawer-history').hidden"))
     check("没有脚本异常", not errors)
     page.screenshot(path=str(OUT / f'rapid_back_drawer_{theme}.png'))

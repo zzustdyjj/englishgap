@@ -1451,7 +1451,9 @@ $("#main").addEventListener("pointerdown", (e) => {
 // 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
 
 // ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
-const drawerHist = { open: false, shown: 6, days: [] };
+const drawerHist = { open: false, shown: 6, days: [], visible: false, rendered: null, motion: null };
+const drawerHistList = h("div", { class: "dh-list" });
+$("#drawer-history").append(drawerHistList);
 try { drawerHist.open = localStorage.getItem("drawerHistory") === "1"; } catch {}
 async function loadDrawerHistory() {
   if (!drawerHist.open) return;
@@ -1462,27 +1464,82 @@ async function loadDrawerHistory() {
 function renderDrawerHistory() {
   const box = $("#drawer-history");
   if (window.TapControl?.deferRender(box,renderDrawerHistory)) return;
-  $("#nav-history").setAttribute("aria-expanded", String(drawerHist.open));
-  $("#nav-history").classList.toggle("open", drawerHist.open);
-  box.hidden = !drawerHist.open;
-  if (!drawerHist.open) return;
+  const open = drawerHist.open, toggled = open !== drawerHist.visible;
+  $("#nav-history").setAttribute("aria-expanded", String(open));
+  $("#nav-history").classList.toggle("open", open);
+  box.setAttribute("aria-hidden", String(!open));
+  if (!open && !toggled) return;
   const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
-  const rows = drawerHist.days.slice(0, drawerHist.shown).map((d) => h("button", {
-    type: "button", class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
-    onclick: () => {
-      drawerHist.viewing = d.conversation_id;
-      document.body.classList.remove("drawer-open");
-      openDay(d.conversation_id);
-    },
-  }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
-  box.replaceChildren(...[...rows,
-    !drawerHist.days.length && h("div", { class: "dh-empty" }, "还没有对话"),
-    drawerHist.days.length > 0 && h("div", { class: "dh-actions" },
-      drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
-        onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
-      h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
-  ].filter(Boolean));
+  const days = drawerHist.days.slice(0, drawerHist.shown);
+  const key = JSON.stringify([days.map(d=>[d.conversation_id,d.day,d.title,d.topic]),drawerHist.days.length,viewing,state.day]);
+  // 相同数据的后台刷新不重建命中节点，也不让正在展开的条目从头播放。
+  if (open && !toggled && key === drawerHist.rendered) return;
+  const height = box.hidden ? 0 : box.getBoundingClientRect().height;
+  const starts = new Map(box.hidden ? [] : [...drawerHistList.children].map(el=>{
+    const style=getComputedStyle(el);
+    return [el.dataset.historyKey,{opacity:style.opacity,transform:style.transform}];
+  }));
+  box.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  drawerHist.motion = null;
+  if (open && key !== drawerHist.rendered) {
+    const rows = days.map((d) => h("button", {
+      type: "button", "data-history-key": `day:${d.conversation_id}`, class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
+      onclick: () => {
+        drawerHist.viewing = d.conversation_id;
+        document.body.classList.remove("drawer-open");
+        openDay(d.conversation_id);
+      },
+    }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
+    drawerHistList.replaceChildren(...[...rows,
+      !drawerHist.days.length && h("div", { class: "dh-empty", "data-history-key": "empty" }, "还没有对话"),
+      drawerHist.days.length > 0 && h("div", { class: "dh-actions", "data-history-key": "actions" },
+        drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
+          onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+        h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
+    ].filter(Boolean));
+    drawerHist.rendered = key;
+  }
+  drawerHist.visible = open;
+  box.hidden = false;
+  for (const button of drawerHistList.querySelectorAll('button')) button.tabIndex = open ? 0 : -1;
+  if (!open && box.contains(document.activeElement)) $("#nav-history").focus({preventScroll:true});
+  if (reduceMotion || (!isWide() && nav.x <= 0)) {
+    box.style.height = "";box.hidden = !open;return;
+  }
+  animateDrawerHistory(height, starts);
 }
+function animateDrawerHistory(height, starts) {
+  const box = $("#drawer-history"), open = drawerHist.open;
+  const target = open ? drawerHistList.getBoundingClientRect().height : 0;
+  box.style.height = `${target}px`;
+  const motion = box.animate([{height:`${height}px`},{height:`${target}px`}],
+    {duration:open ? 520 : 320,easing:open ? "cubic-bezier(.22,1,.36,1)" : "cubic-bezier(.4,0,.2,1)",fill:"both"});
+  drawerHist.motion = motion;
+  let entering = 0;
+  const rows = [...drawerHistList.children];
+  rows.forEach((el,i)=>{
+    const start = starts.get(el.dataset.historyKey) || {opacity:0,transform:"translateY(-7px)"};
+    if (open && +start.opacity >= .999) return;
+    const delay = open ? (+start.opacity>0 ? 0 : Math.min(entering++*35,175)) : Math.min((rows.length-1-i)*18,100);
+    const a = el.animate([start,{opacity:open ? 1 : 0,transform:open ? "translateY(0)" : "translateY(-5px)"}],
+      {duration:open ? 300 : 160,delay,easing:"cubic-bezier(.22,1,.36,1)",fill:"both"});
+    if (open) a.onfinish=()=>a.cancel();
+  });
+  motion.onfinish=()=>{
+    if (drawerHist.motion !== motion) return;
+    drawerHist.motion = null;
+    box.hidden = !drawerHist.open;
+    box.style.height = "";
+    motion.cancel();
+    if (box.hidden) box.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  };
+}
+$(".drawer-nav").addEventListener("pointerdown",e=>{
+  if (!e.isPrimary || e.button !== 0 || !drawerHist.open || !drawerHist.motion) return;
+  // 开始使用列表时先交还完整的滚动范围，避免浏览器把尚未铺开的列表判成不可滚动。
+  // 标题在列表上方，连续点标题仍从当前高度反向；条目的淡入继续自然完成。
+  if (e.clientY >= $("#drawer-history").getBoundingClientRect().top) drawerHist.motion.finish();
+},true);
 function toggleDrawerHistory(open = !drawerHist.open) {
   drawerHist.open = open;
   try { localStorage.setItem("drawerHistory", open ? "1" : ""); } catch {}
