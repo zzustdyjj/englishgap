@@ -24,6 +24,7 @@ python -m uvicorn app.main:app --port 8001
 | `drawer_early_tap.py` | 功能栏还在滑的时候就点里面的一项，要立刻生效（划出来之后 120 / 250 ms、按返回拉出来 100 ms） |
 | `saturn_from_pages.py` | 各页面往左划进土星（设置页不行），返回回到原来的页面 |
 | `startup_and_drawer_list.py` | 启动时 JS 还没跑起来那一刻屏幕是首页的样子（不闪顶栏）；点功能栏里的对话会收起；列表有“收起” |
+| `rapid_back_and_drawer_intent.py` | 卡片快速返回 / 首帧取消 / 退场重开、抽屉拖动与取消不误触、17 天历史分页重绘不误开对话；失败返回非零退出码 |
 | `phone_probe.py` | **真机**：接上手机的 WebView 调试端口，记录一次右划过程中的 pointer 事件（看手势被谁收走） |
 | `phone_swipe.py` | **真机**：用 `adb shell input swipe` 在手机上真实地划，截图看结果 |
 
@@ -40,3 +41,19 @@ python scripts/ui_checks/phone_probe.py 150 800 800       # 从 (150,800) 划到
 
 Playwright 用 `chromium.connect_over_cdp("http://127.0.0.1:9333")` 能直接操作手机里的页面（刷新、执行 JS、读状态）。
 Git Bash 里调 adb 要加 `MSYS_NO_PATHCONV=1`，不然 `/sdcard` 之类的路径会被改写。
+
+## 快速操作与长历史回归
+
+先运行上面的五个浏览器检查，再运行新增的边界检查（使用同一个临时测试服务器）：
+
+```powershell
+$env:BASE="http://127.0.0.1:8001"
+python scripts/ui_checks/rapid_back_and_drawer_intent.py
+$env:UI_THEME="light"
+python scripts/ui_checks/rapid_back_and_drawer_intent.py
+Remove-Item Env:UI_THEME
+```
+
+新增检查会在浏览器内拦截历史列表接口，提供 17 天的数据，不改数据库。普通点按与分页用触屏 tap；拖动后回起点、取消后抬起用 PointerEvent 生命周期复现，另用宽屏真实鼠标拖动验证浏览器补发的 click。其他脚本的 CDP 触摸滑动仍需一并运行。
+
+在隔离 worktree 内运行时，如那里没有 `.env`，可设置 `UI_ENV_FILE` 指向主仓库 `.env`，仅用于读取本地测试登录密码；也可设置 `ACCESS_PASSWORD`。不要把 `.env` 复制进提交。

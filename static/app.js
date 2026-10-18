@@ -1444,21 +1444,37 @@ $("#main").addEventListener("pointerdown", (e) => {
 // ---------- 功能栏里的点按：不等浏览器的 click ----------
 // 功能栏还在滑、或者刚划出来就点，浏览器常把这一下当成“按停滑动”，不发 click——点了没反应。
 // 所以按下、抬起在同一个按钮上、手指没怎么动，就立刻执行；之后浏览器要是再补一次 click，忽略掉（不执行两次）
-const drawerTap = { el: null, x: 0, y: 0 };
+const drawerTap = { el: null, x: 0, y: 0, pointerId: null, pendingClick: null };
 $("#drawer").addEventListener("pointerdown", (e) => {
-  Object.assign(drawerTap, { el: e.target.closest("button"), x: e.clientX, y: e.clientY });
+  // 第二根手指、鼠标右键都不应被识别成按钮点按。
+  if (!e.isPrimary || e.button !== 0) { drawerTap.el = null; return; }
+  Object.assign(drawerTap, { el: e.target.closest("button"), x: e.clientX, y: e.clientY, pointerId: e.pointerId, pendingClick: null });
 });
+addEventListener("pointermove", (e) => {
+  // 一旦离开点按范围，这一整次手势都算拖动；回到起点也不能变回点击。
+  if (e.pointerId === drawerTap.pointerId && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) >= 10)
+    drawerTap.el = null;
+});
+addEventListener("pointercancel", () => { drawerTap.el = null; });
 $("#drawer").addEventListener("pointerup", (e) => {
   const el = e.target.closest("button");
-  const ok = el && el === drawerTap.el && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) < 10;
+  const ok = el && el === drawerTap.el && e.pointerId === drawerTap.pointerId
+    && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) < 10;
   drawerTap.el = null;
+  // 无效的拖动也可能生成原生 click（尤其宽屏鼠标拖回起点），同样要拦住。
+  if (e.pointerId === drawerTap.pointerId)
+    drawerTap.pendingClick = { x: e.clientX, y: e.clientY, at: performance.now() };
   if (!ok) return;
-  el.dataset.tappedAt = String(performance.now());
   el.click();
 });
+// 手指在抽屉外抬起也结束候选点按。
+addEventListener("pointerup", () => { drawerTap.el = null; drawerTap.pointerId = null; });
 $("#drawer").addEventListener("click", (e) => {
-  const el = e.target.closest("button");
-  if (el && e.isTrusted && performance.now() - Number(el.dataset.tappedAt || 0) < 700) {
+  // 展开更多会替换整批按钮，补发的 click 可能落在新按钮上，不能把去重信息放在旧节点上。
+  const pending = drawerTap.pendingClick;
+  if (pending && e.isTrusted && e.detail > 0 && performance.now() - pending.at < 700
+      && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < 10) {
+    drawerTap.pendingClick = null;
     e.stopPropagation();
     e.preventDefault();
   }
@@ -2317,18 +2333,33 @@ const sheetEl = h("div", { id: "app-sheet", class: "hidden", role: "dialog" },
   h("div", { class: "sheet-panel" }, h("button", { class: "sheet-close", type: "button", "aria-label": "关闭", onclick: () => closeSheet() }, "×"),
     h("div", { class: "sheet-body" })));
 document.body.append(sheetEl);
+let sheetOpening = false, sheetFrame = 0, sheetCloseTimer = 0;
 function showSheet(...nodes) {
+  clearTimeout(sheetCloseTimer);
+  cancelAnimationFrame(sheetFrame);
   sheetEl.querySelector(".sheet-body").replaceChildren(...nodes.filter(Boolean));
   if (sheetEl.classList.contains("hidden")) {
     sheetEl.classList.remove("hidden");
-    requestAnimationFrame(() => sheetEl.classList.add("open"));
+    // 逻辑上已经打开：首帧展开动画前按返回也能立即取消。
+    sheetOpening = true;
+    sheetFrame = requestAnimationFrame(() => {
+      sheetOpening = false;
+      sheetEl.classList.add("open");
+    });
+  } else {
+    sheetOpening = false;
+    sheetEl.classList.add("open"); // 正在退场时重开，取消旧定时器并恢复可见。
   }
 }
 function closeSheet() {
-  if (sheetEl.classList.contains("hidden")) return false;
+  // 动画仍在退场不等于还开着；下一次返回应该交给下面的页面。
+  if (!sheetOpening && !sheetEl.classList.contains("open")) return false;
+  cancelAnimationFrame(sheetFrame);
+  sheetOpening = false;
   gapState.sheet = null;
   sheetEl.classList.remove("open");
-  setTimeout(() => !sheetEl.classList.contains("open") && sheetEl.classList.add("hidden"), 320);
+  clearTimeout(sheetCloseTimer);
+  sheetCloseTimer = setTimeout(() => sheetEl.classList.add("hidden"), 320);
   return true;
 }
 
