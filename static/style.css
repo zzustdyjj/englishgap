@@ -735,9 +735,3 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .login-card input { width: 100%; box-sizing: border-box; text-align: center; font-size: 16px; }
 .login-card button { width: 100%; padding: 12px; font-size: 16px; }
 .login-card .err { color: var(--iris-c2); margin: 0; font-size: 13px; }
-
-/* 土星页永远是深空：浅色主题下也不透出后面浅色的雾 */
-:root[data-theme="light"] #saturn-layer { background: radial-gradient(ellipse at 50% 45%, #1a1220, #07060b 70%); }
-@media (prefers-color-scheme: light) {
-  :root[data-theme="system"] #saturn-layer { background: radial-gradient(ellipse at 50% 45%, #1a1220, #07060b 70%); }
-}
