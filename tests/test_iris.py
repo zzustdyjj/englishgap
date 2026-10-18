@@ -548,3 +548,12 @@ def test_long_day_is_organized_in_chunks_with_live_tags_as_checklist(monkeypatch
     assert "word0" in prompts[0] and "word29" in prompts[-1] and "word29" not in prompts[0]
     with SessionLocal() as db:
         assert extract.pending_count(db.get(Conversation, cid)) == 0
+
+
+def test_added_markers_keeps_prepended_video_action():
+    from app import markers
+    before = "[GAP:听力:长句] 好，打开了。"
+    after = "[打开视频:42] " + before
+    assert markers.added(before, after) == [{"kind": "listen_open", "material_id": 42}]
+    assert markers.added("[继续]", "[继续][继续]") == [{"kind": "resume"}]
+    assert markers.added("[继续][收起视频]", "[收起视频][继续]") == []

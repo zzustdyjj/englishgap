@@ -8,7 +8,7 @@
 const Listen = (() => {
   const audio = new Audio();  // 资料本身：停下的位置就是"卡住的地方"
   audio.preload = "auto";
-  const st = { id: null, data: null, rate: 1, poll: null, link: "", mini: false, lastId: null };
+  const st = { id: null, data: null, rate: 1, poll: null, link: "", mini: false, lastId: null, generation: 0 };
   const VIDEO = /https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be)\/\S+/i;
   const closedKey = (id) => `listenClosed:${id}`;
   const posKey = (id) => `listenPos:${id}`; // 听到哪了：收起、关掉 App 再回来，从这里接着听
@@ -190,15 +190,23 @@ const Listen = (() => {
     const r = track.getBoundingClientRect();
     seek(((e.clientX - r.left) / r.width) * st.data.duration);
   };
-  track.addEventListener("pointerdown", (e) => {
-    if (!st.data) return;
-    e.stopPropagation();  // 别让首页左右滑动接管
+  let seekPointer = null;
+  track.addEventListener("pointerdown", e => {
+    if (!st.data || !e.isPrimary || e.button !== 0 || seekPointer != null) return;
+    e.stopPropagation();
+    seekPointer = e.pointerId;
     track.setPointerCapture(e.pointerId);
     seekFromEvent(e);
-    const move = (ev) => seekFromEvent(ev);
-    track.addEventListener("pointermove", move);
-    track.addEventListener("pointerup", () => track.removeEventListener("pointermove", move), { once: true });
   });
+  track.addEventListener("pointermove", e => {
+    if (e.pointerId === seekPointer && st.data) seekFromEvent(e);
+  });
+  function endSeek(e) {
+    if (e.pointerId !== seekPointer) return;
+    seekPointer = null;
+    if (track.hasPointerCapture(e.pointerId)) track.releasePointerCapture(e.pointerId);
+  }
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) track.addEventListener(type,endSeek);
   track.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight") seek(audio.currentTime + 5);
     if (e.key === "ArrowLeft") seek(audio.currentTime - 5);
@@ -219,6 +227,8 @@ const Listen = (() => {
 
   async function open(id, { quiet = false, mini = false } = {}) {
     if (st.id !== id) {
+      st.generation++;
+      seekPointer = null;
       audio.pause();
       st.id = id;
       st.data = null;
@@ -257,15 +267,17 @@ const Listen = (() => {
 
   async function load(quiet) {
     clearTimeout(st.poll);
-    const id = st.id;
+    const id = st.id, generation = st.generation;
+    const current = () => st.id === id && st.generation === generation;
     let m;
     try {
       m = await api(`/api/materials/${id}`);
     } catch (err) {
+      if (!current()) return;
       if (!quiet) toast(err.message, 4000);
       return close(false);
     }
-    if (st.id !== id) return;
+    if (!current()) return;
     el("lp-title").textContent = m.title;
     if (m.link !== st.link) { st.link = m.link; showPlayer(m.link); }  // 下载完会换成真正的视频地址（短链接展开后）
     if (m.status === "failed") {
@@ -285,7 +297,18 @@ const Listen = (() => {
       return;
     }
     if (!st.data) {
-      st.data = await api(`/api/materials/${id}/listen`);
+      let data;
+      try { data = await api(`/api/materials/${id}/listen`); }
+      catch (err) {
+        if (!current()) return;
+        el("lp-wait").textContent = err.message;
+        el("lp-wait").hidden = false;
+        el("lp-body").hidden = true;
+        if (!quiet) toast(err.message,4000);
+        return;
+      }
+      if (!current()) return;
+      st.data = data;
       audio.src = st.data.audio_url;
       let at = 0;
       try { at = Number(localStorage.getItem(posKey(id))) || 0; } catch {}
@@ -299,6 +322,8 @@ const Listen = (() => {
   }
 
   function close(byUser) {
+    st.generation++;
+    seekPointer = null;
     audio.pause();
     clearTimeout(st.poll);
     if (byUser && st.id) { try { localStorage.setItem(closedKey(st.id), "1"); } catch {} }

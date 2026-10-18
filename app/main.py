@@ -1249,7 +1249,7 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
         with SessionLocal() as s:
             fixed_reply = _listen_fixup(transcript, reply, listen_now, s)
         if fixed_reply != reply:  # 补上的暗号也告诉前端（语音的暗号是边说边发的）
-            new = markers.parse(fixed_reply)[len(markers.parse(reply)):]
+            new = markers.added(reply, fixed_reply)
             for mk in new:
                 yield _sse({"type": "marker", **mk})
             reply = fixed_reply

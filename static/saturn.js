@@ -344,6 +344,10 @@ function closeCal() {
 $("#cal-btn").addEventListener("click", () => ($("#cal").classList.contains("open") ? closeCal() : openCal()));
 $("#cal-close").addEventListener("click", closeCal);
 
+// 退出中的可见按钮一被按下，就把土星的退场重新定向为进入。
+document.addEventListener('pointerdown', e => {
+  if (e.isPrimary && e.target.closest('button')) tell({ type:'saturn:interact' });
+},true);
 // ---------- 手势：抓住土星转；在星空里往右划回 Iris；点石头 ----------
 const pointer = { down: false };
 canvas.addEventListener("pointerdown", (e) => {
@@ -407,7 +411,7 @@ function tap(x, y) {
     const d = Math.hypot((v.x + 1) / 2 * innerWidth - x, (1 - v.y) / 2 * innerHeight - y);
     if (d < bestD) { bestD = d; best = i; }
   }
-  if (best != null) { tell({ type: "saturn:haptic", kind: "tick" }); openGap(rockData[best]); }
+  if (best != null) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); openGap(rockData[best]); }
   else if (!closeCal()) closeCard();
 }
 

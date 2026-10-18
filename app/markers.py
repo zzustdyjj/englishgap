@@ -57,6 +57,18 @@ def parse(text: str | None) -> list[dict]:
     return out
 
 
+def added(before: str | None, after: str | None) -> list[dict]:
+    """按出现次数找新增动作，保留新回复里的顺序；兜底动作可能补在开头。"""
+    remaining = parse(before)
+    out = []
+    for marker in parse(after):
+        if marker in remaining:
+            remaining.remove(marker)
+        else:
+            out.append(marker)
+    return out
+
+
 def strip(text: str | None) -> str:
     cleaned = PATTERN.sub("", text or "")
     return re.sub(r"[ \t]{2,}", " ", cleaned).strip()

@@ -7,7 +7,10 @@ function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    if (k.startsWith("on")) {
+      el.addEventListener(k.slice(2), v);
+      if (k === "onclick" && tag === "li") el.dataset.tap = "";
+    }
     else el.setAttribute(k, v);
   }
   for (const c of children.flat()) {
@@ -61,11 +64,13 @@ const PAGES = {
   export: { title: "导出", load: () => loadExportTab() },
   review: { title: "复习", load: () => loadReview() },
 };
-let currentPage = null;
+let currentPage = null, navigationEpoch = 0;
 // 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
 const navStack = [];
 
 function showPage(name, { back = false } = {}) {
+  navigationEpoch++;
+  if (name !== "home") closePlusMenu();
   if (!back && currentPage && currentPage !== name) {
     if (name === "home") navStack.length = 0;
     else if (navStack.at(-1) !== currentPage) navStack.push(currentPage);
@@ -1234,13 +1239,7 @@ function applyCaptions() {
 // ===== 首页左右划：右划拉出功能（抽屉），左划进土星（GAP 库）=====
 // 三处是同一片雾里的三个位置。只有一个数 nav.x：首页前景的横向位移（px）。0 = 首页，-屏宽 = 土星，+抽屉宽 = 功能。
 // 手指按住拖，前景跟手；雾固定在屏幕上，只挪三成（视差）；往土星那边雾慢慢沉进深空。松手过了一半就过去，不到就弹回。
-// 划完抬手时浏览器会顺带产生一次 click：只吞这一次（抬手后几十毫秒内），之后主动点的都算数——
-// 功能栏、土星还在滑的时候就能点里面的东西，不用等它停稳
-let swallowClickUntil = 0;
-const SWALLOW_MS = 80;
-addEventListener("click", (e) => {
-  if (performance.now() < swallowClickUntil) { e.stopPropagation(); e.preventDefault(); }
-}, true);
+// 点按与滑动尾随 click 的识别统一在 interaction.js；新输入不等待动画。
 const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const drawerW = () => $("#drawer").offsetWidth || 272;
@@ -1301,8 +1300,9 @@ new MutationObserver(() => { navGo(); if (!nav.raf && !nav.drag) navApply(); })
   .observe(document.body, { attributes: true, attributeFilter: ["class"] });
 addEventListener("resize", () => { nav.x = nav.target = navTarget(); navApply(); });
 
-function dragStart(from, x, y, axis = null) {
-  nav.drag = { from, x0: x, y0: y, base: nav.x, axis, vx: 0, lx: x, lt: performance.now() };
+function dragStart(from, x, y, axis = null, pointerId = null) {
+  nav.edgeBackAt = 0;
+  nav.drag = { pointerId, from, x0: x, y0: y, base: nav.x, axis, vx: 0, lx: x, lt: performance.now() };
 }
 function dragMove(x, y) {
   const d = nav.drag;
@@ -1311,7 +1311,7 @@ function dragMove(x, y) {
   if (!d.axis) {
     if (Math.hypot(dx, dy) < 10) return;
     d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
-    if (d.axis === "y") { nav.drag = null; return; } // 竖着的留给页面
+    if (d.axis === "y") { nav.drag = null; navGo(); return; } // 竖着的留给页面
   }
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
@@ -1326,9 +1326,10 @@ function dragEnd() {
   const d = nav.drag;
   nav.drag = null;
   if (!d || d.axis !== "x") { navGo(); return; } // 只是点了一下（没拖）：滑到一半被按停的动画接着走完
-  swallowClickUntil = performance.now() + SWALLOW_MS;
+  window.TapControl?.claim(d.pointerId);
   learnedSwipe();
-  const v = d.vx; // px/ms，快速一甩也算
+  nav.rightAt = nav.edgeBackAt = 0;
+  const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
   let dest;
   if (nav.x < 0) dest = v < -0.5 ? "saturn" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "saturn" : "home";
   else dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
@@ -1341,16 +1342,21 @@ function dragEnd() {
 }
 $("#home").addEventListener("pointerdown", (e) => {
   if (currentPage !== "home" || e.target.closest(".home-controls, .sheet")) return;
-  dragStart("home", e.clientX, e.clientY);
+  if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
 });
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
   el.addEventListener("pointerdown", (e) => {
-    if (document.body.classList.contains("drawer-open") && !isWide()) dragStart("drawer", e.clientX, e.clientY);
+    if (e.isPrimary && e.button === 0 && (nav.x > 0 || document.body.classList.contains("drawer-open")) && !isWide())
+      dragStart("drawer", e.clientX, e.clientY, null, e.pointerId);
   });
 }
-addEventListener("pointermove", (e) => dragMove(e.clientX, e.clientY));
-addEventListener("pointerup", () => dragEnd());
-addEventListener("pointercancel", () => (nav.drag?.axis === "x" ? dragEnd() : (nav.drag = null)));
+addEventListener("pointermove", e => { if (nav.drag?.pointerId === e.pointerId) dragMove(e.clientX,e.clientY); });
+addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId) dragEnd(); });
+addEventListener("pointercancel", e => {
+  if (nav.drag?.pointerId !== e.pointerId) return;
+  if (nav.drag.from === "home" && nav.drag.axis === "x" && nav.x > 0) nav.edgeBackAt = performance.now();
+  nav.drag = null; navGo(); // 交给系统竖向滚动后，暂停的动画也要继续。
+});
 
 function learnedSwipe() {
   $("#swipe-hint").classList.remove("show");
@@ -1403,9 +1409,10 @@ window.irisBack = () => {
   if (closeLightbox()) return true;
   if (closeSheet()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
-  if (performance.now() - (nav.rightAt || 0) < 800) {
+  if ((nav.drag?.from === "home" && nav.drag.axis === "x" && nav.x > 0)
+      || (nav.edgeBackAt && performance.now() - nav.edgeBackAt < 800)) {
     nav.drag = null;
-    nav.rightAt = 0;
+    nav.rightAt = nav.edgeBackAt = 0;
     b.remove("saturn-open");
     b.add("drawer-open");
     navGo();
@@ -1438,47 +1445,10 @@ const SATURN_FROM = (page) => page !== "settings";
 $("#main").addEventListener("pointerdown", (e) => {
   if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open")
       || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
-  dragStart("page", e.clientX, e.clientY);
+  if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
 
-// ---------- 功能栏里的点按：不等浏览器的 click ----------
-// 功能栏还在滑、或者刚划出来就点，浏览器常把这一下当成“按停滑动”，不发 click——点了没反应。
-// 所以按下、抬起在同一个按钮上、手指没怎么动，就立刻执行；之后浏览器要是再补一次 click，忽略掉（不执行两次）
-const drawerTap = { el: null, x: 0, y: 0, pointerId: null, pendingClick: null };
-$("#drawer").addEventListener("pointerdown", (e) => {
-  // 第二根手指、鼠标右键都不应被识别成按钮点按。
-  if (!e.isPrimary || e.button !== 0) { drawerTap.el = null; return; }
-  Object.assign(drawerTap, { el: e.target.closest("button"), x: e.clientX, y: e.clientY, pointerId: e.pointerId, pendingClick: null });
-});
-addEventListener("pointermove", (e) => {
-  // 一旦离开点按范围，这一整次手势都算拖动；回到起点也不能变回点击。
-  if (e.pointerId === drawerTap.pointerId && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) >= 10)
-    drawerTap.el = null;
-});
-addEventListener("pointercancel", () => { drawerTap.el = null; });
-$("#drawer").addEventListener("pointerup", (e) => {
-  const el = e.target.closest("button");
-  const ok = el && el === drawerTap.el && e.pointerId === drawerTap.pointerId
-    && Math.hypot(e.clientX - drawerTap.x, e.clientY - drawerTap.y) < 10;
-  drawerTap.el = null;
-  // 无效的拖动也可能生成原生 click（尤其宽屏鼠标拖回起点），同样要拦住。
-  if (e.pointerId === drawerTap.pointerId)
-    drawerTap.pendingClick = { x: e.clientX, y: e.clientY, at: performance.now() };
-  if (!ok) return;
-  el.click();
-});
-// 手指在抽屉外抬起也结束候选点按。
-addEventListener("pointerup", () => { drawerTap.el = null; drawerTap.pointerId = null; });
-$("#drawer").addEventListener("click", (e) => {
-  // 展开更多会替换整批按钮，补发的 click 可能落在新按钮上，不能把去重信息放在旧节点上。
-  const pending = drawerTap.pendingClick;
-  if (pending && e.isTrusted && e.detail > 0 && performance.now() - pending.at < 700
-      && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < 10) {
-    drawerTap.pendingClick = null;
-    e.stopPropagation();
-    e.preventDefault();
-  }
-}, true);
+// 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
 
 // ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
 const drawerHist = { open: false, shown: 6, days: [] };
@@ -1491,6 +1461,7 @@ async function loadDrawerHistory() {
 }
 function renderDrawerHistory() {
   const box = $("#drawer-history");
+  if (window.TapControl?.deferRender(box,renderDrawerHistory)) return;
   $("#nav-history").setAttribute("aria-expanded", String(drawerHist.open));
   $("#nav-history").classList.toggle("open", drawerHist.open);
   box.hidden = !drawerHist.open;
@@ -1537,8 +1508,9 @@ addEventListener("message", (e) => {
   const m = e.data;
   if (m.type === "saturn:ready" && saturnShown) saturnTell(saturnShowMsg());
   else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
-  else if (m.type === "saturn:drag") dragMove(m.x, m.y);
-  else if (m.type === "saturn:drag-end") dragEnd();
+  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
+  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
+  else if (m.type === "saturn:interact") openSaturn();
   else if (m.type === "saturn:close") closeSaturn();
   else if (m.type === "saturn:haptic") haptic(m.kind);
   else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
@@ -1977,18 +1949,23 @@ async function stopDictation(keep) {
 
 // ＋：相册截图 / 视频链接 / 文件
 const PLUS_ITEMS = [...$("#plus-menu").children];
+let plusRequest = 0;
 function closePlusMenu() {
+  plusRequest++;
   $("#plus-menu").classList.add("hidden");
   if ($("#plus-menu").firstElementChild !== PLUS_ITEMS[0]) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
 }
 $("#plus-btn").addEventListener("click", (e) => {
+  plusRequest++;
   e.stopPropagation();
   unlockAudio();
   if ($("#plus-menu").classList.contains("hidden")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
   $("#plus-menu").classList.toggle("hidden");
 });
 document.addEventListener("click", (e) => {
-  if (!$("#plus-menu").classList.contains("hidden") && !e.target.closest("#plus-menu, #plus-btn")) closePlusMenu();
+  // 菜单项可能在本次点击中被加载状态替换，仍按事件开始时的路径判断内外。
+  const path = e.composedPath();
+  if (!$("#plus-menu").classList.contains("hidden") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) closePlusMenu();
 });
 $("#plus-menu").addEventListener("click", (e) => {
   const act = e.target.closest("button[data-plus]")?.dataset.plus;
@@ -2002,10 +1979,15 @@ $("#plus-menu").addEventListener("click", (e) => {
 
 // ＋ → 听过的视频：最近 7 天精听过的，今天的在前；点一个就打开，从上次停的地方接着听
 async function showVideoMenu() {
-  const list = await api("/api/listen/recent").catch((err) => toast(err.message, 3000));
-  if (!list) return;
-  if (!list.length) return toast("最近 7 天还没有精听过视频：点 ＋ → 视频链接 贴一个", 3000);
+  const request = ++plusRequest, epoch = navigationEpoch;
   const menu = $("#plus-menu");
+  menu.replaceChildren(h("div", { class:"pm-title" }, "听过的视频 · 正在读取…"));
+  menu.classList.remove("hidden"); // 读取中也是可返回、可点空白处取消的这一层。
+  const list = await api("/api/listen/recent").catch(err => {
+    if (request === plusRequest && epoch === navigationEpoch) { closePlusMenu();toast(err.message,3000); }
+  });
+  if (!list || request !== plusRequest || epoch !== navigationEpoch || currentPage !== "home") return;
+  if (!list.length) { closePlusMenu();return toast("最近 7 天还没有精听过视频：点 ＋ → 视频链接 贴一个",3000); }
   const mins = (s) => (s ? `${Math.round(s / 60)} 分钟` : "");
   menu.replaceChildren(h("div", { class: "pm-title" }, "听过的视频"),
     ...list.map((v) => h("button", { type: "button", role: "menuitem", onclick: () => { closePlusMenu(); Listen.reopen(v.id); } },
@@ -2333,8 +2315,15 @@ const sheetEl = h("div", { id: "app-sheet", class: "hidden", role: "dialog" },
   h("div", { class: "sheet-panel" }, h("button", { class: "sheet-close", type: "button", "aria-label": "关闭", onclick: () => closeSheet() }, "×"),
     h("div", { class: "sheet-body" })));
 document.body.append(sheetEl);
-let sheetOpening = false, sheetFrame = 0, sheetCloseTimer = 0;
+let sheetOpening = false, sheetFrame = 0, sheetCloseTimer = 0, sheetUnit = null;
+sheetEl.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || !e.target.closest('.sheet-panel') || sheetEl.classList.contains('open')) return;
+  clearTimeout(sheetCloseTimer); cancelAnimationFrame(sheetFrame); sheetOpening=false;
+  gapState.sheet = sheetUnit;
+  sheetEl.classList.add('open');
+},true);
 function showSheet(...nodes) {
+  sheetUnit = gapState.sheet;
   clearTimeout(sheetCloseTimer);
   cancelAnimationFrame(sheetFrame);
   sheetEl.querySelector(".sheet-body").replaceChildren(...nodes.filter(Boolean));
@@ -2359,7 +2348,7 @@ function closeSheet() {
   gapState.sheet = null;
   sheetEl.classList.remove("open");
   clearTimeout(sheetCloseTimer);
-  sheetCloseTimer = setTimeout(() => sheetEl.classList.add("hidden"), 320);
+  sheetCloseTimer = setTimeout(() => { sheetUnit=null;sheetEl.classList.add("hidden"); }, 320);
   return true;
 }
 
@@ -3069,11 +3058,13 @@ async function retryDay(d) {
 
 // ---------- 历史：按天 ----------
 
+let historyRequest = 0;
 async function loadHistory() {
+  const request = ++historyRequest, epoch = navigationEpoch;
   $("#day-view").classList.add("hidden");
   $("#day-list").classList.remove("hidden");
   const days = await api("/api/days").catch((err) => toast(err.message, 4000));
-  if (!days) return;
+  if (!days || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
   $("#day-list").replaceChildren(...days.map((d) => h("li", { onclick: () => openDay(d.conversation_id) },
     h("div", {}, h("span", { class: `cal-dot ${DAY_DOT[d.status]}` }), ` ${d.title}${d.day === state.day ? "（今天）" : ""}`),
     h("div", { class: "sub" }, describeDay(d)))));
@@ -3082,10 +3073,13 @@ async function loadHistory() {
 
 // 往天的会话只能查看；今天的回到打字页
 async function openDay(convId) {
-  if (convId === state.convId) return showPage("chat");
+  if (convId === state.convId) { historyRequest++; return showPage("chat"); }
   if (currentPage !== "history") showPage("history");
-  const conv = await api(`/api/conversations/${convId}`).catch((err) => toast(err.message, 4000));
-  if (!conv) return;
+  const request = ++historyRequest, epoch = navigationEpoch;
+  const conv = await api(`/api/conversations/${convId}`).catch(err => {
+    if (request === historyRequest && epoch === navigationEpoch) toast(err.message,4000);
+  });
+  if (!conv || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
   $("#day-list").classList.add("hidden");
   const view = $("#day-view");
   view.classList.remove("hidden");

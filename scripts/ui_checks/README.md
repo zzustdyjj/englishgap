@@ -25,6 +25,7 @@ python -m uvicorn app.main:app --port 8001
 | `saturn_from_pages.py` | 各页面往左划进土星（设置页不行），返回回到原来的页面 |
 | `startup_and_drawer_list.py` | 启动时 JS 还没跑起来那一刻屏幕是首页的样子（不闪顶栏）；点功能栏里的对话会收起；列表有“收起” |
 | `rapid_back_and_drawer_intent.py` | 卡片快速返回 / 首帧取消 / 退场重开、抽屉拖动与取消不误触、17 天历史分页重绘不误开对话；失败返回非零退出码 |
+| `interruptible_transitions.py` | 0/20/50ms 连续点按、动画中返回与取消、卡片和土星退出时点按、列表按住刷新、历史/精听请求乱序与菜单取消；支持真机 CDP |
 | `phone_probe.py` | **真机**：接上手机的 WebView 调试端口，记录一次右划过程中的 pointer 事件（看手势被谁收走） |
 | `phone_swipe.py` | **真机**：用 `adb shell input swipe` 在手机上真实地划，截图看结果 |
 
@@ -57,3 +58,18 @@ Remove-Item Env:UI_THEME
 新增检查会在浏览器内拦截历史列表接口，提供 17 天的数据，不改数据库。普通点按与分页用触屏 tap；拖动后回起点、取消后抬起用 PointerEvent 生命周期复现，另用宽屏真实鼠标拖动验证浏览器补发的 click。其他脚本的 CDP 触摸滑动仍需一并运行。
 
 在隔离 worktree 内运行时，如那里没有 `.env`，可设置 `UI_ENV_FILE` 指向主仓库 `.env`，仅用于读取本地测试登录密码；也可设置 `ACCESS_PASSWORD`。不要把 `.env` 复制进提交。
+
+## 可打断的连续操作
+
+```powershell
+$env:BASE="http://127.0.0.1:8001"
+python scripts/ui_checks/interruptible_transitions.py
+# 同一套操作在手机 WebView 上执行（已配置 adb forward，且测试 APK 开启 WebView 调试）
+$env:CDP_URL="http://127.0.0.1:9333"
+python scripts/ui_checks/interruptible_transitions.py
+Remove-Item Env:CDP_URL
+```
+
+真机模式只查看页面和操作界面，不发送学习消息；慢请求用内存里的模拟 api 复现，不改真实资料。正式 APK 默认不开 WebView 调试，测试后应恢复正式签名版。`UI_ASSETS_ROOT` 可指向隔离 worktree，在手机会话里临时拦截网页和静态文件来预览候选代码，结束后取消拦截并刷新；它不部署服务器。
+
+交互原则参考 Apple [Designing Fluid Interfaces](https://developer.apple.com/videos/play/wwdc2018/803/)：新输入接管当前画面，不等待旧动画结束。`static/interaction.js` 按物理手势识别点按和尾随 click；导航从当前位移改向；卡片只有可见部分接收输入，退出遮罩不阻挡下一次操作；异步选择只接受最新请求。
