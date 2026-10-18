@@ -23,7 +23,8 @@ body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); 
        pointer-events: none; }
 .top .heading { flex: 1; text-align: center; transition: opacity .6s; }
 /* 标题只有一个词：Saturn。宽字距的衬线大写，很淡 */
-#title { font: 400 17px/1.6 var(--font-word); letter-spacing: .62em; padding-left: .62em; text-transform: uppercase; opacity: .78;
+#title { font: 400 17px/1.6 var(--font-word); letter-spacing: .62em; padding-left: .62em; text-transform: uppercase; opacity: .9;
+         -webkit-text-stroke: .45px currentColor;
          margin-top: 8px; }
 .top .spacer { width: 88px; }
 .top .tools { display: flex; }
@@ -67,14 +68,15 @@ body.ui-off #back-hint { opacity: 0; }
 #cal.open { transform: none; visibility: visible; transition: transform .4s cubic-bezier(.2,.8,.2,1); }
 body.cal-open #legend { opacity: 0; pointer-events: none; }
 .cal-top { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 10px; }
-#cal-title { font: 400 18px/1.4 var(--font-word); letter-spacing: .14em; min-width: 9em; text-align: center; }
+#cal-title { font: 400 18px/1.4 var(--font-word); letter-spacing: .14em; min-width: 9em; text-align: center;
+             -webkit-text-stroke: .4px currentColor; }
 .cal-nav { width: 40px; height: 40px; border: 0; background: transparent; color: var(--muted); font-size: 20px; border-radius: 50%; }
 #cal .close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--muted); font-size: 20px;
               min-width: 40px; min-height: 40px; }
 #cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
-#cal-grid .w { font: 300 11px/2 var(--font-ui); color: var(--muted); letter-spacing: .1em; }
+#cal-grid .w { font: 500 11px/2 var(--font-ui); color: var(--muted); letter-spacing: .1em; }
 #cal-grid button { position: relative; aspect-ratio: 1; border: 0; border-radius: 50%; background: transparent; color: var(--muted);
-                   font: 300 14px/1 var(--font-ui); padding: 0; display: flex; flex-direction: column; align-items: center;
+                   font: 500 14px/1 var(--font-ui); padding: 0; display: flex; flex-direction: column; align-items: center;
                    justify-content: center; gap: 4px; transition: background .25s, color .25s; }
 #cal-grid button:disabled { opacity: .35; }
 #cal-grid button.has { color: var(--fg); }
@@ -85,9 +87,9 @@ body.cal-open #legend { opacity: 0; pointer-events: none; }
 #cal-grid button.today { box-shadow: inset 0 0 0 1px rgba(243, 236, 230, .35); }
 #cal-grid button.on { background: rgba(255, 178, 122, .16); color: #fff; }
 @keyframes pulse { 50% { opacity: .3; } }
-#cal-day { min-height: 46px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px;
+#cal-day { min-height: 46px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font: 500 13px/1.5 var(--font-ui);
            color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#cal-day b { color: var(--fg); font-weight: 400; font: 400 16px/1.3 var(--font-word); margin-right: 8px; }
+#cal-day b { color: var(--fg); font: 400 16px/1.3 var(--font-word); margin-right: 8px; -webkit-text-stroke: .35px currentColor; }
 #cal-day button { flex: none; border: 1px solid rgba(255,159,106,.45); background: rgba(255,159,106,.12); color: #ffd9c2;
                   border-radius: 999px; padding: 7px 14px; font: 13px var(--font-ui); }
 #card .talk { margin-top: 12px; width: 100%; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,159,106,.45);

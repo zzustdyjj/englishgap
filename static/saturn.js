@@ -141,8 +141,8 @@ function buildRing(gaps) {
       spin: Math.random() * 2 - 1, due, solved, stab, color: solved ? "#8c8590" : CATEGORIES[band][1],
       cat: solved ? "已解决" : CATEGORIES[band][0], fade: 1 }; // fade：1 正常，选了别的类别时慢慢隐到很淡
   });
-  const geo = new THREE.IcosahedronGeometry(1, 0);
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.05, flatShading: true });
+  const geo = new THREE.SphereGeometry(1, 16, 12); // 圆润的小球（之前的 20 面体看上去是六边形）
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
   rocks = new THREE.InstancedMesh(geo, mat, Math.max(1, rockData.length));
   rocks.count = rockData.length;
   const c = new THREE.Color();
@@ -188,7 +188,7 @@ function updateRocks(t, dt) {
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
     const lift = (focusCat || focusConv != null) && want ? 1.5 : 1; // 选中的这一类（这一天）稍微大一点
     const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
-    dummy.scale.set(s, s * 0.8, s * 0.9);
+    dummy.scale.setScalar(s);
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
   });

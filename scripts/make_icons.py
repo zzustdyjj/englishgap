@@ -1,5 +1,5 @@
 """App 图标（Saturn English）：深空里一颗土星——有条带和明暗的暖色星球，几道倾斜的环（中间有卡西尼缝），
-背景有星点和一抹星云。配色和 Saturn 页的土星一致。
+背景有星点和一抹星云。整体是朦胧的：没有硬线条，环和星球边缘都化开。配色和 Saturn 页的土星一致。
 生成网页图标、安卓桌面图标（旧式 / 圆形 / 自适应前景+背景）、启动图。
 需要：pip install playwright（用本机的 Edge 渲染，channel="msedge"）。
 用法：python scripts/make_icons.py    改完后要重新打 APK，手机桌面上才会变。
@@ -32,6 +32,13 @@ DEFS = '''<defs>
   <linearGradient id="ring" x1="0" x2="1"><stop offset="0" stop-color="#e9c9a6" stop-opacity=".25"/><stop offset=".3" stop-color="#f6dcc0" stop-opacity=".85"/>
     <stop offset=".5" stop-color="#fff1e2"/><stop offset=".7" stop-color="#f6dcc0" stop-opacity=".85"/><stop offset="1" stop-color="#e9c9a6" stop-opacity=".25"/></linearGradient>
   <clipPath id="ball"><circle cx="50" cy="50" r="19.5"/></clipPath>
+  <!-- 朦胧感：环和条带都化开；星球边缘渐隐进光晕里 -->
+  <filter id="soft" x="-30%" y="-80%" width="160%" height="260%"><feGaussianBlur stdDeviation=".75"/></filter>
+  <filter id="haze" x="-40%" y="-150%" width="180%" height="400%"><feGaussianBlur stdDeviation="2.6"/></filter>
+  <filter id="smear" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.1"/></filter>
+  <filter id="bloom" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2"/></filter>
+  <radialGradient id="edge" cx=".5" cy=".5" r=".5"><stop offset=".78" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <mask id="fade" maskContentUnits="userSpaceOnUse"><circle cx="50" cy="50" r="21" fill="url(#edge)"/></mask>
 </defs>'''
 STARS = '<circle cx="61.9" cy="77.0" r="0.22" fill="#fff4ea" opacity="0.60"/><circle cx="80.5" cy="9.8" r="0.22" fill="#fff4ea" opacity="0.45"/><circle cx="26.3" cy="6.8" r="0.42" fill="#fff4ea" opacity="0.53"/><circle cx="58.4" cy="22.0" r="0.3" fill="#fff4ea" opacity="0.70"/><circle cx="95.8" cy="95.6" r="0.22" fill="#fff4ea" opacity="0.74"/><circle cx="33.0" cy="25.1" r="0.3" fill="#fff4ea" opacity="0.37"/><circle cx="55.8" cy="13.9" r="0.22" fill="#fff4ea" opacity="0.82"/><circle cx="39.6" cy="92.1" r="0.22" fill="#fff4ea" opacity="0.47"/><circle cx="89.3" cy="8.8" r="0.42" fill="#fff4ea" opacity="0.89"/><circle cx="40.6" cy="10.7" r="0.3" fill="#fff4ea" opacity="0.78"/><circle cx="28.8" cy="12.0" r="0.3" fill="#fff4ea" opacity="0.36"/><circle cx="41.7" cy="88.9" r="0.3" fill="#fff4ea" opacity="0.49"/><circle cx="13.3" cy="9.5" r="0.42" fill="#fff4ea" opacity="0.45"/><circle cx="21.5" cy="71.3" r="0.3" fill="#fff4ea" opacity="0.58"/><circle cx="95.1" cy="4.0" r="0.55" fill="#fff4ea" opacity="0.52"/><circle cx="85.4" cy="23.4" r="0.42" fill="#fff4ea" opacity="0.90"/><circle cx="7.9" cy="17.5" r="0.42" fill="#fff4ea" opacity="0.49"/><circle cx="31.3" cy="10.8" r="0.22" fill="#fff4ea" opacity="0.46"/><circle cx="62.6" cy="5.4" r="0.3" fill="#fff4ea" opacity="0.55"/><circle cx="45.7" cy="92.2" r="0.42" fill="#fff4ea" opacity="0.81"/><circle cx="70.7" cy="18.6" r="0.55" fill="#fff4ea" opacity="0.46"/><circle cx="91.4" cy="85.2" r="0.55" fill="#fff4ea" opacity="0.39"/>'
 # 深空背景：底色 + 一抹偏左上的星云 + 星点（星球和环那片不放）
@@ -45,20 +52,23 @@ def rings(front):
     bands = [  # (横半径, 竖半径, 粗细, 不透明度)：C 环（暗）、B 环（宽亮）、A 环、F 环（细）；B 和 A 之间空出卡西尼缝
         (26.5, 7.2, 1.6, .28), (30.6, 8.3, 3.6, .92), (35.6, 9.65, 2.2, .72), (39.4, 10.7, .5, .5)]
     paths = "".join(f'<path d="{arc(rx, ry)}" stroke-width="{w}" opacity="{o}"/>' for rx, ry, w, o in bands)
-    return f'<g transform="rotate(-16 50 50)" fill="none" stroke="url(#ring)" stroke-linecap="butt">{paths}</g>'
+    g = f'<g transform="rotate(-16 50 50)" fill="none" stroke="url(#ring)" stroke-linecap="butt"'
+    # 一层很散的光雾在下面，一层柔和的环在上面：看得出一道道，但没有硬边
+    return f'{g} filter="url(#haze)" opacity=".75">{paths}</g>{g} filter="url(#soft)">{paths}</g>'
 
 
 # 星球：底色 → 条带 → 环投下的影子 → 晨昏线的明暗 → 边缘一圈大气光
 BANDS = "".join(f'<rect x="20" y="{y}" width="60" height="{h}" fill="{c}" opacity="{o}"/>' for y, h, c, o in [
     (34.5, 3.2, "#fff0dc", .35), (39.5, 2.2, "#c98a62", .35), (43, 4.5, "#f7d3a8", .3), (49, 1.6, "#b8745a", .4),
     (52.5, 3.8, "#e6a77c", .35), (58, 2.4, "#c7825f", .35), (62, 3.5, "#f0c49a", .25)])
-PLANET = ('<g clip-path="url(#ball)"><circle cx="50" cy="50" r="19.5" fill="url(#planet)"/>'
-          f'<g transform="rotate(-16 50 50)">{BANDS}</g>'
+PLANET = ('<circle cx="50" cy="50" r="20" fill="#f2c99a" opacity=".55" filter="url(#bloom)"/>'  # 星球自己发的一圈光
+          '<g mask="url(#fade)"><g clip-path="url(#ball)"><circle cx="50" cy="50" r="21" fill="url(#planet)"/>'
+          f'<g transform="rotate(-16 50 50)" filter="url(#smear)">{BANDS}</g>'
           '<g transform="rotate(-16 50 50)" fill="none" stroke="#1b0a10" stroke-opacity=".38">'
-          '<path d="M80.6 46.6 A30.6 8.3 0 0 1 19.4 46.6" stroke-width="3.2"/></g>'
-          '<circle cx="50" cy="50" r="19.5" fill="url(#shade)"/></g>'
-          '<circle cx="50" cy="50" r="20.2" fill="url(#rim)"/>')
-MARK = (f'<circle cx="50" cy="50" r="36" fill="url(#glow)"/>{rings(False)}{PLANET}{rings(True)}')
+          '<path d="M80.6 46.6 A30.6 8.3 0 0 1 19.4 46.6" stroke-width="3.2" filter="url(#smear)"/></g>'
+          '<circle cx="50" cy="50" r="21" fill="url(#shade)"/></g></g>'
+          '<circle cx="50" cy="50" r="20.2" fill="url(#rim)" filter="url(#smear)"/>')
+MARK = (f'<circle cx="50" cy="50" r="42" fill="url(#glow)"/>{rings(False)}{PLANET}{rings(True)}')
 
 
 def svg(kind):
