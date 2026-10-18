@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.webkit.WebView;
+import android.webkit.RenderProcessGoneDetail;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
@@ -14,8 +15,10 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
+    static volatile boolean visible;
 
     /** 状态栏、底部导航条的高度（dp）：网页按它留白，内容铺满全屏但不被挡住。 */
     static volatile float insetTop = 0, insetBottom = 0;
@@ -30,6 +33,12 @@ public class MainActivity extends BridgeActivity {
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         setBarStyle(true);
         WebView webView = getBridge().getWebView();
+        getBridge().addWebViewListener(new WebViewListener(){
+            @Override public void onPageStarted(WebView view){IrisPlugin.resetConversation(MainActivity.this);}
+            @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){IrisPlugin.resetConversation(MainActivity.this);return false;}
+        });
+        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        if (android.os.Build.VERSION.SDK_INT >= 26) webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         ViewCompat.setOnApplyWindowInsetsListener(webView, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             float d = getResources().getDisplayMetrics().density;
@@ -81,6 +90,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        visible = false;
         super.onPause();
         // WebView 隔一阵才把 Cookie 写进存储：刚登录完 App 就被系统杀掉的话，登录会丢。切到后台时马上写
         android.webkit.CookieManager.getInstance().flush();
@@ -89,13 +99,15 @@ public class MainActivity extends BridgeActivity {
             WebView webView = getBridge().getWebView();
             webView.onResume();
             webView.resumeTimers();
-            BubbleManager.show(this); // 屏幕边上浮一个小 Iris：还在通话中
         }
+        EdgeService.refresh(this);
     }
 
     @Override
     public void onResume() {
+        visible = true;
         super.onResume();
         BubbleManager.hide();
+        EdgeService.ensure(this);
     }
 }

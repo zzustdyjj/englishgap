@@ -4,6 +4,8 @@ import android.content.Context;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +18,11 @@ import android.os.Looper;
 final class AudioRoute {
 
     private static AudioDeviceCallback watcher;
+    private static AudioFocusRequest focus;
+    private static Integer previousMode;
+    private static final AudioManager.OnAudioFocusChangeListener focusChange = change -> {
+        if(change==AudioManager.AUDIOFOCUS_LOSS || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)IrisPlugin.emit("pause");
+    };
 
     private AudioRoute() {}
 
@@ -23,6 +30,16 @@ final class AudioRoute {
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return;
         if (on) {
+            if(previousMode==null){
+                previousMode=am.getMode();
+                if(Build.VERSION.SDK_INT>=26){
+                    focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        .setOnAudioFocusChangeListener(focusChange,new Handler(Looper.getMainLooper())).build();
+                    am.requestAudioFocus(focus);
+                }else am.requestAudioFocus(focusChange,AudioManager.STREAM_VOICE_CALL,AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            }
             apply(am);
             if (watcher == null) {
                 watcher = new AudioDeviceCallback() {
@@ -38,6 +55,12 @@ final class AudioRoute {
             }
             if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice();
             else am.setSpeakerphoneOn(false);
+            if(previousMode!=null){
+                if(am.getMode()==AudioManager.MODE_IN_COMMUNICATION)am.setMode(previousMode);
+                previousMode=null;
+                if(Build.VERSION.SDK_INT>=26&&focus!=null){am.abandonAudioFocusRequest(focus);focus=null;}
+                else am.abandonAudioFocus(focusChange);
+            }
         }
     }
 

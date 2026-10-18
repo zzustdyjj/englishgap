@@ -41,6 +41,14 @@
 
         </activity>
 
+        <activity android:name=".CaptureActivity" android:exported="false" android:taskAffinity="${applicationId}.capture"
+            android:excludeFromRecents="true" android:theme="@style/AppTheme.Capture"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".EdgeService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled persistent edge handle for screenshot-assisted English questions; no idle microphone or screen capture" />
+        </service>
+        <service android:name=".ScreenCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -65,6 +73,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 悬浮窗：切到别的应用时屏幕边上浮着一个小 Iris -->

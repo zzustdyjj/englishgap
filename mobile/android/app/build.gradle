@@ -3,7 +3,8 @@ apply plugin: 'com.android.application'
 // 正式签名：密钥和密码在仓库外面（keystore.properties 里写着路径和密码，不进 git）。
 // 没有这个文件时（别人拿到源码自己编）release 包就不签名，debug 照常
 def keystoreProps = new Properties()
-def keystoreFile = rootProject.file("keystore.properties")
+def signingPath = System.getenv('SATURN_SIGNING_PROPERTIES')
+def keystoreFile = signingPath ? file(signingPath) : rootProject.file("keystore.properties")
 if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
 
 android {
@@ -13,8 +14,8 @@ android {
         applicationId "com.saturn.english"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5          // 每发一版加 1（覆盖安装靠它判断新旧）
-        versionName "1.0.4"
+        versionCode 6          // 每发一版加 1（覆盖安装靠它判断新旧）
+        versionName "1.0.5"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

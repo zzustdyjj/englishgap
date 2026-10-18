@@ -77,9 +77,9 @@ Remove-Item Env:CDP_URL
 
 历史列表动效单独运行 `python scripts/ui_checks/history_cascade.py`。它使用 Web Animations 的时间取样检查真实渲染出的高度和透明度，另用 CDP 触摸验证展开中点按；系统要求减少动态效果时，列表直接展开或收起。截图为 `history-opening.png`。
 
-## 原生土星悬浮窗
+## 原生边缘条和后台语音
 
-`BubbleOverlayTest` 在手机上直接展示原生控件，检查品牌、状态文字、两个操作、结束确认和吸边中重新按住；不打开麦克风或发送学习消息。手机需已有悬浮窗权限。
+`BubbleOverlayTest` 在手机上直接展示原生控件，检查窄长条、内滑菜单、上下移动、取消不误点、结束后保留待命入口；另用系统派发的真实指针事件验证边缘滑动不被系统返回手势抢走，展开时手柄不跳位。不打开麦克风或发送学习消息，手机需已有悬浮层权限。
 
 在 `mobile/android` 内、使用 JDK 21：
 
@@ -92,4 +92,12 @@ adb shell am instrument -w com.saturn.english.test/androidx.test.runner.AndroidJ
 
 测试 APK 复用本机正式签名，目标 App 保持正式包；不要为签名冲突卸载主 App 或清数据。在 worktree 内可用 `SATURN_SIGNING_PROPERTIES` 指向主仓库的本机签名配置文件，不能把配置复制进提交。只构建 `:app:` 测试，第三方库的示例测试不在本项目范围内。
 
-传入 `-e preview true` 可把展开的悬浮窗留在屏幕上约 20 秒供实拍。测试还会保存深浅底色快照到手机的 `Android/data/com.saturn.english/files/ui-checks/overlay-expanded*.png`。验收后可卸载仅用于测试的 `com.saturn.english.test`。
+验收后卸载仅用于测试的 `com.saturn.english.test`。
+
+`node tests/edge_voice.cjs` 检查原生 PCM 解码、迟到的开麦取消、先挂图再开麦、慢会话加载期间取消时撤销截图且不重新开麦。
+
+`VoiceLifetimeTest` 在正式签名包内实际启动原生麦克风（不上传音频），刷新网页后确认原生录音和麦克风前台服务都停止，边缘条待命服务保留。主文档跳转、登录页和页面销毁时都必须释放录音，不能只依赖 JS 调用结束。
+
+`edge_assistant_phone.py` 是 OPPO PKT110（480dpi、fontScale .9）的完整原生流程检查：待命 → 准备中返回 / 取消截图授权 → 截图后自动开麦 → 原生菜单结束 → 旧截图失败不打断新通话 → Home 后持续收音。需要指向本地无密码 mock 服务器的临时调试 APK、ADB reverse 及 WebView 调试；脚本拒绝生产网址和非 mock 模型。会操作系统截图授权、临时打开麦克风，原图保存在 OUT，不把画面提交到生产服务。不能对正式数据运行这个测试。
+
+正式包验收：打开一次 App，回桌面后内滑边缘条；截图授权点取消应保持待命，点开始应看到原软件画面挂好并自动收音；App 内开始通话再按 Home 也应继续。结束后条仍在、麦克风服务已停止、屏幕捕获服务已关闭。耳机路由和短视频音频抢占需进一步实际体验。正式包必须恢复服务器 URL、关闭 WebView 调试，并使用 `adb install -r` 覆盖保留数据。

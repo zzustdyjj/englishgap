@@ -1168,18 +1168,26 @@ function closeVoiceScreen() {
 }
 
 // 点一下 Iris：醒来，免按键对话，直接开口说
+let voiceIntent = 0;
 async function wakeIris() {
+  const intent = ++voiceIntent;
   unlockAudio();
   state.awake = true;
   try {
     await ensureConversation();
   } catch (err) {
+    if (intent !== voiceIntent) return false;
+    state.awake = false;
+    voiceVisual();
     return toast(err.message, 5000);
   }
+  if (intent !== voiceIntent || !state.awake) return false;
   if (!hf.on) await hfStart();
   else if (hf.muted) unmuteMic();
+  if (intent !== voiceIntent) return false;
   if (!hf.on) state.awake = false; // 没拿到麦克风
   voiceVisual();
+  return hf.on;
 }
 
 // 暂停：麦克风保持开着、声音不处理（这样悬浮窗上也能随时继续）；后台服务不停
@@ -1199,8 +1207,14 @@ function unmuteMic() {
 }
 
 function sleepIris() {
+  voiceIntent++;
+  if (edgeRequest) {
+    const transaction=edgeRequest;edgeRequest=null;transaction.cancelled=true;
+    rollbackEdgeAttachment(transaction);
+    irisPlugin()?.edgeReady?.({id:transaction.id,success:false,cancelled:true}).catch(()=>{});
+  }
   state.awake = false;
-  if (hf.on) hfStop();
+  hfStop(); // Also invalidate a microphone start that is still waiting for permission.
   stopPlayback();
   voiceVisual();
 }
@@ -1787,13 +1801,24 @@ function hfListen() {
 }
 
 async function hfStart() {
+  const intent = voiceIntent;
   unlockAudio();
   stopPlayback();
-  if (!(await startRecording(hfFrame))) return;
+  if (nativeMic) {
+    try {
+      const info = await nativeMic.start();
+      if (!info || intent !== voiceIntent) return;
+      hf.rate = info.rate;
+    } catch (err) { if (intent === voiceIntent) toast(err.message || "麦克风没能开启", 4000); return; }
+  } else {
+    if (!(await startRecording(hfFrame))) return;
+    if (intent !== voiceIntent) { stopRecording(false); return; }
+    hf.rate = recorder.ctx.sampleRate;
+  }
   hf.on = true;
   hf.floor = 0.01;
   hfListen();
-  keepAliveInApp(true);
+  if (!nativeMic) keepAliveInApp(true);
   askForOverlay();
 }
 
@@ -1801,10 +1826,11 @@ function hfStop() {
   hf.on = false;
   hf.muted = false;
   hf.state = "off";
-  stopRecording(false);
+  if (nativeMic) nativeMic.stop().catch(() => {});
+  else stopRecording(false);
   stopPlayback();
   hfUpdateButton();
-  keepAliveInApp(false);
+  if (!nativeMic) keepAliveInApp(false);
 }
 
 // ---------- 主题：深色 / 浅色 / 跟随系统 ----------
@@ -1841,10 +1867,11 @@ async function applyInsets() {
   } catch {}
 }
 
-// ---------- 安卓 App：悬浮窗 ----------
-// App 切到后台、Iris 醒着时，屏幕边上浮着一个小 Iris（原生代码画的）。点开有三个小圆点：回到对话、暂停/继续、结束。
+// ---------- 安卓 App：边缘条与后台语音 ----------
 const irisPlugin = () => window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
 let lastBubbleState = null;
+let nativeMic = null;
+let nativeEdgeSupported = false;
 
 function bubbleState(st) {
   const plugin = irisPlugin();
@@ -1853,14 +1880,63 @@ function bubbleState(st) {
   plugin.setState({ state: st }).catch(() => {});
 }
 
-function listenToBubble() {
+async function listenToBubble() {
   const plugin = irisPlugin();
   if (!plugin) return;
+  const info = await plugin.appInfo().catch(() => ({}));
+  nativeEdgeSupported = info.edgeAssistant === true;
+  if (nativeEdgeSupported && window.EdgeVoice) {
+    nativeMic = EdgeVoice.create({start: session => plugin.record({session,
+      edgeId:edgeRequest?.intent===voiceIntent ? edgeRequest.id : 0}), stop: session => plugin.stopRecord({session}), frame: hfFrame});
+    plugin.addListener("microphone", ({data, session}) => nativeMic.frame(data, session));
+    plugin.addListener("microphoneError", ({error}) => { sleepIris(); toast(error || "录音已中断", 4000); });
+  }
   plugin.addListener("bubble", ({ action }) => {
     if (action === "pause") pauseMic();
     else if (action === "resume") wakeIris();
     else if (action === "end") sleepIris();
   });
+}
+
+async function takeEdgeQuestion() {
+  const plugin = irisPlugin();
+  const question = await plugin.takeEdge().catch(() => null);
+  if (!question?.id) return;
+  if (question.id <= cancelledEdgeId) return;
+  const transaction = {id:question.id, cancelled:false, previous:hc.refs.slice(), ref:null,
+    hadCall:question.hadCall, wasMuted:question.wasMuted, intent:null};
+  edgeRequest = transaction;
+  await EdgeVoice.ask({image: question.image,
+    active: () => !transaction.cancelled,
+    rollback: () => rollbackEdgeAttachment(transaction),
+    attach: async image => { transaction.ref=base64ToFile(image);hc.refs.splice(0,hc.refs.length,transaction.ref);renderRefs(); },
+    wake: async () => { showPage("home");closeComposer();transaction.intent=voiceIntent+1;return await wakeIris(); },
+    ready: (success, error) => plugin.edgeReady({id: question.id, success, error: error || ""})});
+}
+
+let edgeRequest = null, cancelledEdgeId = 0;
+function rollbackEdgeAttachment(transaction) {
+  const index=hc.refs.indexOf(transaction.ref);
+  if(index>=0){hc.refs.splice(index,1,...transaction.previous);renderRefs();}
+}
+function cancelEdgeQuestion(id) {
+  cancelledEdgeId=Math.max(cancelledEdgeId,id);
+  const transaction=edgeRequest;
+  if(!transaction || transaction.id!==id)return;
+  transaction.cancelled=true;rollbackEdgeAttachment(transaction);
+  if(transaction.intent!==voiceIntent)return; // A newer user action owns the call now.
+  if(transaction.hadCall && hf.on && state.awake){voiceIntent++;hf.muted=transaction.wasMuted;voiceVisual();}
+  else sleepIris();
+}
+
+async function listenToEdge() {
+  const plugin = irisPlugin();
+  if (!nativeEdgeSupported) return;
+  await plugin.addListener("edge", takeEdgeQuestion);
+  await plugin.addListener("edgeCancel", ({id}) => cancelEdgeQuestion(id));
+  await plugin.edgeListening();
+  takeEdgeQuestion();
+  askForOverlay();
 }
 
 // ---------- 首页：输入栏 ----------
@@ -1973,11 +2049,11 @@ async function stopDictation(keep) {
   if (hc.viaHf) {
     hc.viaHf = false;
     const chunks = hc.chunks.splice(0);
-    if (keep && chunks.length && recorder.ctx) {
+    if (keep && chunks.length && hf.rate) {
       const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
       let o = 0;
       for (const c of chunks) { all.set(c, o); o += c.length; }
-      const out = downsample(all, recorder.ctx.sampleRate, 16000);
+      const out = downsample(all, hf.rate, 16000);
       speech = speechLevel(out, 16000).speech;
       wav = encodeWav(out, 16000);
     }
@@ -2097,7 +2173,7 @@ function base64ToFile(b64) {
   return new File([bytes], "screenshot.jpg", { type: "image/jpeg" });
 }
 
-// 第一次醒来时问一次：要不要允许“显示在其他应用上层”
+// 首次打开时说明边缘条；系统悬浮层权限仍由用户授予。
 async function askForOverlay() {
   const plugin = irisPlugin();
   if (!plugin) return;
@@ -2107,7 +2183,7 @@ async function askForOverlay() {
   } catch {
     return;
   }
-  const go = await chooseDialog("要不要开启悬浮窗？\n\n切到别的应用时，屏幕边上会浮着一个小 Iris，告诉你还在通话中。点它可以回到对话、暂停或结束。\n\n小米手机：在打开的页面里允许“显示悬浮窗”。",
+  const go = await chooseDialog("开启屏幕边缘条？\n\n回到桌面或其他软件，向内滑动边缘条，就能截图问 Iris 或直接聊天。待命时不收音，截图成功后才自动开麦。\n\n请在系统页面允许“显示在其他应用上层”。",
     [{ label: "去开启", value: true, class: "primary" }, { label: "以后再说", value: null }]);
   if (go) plugin.requestOverlay().catch(() => {});
 }
@@ -2173,7 +2249,7 @@ function hfFinish() {
   for (const c of hf.chunks) { samples.set(c, offset); offset += c.length; }
   hf.chunks = [];
   hfSetState("waiting");
-  sendVoice(encodeWav(downsample(samples, recorder.ctx.sampleRate, 16000), 16000));
+  sendVoice(encodeWav(downsample(samples, hf.rate, 16000), 16000));
 }
 
 // ---------- 语音对话：AI 回复的听力按钮 ----------
@@ -3172,6 +3248,11 @@ async function loadSettings() {
       state.captions = e.target.checked;
       try { localStorage.setItem("captions", state.captions ? "1" : "0"); } catch {}
     } });
+  const edge = nativeEdgeSupported ? await irisPlugin().edge().catch(() => null) : null;
+  const edgeToggle = edge && h("input", {type:"checkbox", checked:edge.enabled ? "" : null, onchange:async e => {
+    await irisPlugin().edge({enabled:e.target.checked}).catch(err => toast(err.message,4000));
+    if(e.target.checked && !(await irisPlugin().overlay()).granted)await irisPlugin().requestOverlay();
+  }});
   $("#settings").replaceChildren(
     h("h3", {}, "Iris 的人设和教学原则"),
     h("p", { class: "muted" }, "相当于 agent.md：每次对话 Iris 都会完整读到。改完点保存，下一句起生效。"),
@@ -3210,6 +3291,8 @@ async function loadSettings() {
     h("p", { class: "muted" }, "雾中的光：雾不收拢，雾的深处亮起一盏光，跟着对话明暗、靠近、打旋。凝成一团：雾聚成一个球。"),
     h("h3", {}, "语音"),
     h("label", { class: "check", for: "captions-default" }, captions, " 显示字幕和回答卡片（Iris 说的话）。关掉时语音对话只听不看，练听力"),
+    edge && [h("h3", {}, "边缘条"),h("label", {class:"check"},edgeToggle," 回到桌面或其他软件时保留边缘条"),
+      h("p", {class:"muted"},"向内滑动：截图问或直接聊天。待命时不收音；截图成功后自动开麦。")],
     state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
       h("button", { onclick: () => logout(false) }, "退出登录"),
       h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))],
@@ -3247,9 +3330,10 @@ async function showVersions(key, box) {
   applyTheme();
   applyInsets();
   Iris.onRecallTap(recallAsk);
-  listenToBubble();
+  await listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
   welcomeBack();
   listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
+  listenToEdge();
 })();
