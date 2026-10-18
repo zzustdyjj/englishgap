@@ -1922,3 +1922,23 @@ def test_recent_videos_list_and_iris_sees_summaries():
         fixed = main._listen_fixup("把讲长句拆分的那个视频打开", "好，打开了。", None, db)
         assert fixed.startswith(f"[打开视频:{mid}]")
         assert main._listen_fixup("打开那个讲做饭的视频", "好，打开了。", None, db) == "好，打开了。"  # 对不上就不猜
+
+
+def test_login_is_remembered_and_renewed_on_use(monkeypatch):
+    """登录一次一直记住：凭证一年有效，用着就续期；打开首页时浏览器里的凭证也续上。"""
+    from app.models import AuthSession
+    monkeypatch.setattr(_config, "ACCESS_PASSWORD", "pw-remember")
+    auth._valid.clear()
+    c = TestClient(app)
+    c.post("/login", data={"password": "pw-remember"})
+    token = c.cookies[auth.COOKIE]
+    with SessionLocal() as db:  # 假装已经用了快一年：只剩 3 天
+        s = db.query(AuthSession).filter(AuthSession.token_hash == auth._hash(token)).first()
+        s.expires_at = datetime.now() + timedelta(days=3)
+        db.commit()
+    auth._valid.clear()
+    r = c.get("/")
+    assert r.status_code == 200 and f"Max-Age={auth.SESSION_DAYS * 24 * 3600}" in r.headers.get("set-cookie", "")
+    with SessionLocal() as db:
+        s = db.query(AuthSession).filter(AuthSession.token_hash == auth._hash(token)).first()
+        assert s.expires_at > datetime.now() + timedelta(days=auth.SESSION_DAYS - 2)

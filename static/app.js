@@ -62,8 +62,15 @@ const PAGES = {
   review: { title: "复习", load: () => loadReview() },
 };
 let currentPage = null;
+// 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
+const navStack = [];
 
-function showPage(name) {
+function showPage(name, { back = false } = {}) {
+  if (!back && currentPage && currentPage !== name) {
+    if (name === "home") navStack.length = 0;
+    else if (navStack.at(-1) !== currentPage) navStack.push(currentPage);
+    if (navStack.length > 30) navStack.shift();
+  }
   if (currentPage === "home" && name !== "home") closeVoiceScreen();
   closeSheet();
   currentPage = name;
@@ -1383,9 +1390,12 @@ function closeSaturn() {
   document.body.classList.remove("saturn-open");
   $("#saturn-layer").setAttribute("aria-hidden", "true");
 }
-// 安卓的系统返回（从屏幕左右边缘往里划）：先收抽屉 / 关土星 / 回到 Iris；已经在 Iris 了就返回 false，App 退到后台（不关掉）
+// 安卓的系统返回（以及左右边缘往里划）：最上面那一层先收，一层层退回上一个界面；
+// 已经在首页、什么都没开着，返回 false，App 退到后台（不关掉）
 window.irisBack = () => {
   const b = document.body.classList;
+  const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
+  if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
   if (closeLightbox()) return true;
   if (closeSheet()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
@@ -1401,9 +1411,20 @@ window.irisBack = () => {
   if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
-  if (currentPage !== "home") { showPage("home"); return true; }
+  if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
+  if (pageBack()) return true;
+  if (currentPage !== "home") { showPage(navStack.pop() || "home", { back: true }); return true; }
   return false;
 };
+// 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
+function pageBack() {
+  if (currentPage === "history" && !$("#day-view").classList.contains("hidden")) { loadHistory(); return true; }
+  if (currentPage === "materials" && typeof mat !== "undefined") {
+    if (mat.current != null) { mat.current = null; loadMaterials(); return true; }
+    if ($("#mat-form").children.length) { $("#mat-form").replaceChildren(); return true; }
+  }
+  return false;
+}
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;

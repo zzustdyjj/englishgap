@@ -74,6 +74,10 @@ async def require_password(request: Request, call_next):
     # 不加的话手机 App 里的 WebView 会按自己的规则继续用旧缓存，部署了新版本也看不到
     if path in ("/", "/login") or path.startswith("/static/"):
         resp.headers.setdefault("Cache-Control", "no-cache")
+    # 每次打开首页：浏览器里的登录凭证也续上一年（服务器那边在 auth.valid 里续）
+    if path == "/" and auth.enabled() and (token := request.cookies.get(auth.COOKIE)):
+        resp.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 24 * 3600, httponly=True, samesite="lax",
+                        secure=_https(request))
     return resp
 
 

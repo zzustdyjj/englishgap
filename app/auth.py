@@ -17,7 +17,7 @@ from .db import SessionLocal
 from .models import AuthSession
 
 COOKIE = "access"
-SESSION_DAYS = 30
+SESSION_DAYS = 365  # 登录一次一直记住：一年内打开过就自动续期（见 valid）
 MAX_FAILS = 5
 LOCK_SECONDS = 15 * 60
 FAIL_DELAY = 1.0  # 每次输错多等一会儿
@@ -92,6 +92,9 @@ def valid(token: str | None) -> bool:
     with SessionLocal() as db:
         s = db.query(AuthSession).filter(AuthSession.token_hash == h).first()
         ok = s is not None and s.expires_at > datetime.now() and hmac.compare_digest(s.pw_tag, _pw_tag())
+        if ok and s.expires_at - datetime.now() < timedelta(days=SESSION_DAYS - 1):  # 用着就续期（一天最多续一次）
+            s.expires_at = datetime.now() + timedelta(days=SESSION_DAYS)
+            db.commit()
     if ok:
         with _lock:
             _valid[h] = now + CACHE_SECONDS

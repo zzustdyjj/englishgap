@@ -82,6 +82,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         super.onPause();
+        // WebView 隔一阵才把 Cookie 写进存储：刚登录完 App 就被系统杀掉的话，登录会丢。切到后台时马上写
+        android.webkit.CookieManager.getInstance().flush();
         // Iris 醒着（前台服务在跑）时切到后台：让 WebView 照常运行，录音和对话不停
         if (IrisService.running && getBridge() != null) {
             WebView webView = getBridge().getWebView();
