@@ -25,7 +25,7 @@ body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); 
 /* 标题只有一个词：Saturn。宽字距的衬线大写，很淡 */
 #title { font: 400 17px/1.6 var(--font-word); letter-spacing: .62em; padding-left: .62em; text-transform: uppercase; opacity: .78;
          margin-top: 8px; }
-.top .spacer { width: 132px; }
+.top .spacer { width: 88px; }
 .top .tools { display: flex; }
 /* 右上角很淡的小眼睛：隐藏所有文字，只剩土星 */
 #ui-toggle, .tool { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg); opacity: .35;
@@ -59,6 +59,37 @@ body.ui-off #legend, body.ui-off .top .heading, body.ui-off .tool { opacity: 0 !
                     font-size: 18px; opacity: .5; }
 html.embedded #back-hint { display: block; }
 body.ui-off #back-hint { opacity: 0; }
+/* 日历：从底部升起的毛玻璃面板，盖在土星上。点一天，环里只亮那天记下的 GAP */
+#cal { position: fixed; left: 12px; right: 12px; bottom: calc(var(--sab) + 16px); z-index: 5; background: var(--card);
+       border: 1px solid var(--line); border-radius: 22px; padding: 14px 16px 16px; backdrop-filter: blur(16px);
+       -webkit-backdrop-filter: blur(16px); max-width: 460px; margin: 0 auto;
+       transform: translateY(calc(100% + 60px)); visibility: hidden; transition: visibility .4s, transform .4s cubic-bezier(.2,.8,.2,1); }
+#cal.open { transform: none; visibility: visible; transition: transform .4s cubic-bezier(.2,.8,.2,1); }
+body.cal-open #legend { opacity: 0; pointer-events: none; }
+.cal-top { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 10px; }
+#cal-title { font: 400 18px/1.4 var(--font-word); letter-spacing: .14em; min-width: 9em; text-align: center; }
+.cal-nav { width: 40px; height: 40px; border: 0; background: transparent; color: var(--muted); font-size: 20px; border-radius: 50%; }
+#cal .close { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: var(--muted); font-size: 20px;
+              min-width: 40px; min-height: 40px; }
+#cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+#cal-grid .w { font: 300 11px/2 var(--font-ui); color: var(--muted); letter-spacing: .1em; }
+#cal-grid button { position: relative; aspect-ratio: 1; border: 0; border-radius: 50%; background: transparent; color: var(--muted);
+                   font: 300 14px/1 var(--font-ui); padding: 0; display: flex; flex-direction: column; align-items: center;
+                   justify-content: center; gap: 4px; transition: background .25s, color .25s; }
+#cal-grid button:disabled { opacity: .35; }
+#cal-grid button.has { color: var(--fg); }
+#cal-grid button .dot { width: 4px; height: 4px; border-radius: 50%; background: transparent; }
+#cal-grid button.done .dot { background: #ffb27a; }
+#cal-grid button.pending .dot, #cal-grid button.failed .dot { background: var(--coral); }
+#cal-grid button.running .dot { background: #e6c35c; animation: pulse 1s ease-in-out infinite; }
+#cal-grid button.today { box-shadow: inset 0 0 0 1px rgba(243, 236, 230, .35); }
+#cal-grid button.on { background: rgba(255, 178, 122, .16); color: #fff; }
+@keyframes pulse { 50% { opacity: .3; } }
+#cal-day { min-height: 46px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px;
+           color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#cal-day b { color: var(--fg); font-weight: 400; font: 400 16px/1.3 var(--font-word); margin-right: 8px; }
+#cal-day button { flex: none; border: 1px solid rgba(255,159,106,.45); background: rgba(255,159,106,.12); color: #ffd9c2;
+                  border-radius: 999px; padding: 7px 14px; font: 13px var(--font-ui); }
 #card .talk { margin-top: 12px; width: 100%; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,159,106,.45);
               background: rgba(255,159,106,.12); color: #ffd9c2; font: 15px var(--font-ui); letter-spacing: .1em; }
 </style>
@@ -69,10 +100,7 @@ body.ui-off #back-hint { opacity: 0; }
   <span class="spacer"></span>
   <div class="heading"><div id="title">Saturn</div></div>
   <div class="tools">
-  <button class="tool" type="button" data-open="gaps" aria-label="GAP 列表：搜索、编辑每一条">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 7h11M8.5 12h11M8.5 17h11"/><circle cx="4.6" cy="7" r=".6"/><circle cx="4.6" cy="12" r=".6"/><circle cx="4.6" cy="17" r=".6"/></svg>
-  </button>
-  <button class="tool" type="button" data-open="library" aria-label="库状态：每天整理了什么">
+  <button class="tool" id="cal-btn" type="button" aria-label="日历：每天整理了什么" aria-expanded="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>
   </button>
   <button id="ui-toggle" type="button" aria-label="隐藏文字" aria-pressed="false">
@@ -82,6 +110,16 @@ body.ui-off #back-hint { opacity: 0; }
 </div>
 <div id="back-hint" aria-hidden="true"></div>
 <div id="legend"></div>
+<div id="cal" role="dialog" aria-label="日历">
+  <div class="cal-top">
+    <button class="cal-nav" id="cal-prev" type="button" aria-label="上个月">‹</button>
+    <span id="cal-title"></span>
+    <button class="cal-nav" id="cal-next" type="button" aria-label="下个月">›</button>
+    <button class="close" id="cal-close" type="button" aria-label="收起日历">×</button>
+  </div>
+  <div id="cal-grid"></div>
+  <div id="cal-day"></div>
+</div>
 <div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
 <script type="module" src="/static/saturn.js"></script>
 </body>

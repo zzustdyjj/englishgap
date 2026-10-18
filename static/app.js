@@ -65,7 +65,6 @@ let currentPage = null;
 
 function showPage(name) {
   if (currentPage === "home" && name !== "home") closeVoiceScreen();
-  if (name !== "gaps" && name !== "library") state.fromSaturn = false;
   currentPage = name;
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
@@ -91,9 +90,6 @@ function setTopbar() {
   const actions = [];
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
-  }
-  if (state.fromSaturn && (currentPage === "gaps" || currentPage === "library")) {
-    actions.push(h("button", { class: "ghost top-btn", title: "回到土星", onclick: backFromPage }, "Saturn ›"));
   }
   $("#top-actions").replaceChildren(...actions);
 }
@@ -1399,19 +1395,12 @@ window.irisBack = () => {
     return true;
   }
   if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
-  if (b.contains("saturn-open")) { closeSaturn(); return true; }
+  if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
-  if (currentPage !== "home") { backFromPage(); return true; }
+  if (currentPage !== "home") { showPage("home"); return true; }
   return false;
 };
-// 从土星点进来的页面（GAP 列表、库状态）：返回回到土星；别的页面回到 Iris
-function backFromPage() {
-  const toSaturn = state.fromSaturn;
-  state.fromSaturn = false;
-  showPage("home");
-  if (toSaturn) openSaturn();
-}
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
@@ -1420,11 +1409,6 @@ addEventListener("message", (e) => {
   else if (m.type === "saturn:drag") dragMove(m.x, m.y);
   else if (m.type === "saturn:drag-end") dragEnd();
   else if (m.type === "saturn:close") closeSaturn();
-  else if (m.type === "saturn:open" && PAGES[m.page]) { // 土星页右上角：GAP 列表、库状态。返回时回到土星
-    closeSaturn();
-    state.fromSaturn = true;
-    showPage(m.page);
-  }
   else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
     closeSaturn();
     if (currentPage !== "home") showPage("home");

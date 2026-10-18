@@ -167,6 +167,9 @@ function rockColor(r, c = tmpColor) {
   return c.set(r.color).multiplyScalar((0.55 + 0.45 * r.stab) * (0.1 + 0.9 * r.fade));
 }
 let focusCat = null; // 图例选中的类别（null = 全部）
+let focusConv = null; // 日历上选中的一天（那天的会话）：只亮那天记下的 GAP
+const lit = (r) => (focusConv != null ? (r.g.encounters || []).some((e) => e.conversation_id === focusConv)
+  : !focusCat || r.cat === focusCat);
 
 const dummy = new THREE.Object3D();
 function updateRocks(t, dt) {
@@ -175,7 +178,7 @@ function updateRocks(t, dt) {
   let recolor = false;
   rockData.forEach((r, i) => {
     r.ang += dt * (0.03 / Math.sqrt(r.rad)); // 内圈转得快；整体很慢，显得稳
-    const want = !focusCat || r.cat === focusCat ? 1 : 0;
+    const want = lit(r) ? 1 : 0;
     if (r.fade !== want) {
       r.fade = want > r.fade ? Math.min(1, r.fade + dt * 3) : Math.max(0, r.fade - dt * 3);
       rocks.setColorAt(i, rockColor(r));
@@ -183,7 +186,7 @@ function updateRocks(t, dt) {
     }
     dummy.position.set(Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
-    const lift = focusCat && r.cat === focusCat ? 1.5 : 1; // 选中的这一类稍微大一点
+    const lift = (focusCat || focusConv != null) && want ? 1.5 : 1; // 选中的这一类（这一天）稍微大一点
     const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
     dummy.scale.set(s, s * 0.8, s * 0.9);
     dummy.updateMatrix();
@@ -196,7 +199,7 @@ function updateRocks(t, dt) {
 
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
 // 角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）
-const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0 };
+const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0, lift: 0 };
 const EDGE = () => innerWidth * 0.3; // 左边这三成：从这里往右拖总是回 Iris
 
 // 土星和环此刻在屏幕上占的地方（环外沿投影成的一圈 + 星球的圆）：手指按在这里面是“抓住它转”
@@ -223,7 +226,7 @@ view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 function placeCamera() {
   camera.position.set(Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist, Math.sin(view.pitch) * view.dist,
     Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
-  camera.lookAt(0, -0.05, 0);
+  camera.lookAt(0, -0.05 - view.lift, 0); // 日历开着时土星抬到上半屏，不被面板挡住
 }
 
 // ---------- 文字 ----------
@@ -244,19 +247,100 @@ $("#legend").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cat]");
   if (!b) return;
   focusCat = focusCat === b.dataset.cat ? null : b.dataset.cat; // 再点一下同一类：恢复全部
+  focusConv = null;
   $("#legend").classList.toggle("picking", !!focusCat);
   for (const x of $("#legend").querySelectorAll("button")) {
     x.classList.toggle("on", x.dataset.cat === focusCat);
     x.setAttribute("aria-pressed", String(x.dataset.cat === focusCat));
   }
 });
-// 右上角：GAP 列表、库状态（在 App 里打开对应页面，返回时回到这里）
-for (const b of document.querySelectorAll(".tool[data-open]")) {
-  b.addEventListener("click", () => {
-    if (embedded) tell({ type: "saturn:open", page: b.dataset.open });
-    else location.href = `/#${b.dataset.open}`;
-  });
+// ---------- 日历：就在这一页里，从底部升起 ----------
+const cal = { month: null, days: [], today: null, pick: null, poll: 0 };
+const DAY_NAMES = ["一", "二", "三", "四", "五", "六", "日"];
+function describeDay(d) {
+  if (d.status === "running") return "正在整理…";
+  if (d.status === "failed") return `整理失败${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  if (d.status === "pending") return `还有 ${d.pending} 条没整理${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  return d.gaps ? `记下 ${d.gaps} 个 GAP` : "这天没有新的 GAP";
 }
+async function loadCal(month = cal.month) {
+  const r = await fetch(`/api/library/calendar${month ? `?month=${month}` : ""}`);
+  if (!r.ok) return;
+  Object.assign(cal, await r.json());
+  renderCal();
+}
+function renderCal() {
+  const [y, m] = cal.month.split("-").map(Number);
+  $("#cal-title").textContent = `${y} · ${String(m).padStart(2, "0")}`;
+  const byDay = new Map(cal.days.map((d) => [d.day, d]));
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // 周一开头
+  let html = DAY_NAMES.map((w) => `<div class="w">${w}</div>`).join("") + "<div></div>".repeat(lead);
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const key = `${cal.month}-${String(d).padStart(2, "0")}`, info = byDay.get(key);
+    const cls = [info && "has", info?.status, key === cal.today && "today", cal.pick === key && "on"].filter(Boolean).join(" ");
+    html += `<button type="button" data-day="${key}" class="${cls}"${info ? "" : " disabled"}><span>${d}</span><i class="dot"></i></button>`;
+  }
+  $("#cal-grid").innerHTML = html;
+  renderDay();
+}
+function renderDay() {
+  const d = cal.days.find((x) => x.day === cal.pick);
+  if (!d) {
+    $("#cal-day").innerHTML = `<span>点一天，环里只亮那天记下的 GAP</span>`;
+    return;
+  }
+  const [, mm, dd] = d.day.split("-").map(Number);
+  const retry = d.status === "pending" || d.status === "failed";
+  $("#cal-day").innerHTML = `<span><b>${mm} 月 ${dd} 日</b>${esc(describeDay(d))}</span>`
+    + (retry ? `<button type="button" id="cal-retry">${d.status === "failed" ? "重新整理" : "现在整理"}</button>` : "");
+  $("#cal-retry")?.addEventListener("click", () => retryDay(d));
+}
+async function retryDay(d) {
+  const r = await fetch(`/api/days/${d.day}/organize`, { method: "POST" });
+  if (!r.ok) return;
+  clearTimeout(cal.poll);
+  const tick = async (n) => { // 整理要一会儿：每隔几秒看一眼，好了日历就变色
+    await loadCal();
+    load(); // 新记下的 GAP 也加进环里（有变化才重排）
+    if (n > 0 && cal.days.some((x) => x.status === "running")) cal.poll = setTimeout(() => tick(n - 1), 5000);
+  };
+  tick(36);
+}
+$("#cal-grid").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-day]");
+  if (!b || b.disabled) return;
+  cal.pick = cal.pick === b.dataset.day ? null : b.dataset.day; // 再点一下同一天：取消
+  focusConv = cal.pick ? cal.days.find((x) => x.day === cal.pick)?.conversation_id ?? null : null;
+  focusCat = null;
+  $("#legend").classList.remove("picking");
+  renderCal();
+});
+function shiftMonth(delta) {
+  const [y, m] = cal.month.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  loadCal(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+}
+$("#cal-prev").addEventListener("click", () => shiftMonth(-1));
+$("#cal-next").addEventListener("click", () => shiftMonth(1));
+function openCal() {
+  closeCard();
+  document.body.classList.add("cal-open");
+  $("#cal").classList.add("open");
+  $("#cal-btn").setAttribute("aria-expanded", "true");
+  loadCal();
+}
+function closeCal() {
+  if (!$("#cal").classList.contains("open")) return false;
+  $("#cal").classList.remove("open");
+  document.body.classList.remove("cal-open");
+  $("#cal-btn").setAttribute("aria-expanded", "false");
+  clearTimeout(cal.poll);
+  cal.pick = null;
+  focusConv = null; // 石头都亮回来
+  return true;
+}
+$("#cal-btn").addEventListener("click", () => ($("#cal").classList.contains("open") ? closeCal() : openCal()));
+$("#cal-close").addEventListener("click", closeCal);
 
 // ---------- 手势：抓住土星转；在星空里往右划回 Iris；点石头 ----------
 const pointer = { down: false };
@@ -322,7 +406,7 @@ function tap(x, y) {
     if (d < bestD) { bestD = d; best = i; }
   }
   if (best != null) openGap(rockData[best]);
-  else closeCard();
+  else if (!closeCal()) closeCard();
 }
 
 // ---------- 卡片 ----------
@@ -377,6 +461,7 @@ function frame(now) {
   view.pitch += (view.pitchT - view.pitch) * follow;
   view.yaw += (view.yawT - view.yaw) * follow;
   view.dist += (baseDist() - view.dist) * (1 - Math.exp(-dt * 1.4));
+  view.lift += ((document.body.classList.contains("cal-open") ? 1.15 : 0) - view.lift) * (1 - Math.exp(-dt * 4));
   if (!pointer.down) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   renderer.render(scene, camera);
@@ -400,6 +485,11 @@ addEventListener("message", (e) => {
   } else if (e.data.type === "saturn:hide") {
     running = false;
     closeCard();
+    closeCal();
+  } else if (e.data.type === "saturn:back") {
+    if (closeCal()) return;
+    if ($("#card").classList.contains("open")) return closeCard();
+    goHome();
   }
 });
 
