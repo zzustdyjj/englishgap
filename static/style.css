@@ -312,7 +312,7 @@ a.nav-item { text-decoration: none; box-sizing: border-box; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); flex: none; }
 .conv-more { padding: 0 8px; color: var(--muted); font-size: 16px; }
 .drawer-empty { color: var(--muted); font-size: 13px; padding: 8px 10px; }
-.drawer-foot { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.drawer-foot { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .drawer-foot #record-all-btn { width: 100%; }
 .drawer-foot .notice { font-size: 13px; }
 .account-box { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -767,3 +767,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
             background: transparent; color: var(--iris-muted); }
 .nav-gear svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .nav-gear:active, .nav-gear.active { color: var(--iris-fg); background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }
+
+/* 历史对话这一行点了不跳页，按下时不左右挪（别的行按下会往右挪一点，点完功能栏就收了看不出来） */
+#nav-history:active { transform: none; }
+.dh-actions { display: flex; gap: 4px; }

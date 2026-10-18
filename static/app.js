@@ -1456,20 +1456,27 @@ function renderDrawerHistory() {
   const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
   const rows = drawerHist.days.slice(0, drawerHist.shown).map((d) => h("button", {
     type: "button", class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
-    onclick: () => { drawerHist.viewing = d.conversation_id; openDay(d.conversation_id); },
+    onclick: () => {
+      drawerHist.viewing = d.conversation_id;
+      document.body.classList.remove("drawer-open");
+      openDay(d.conversation_id);
+    },
   }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
   box.replaceChildren(...[...rows,
     !drawerHist.days.length && h("div", { class: "dh-empty" }, "还没有对话"),
-    drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
-      onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+    drawerHist.days.length > 0 && h("div", { class: "dh-actions" },
+      drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
+        onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+      h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
   ].filter(Boolean));
 }
-$("#nav-history").addEventListener("click", () => {
-  drawerHist.open = !drawerHist.open;
-  try { localStorage.setItem("drawerHistory", drawerHist.open ? "1" : ""); } catch {}
-  if (drawerHist.open) { drawerHist.shown = 6; loadDrawerHistory(); }
+function toggleDrawerHistory(open = !drawerHist.open) {
+  drawerHist.open = open;
+  try { localStorage.setItem("drawerHistory", open ? "1" : ""); } catch {}
+  if (open) { drawerHist.shown = 6; loadDrawerHistory(); }
   renderDrawerHistory();
-});
+}
+$("#nav-history").addEventListener("click", () => toggleDrawerHistory());
 // 每次拉出功能栏：列表刷新一下（今天的主题、新的一天）
 new MutationObserver(() => document.body.classList.contains("drawer-open") && loadDrawerHistory())
   .observe(document.body, { attributes: true, attributeFilter: ["class"] });

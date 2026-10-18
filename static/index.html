@@ -12,7 +12,7 @@
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
 
 <!-- 左侧栏：Iris、GAP 库、资料、历史对话（点开在这里列出每天的对话）；左下角齿轮是设置。库状态日历在土星页右上角 -->
@@ -35,7 +35,7 @@
 
 <!-- 首页：一切学习都在这里。双击唤醒 Iris 直接开口说；＋ 引用截图、视频链接、文件；打字或说话转文字提问。
      右划拉出功能，左划进土星（GAP 库） -->
-<section id="home" class="hidden" aria-label="Iris">
+<section id="home" aria-label="Iris">
   <div id="iris-stage"><div id="home-veil"></div></div>
   <div id="vs-captions"></div>
   <div id="plus-menu" class="hidden" role="menu">
