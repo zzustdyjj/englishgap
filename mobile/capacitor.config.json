@@ -1,10 +1,11 @@
 {
-  "appId": "com.mindgap.iris",
+  "appId": "com.saturn.english",
   "appName": "Saturn English",
   "webDir": "www",
   "server": {
     "url": "https://47.96.26.185:8000",
-    "cleartext": false
+    "cleartext": false,
+    "errorPath": "offline.html"
   },
   "android": {
     "allowMixedContent": false,

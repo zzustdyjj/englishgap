@@ -115,6 +115,19 @@ public class IrisPlugin extends Plugin {
         call.resolve();
     }
 
+    /** App 的版本号（设置页最下面显示）。 */
+    @PluginMethod
+    public void appInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            android.content.pm.PackageInfo p = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            r.put("version", p.versionName);
+        } catch (Exception e) {
+            r.put("version", "");
+        }
+        call.resolve(r);
+    }
+
     /** 轻震动：tick 点选、confirm 开始通话。用系统的触感反馈（跟着系统“触感反馈”开关走，不需要权限）。 */
     @PluginMethod
     public void haptic(PluginCall call) {
