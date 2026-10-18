@@ -37,7 +37,7 @@ public class IrisService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_iris)
-            .setContentTitle("Iris 正在对话")
+            .setContentTitle("Saturn English · 通话中")
             .setContentText("Iris 在听。点这里回到对话")
             .setContentIntent(back)
             .setOngoing(true)

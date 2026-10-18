@@ -115,6 +115,16 @@ public class IrisPlugin extends Plugin {
         call.resolve();
     }
 
+    /** 轻震动：tick 点选、confirm 开始通话。用系统的触感反馈（跟着系统“触感反馈”开关走，不需要权限）。 */
+    @PluginMethod
+    public void haptic(PluginCall call) {
+        String kind = call.getString("kind", "tick");
+        int type = "confirm".equals(kind) && android.os.Build.VERSION.SDK_INT >= 30
+            ? android.view.HapticFeedbackConstants.CONFIRM : android.view.HapticFeedbackConstants.CLOCK_TICK;
+        getActivity().runOnUiThread(() -> getBridge().getWebView().performHapticFeedback(type));
+        call.resolve();
+    }
+
     /** 通话开始 / 结束：声音一律走扩声器，戴耳机走耳机（见 AudioRoute）。 */
     @PluginMethod
     public void audioRoute(PluginCall call) {

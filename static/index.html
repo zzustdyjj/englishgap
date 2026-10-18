@@ -113,28 +113,8 @@
 
   <!-- GAP 库 -->
   <section id="page-gaps" class="page hidden">
-    <div class="filters">
-      <input id="gap-search" type="search" placeholder="搜索单词、表达、原句、我的原话">
-    </div>
-    <div class="filters">
-      <select id="gap-category">
-        <option value="">全部类别</option>
-        <option>单词</option><option>表达</option><option>语法</option><option>发音</option><option>听力</option><option>语用</option>
-      </select>
-      <select id="gap-status">
-        <option value="active" data-label="学习中">学习中</option>
-        <option value="observing" data-label="观察中">观察中</option>
-        <option value="solved" data-label="已解决">已解决</option>
-        <option value="ignored" data-label="已忽略">已忽略</option>
-        <option value="" data-label="全部">全部</option>
-      </select>
-      <select id="gap-sort">
-        <option value="recent">最近遇到</option>
-        <option value="due">即将复习</option>
-        <option value="count">遇到次数</option>
-      </select>
-      <button id="gap-export-btn" type="button">导出</button>
-    </div>
+    <input id="gap-search" type="search" placeholder="搜索单词、表达、原句、我的原话">
+    <div id="gap-cats" class="cat-pills" role="tablist" aria-label="按类别看"></div>
     <div id="gap-list"></div>
   </section>
 

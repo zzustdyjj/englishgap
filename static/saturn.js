@@ -247,6 +247,7 @@ $("#legend").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cat]");
   if (!b) return;
   focusCat = focusCat === b.dataset.cat ? null : b.dataset.cat; // 再点一下同一类：恢复全部
+  tell({ type: "saturn:haptic", kind: "tick" });
   focusConv = null;
   $("#legend").classList.toggle("picking", !!focusCat);
   for (const x of $("#legend").querySelectorAll("button")) {
@@ -310,6 +311,7 @@ $("#cal-grid").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-day]");
   if (!b || b.disabled) return;
   cal.pick = cal.pick === b.dataset.day ? null : b.dataset.day; // 再点一下同一天：取消
+  tell({ type: "saturn:haptic", kind: "tick" });
   focusConv = cal.pick ? cal.days.find((x) => x.day === cal.pick)?.conversation_id ?? null : null;
   focusCat = null;
   $("#legend").classList.remove("picking");
@@ -405,7 +407,7 @@ function tap(x, y) {
     const d = Math.hypot((v.x + 1) / 2 * innerWidth - x, (1 - v.y) / 2 * innerHeight - y);
     if (d < bestD) { bestD = d; best = i; }
   }
-  if (best != null) openGap(rockData[best]);
+  if (best != null) { tell({ type: "saturn:haptic", kind: "tick" }); openGap(rockData[best]); }
   else if (!closeCal()) closeCard();
 }
 
