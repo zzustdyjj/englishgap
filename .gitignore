@@ -5,3 +5,6 @@ __pycache__/
 data/
 .env
 release/
+
+# 截图、临时输出（scripts/ui_checks 默认写这里）
+output/
