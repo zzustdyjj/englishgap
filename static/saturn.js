@@ -6,6 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
+import { createNearArt, ART } from "/static/saturn-art.js";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -30,8 +31,8 @@ function lightTheme() {
     return t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
   } catch { return false; }
 }
-const CATEGORIES = [ // 环从内到外：每个类别一道环带
-  ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["发音", "#c98bd8"], ["听力", "#8fb7e8"], ["语用", "#9fd3b8"],
+const CATEGORIES = [ // 环从内到外：每个类别一道环带。颜色取自土星壁纸的环：金 → 橙 → 玫红 → 紫 → 蓝 → 青
+  ["单词", "#f6c77a"], ["表达", "#f0955a"], ["语法", "#e0607a"], ["发音", "#b65cc0"], ["听力", "#6f86e6"], ["语用", "#3fbfb2"],
 ];
 const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
 
@@ -172,7 +173,9 @@ function buildRing(gaps) {
     const stab = g.stability ? Math.min(1, Math.log2(1 + g.stability) / 6) : 0.3;
     return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: 0.012 + seen * 0.003,
       spin: Math.random() * 2 - 1, due, stab, color: CATEGORIES[band][1], cat: CATEGORIES[band][0],
-      vary: 0.8 + Math.random() * 0.45, fade: 1 }; // vary：光点大小各不相同；fade：1 正常，选了别的类别时慢慢隐到很淡
+      vary: 0.8 + Math.random() * 0.45, fade: 1,
+      artU: ART.edges[band] + (0.08 + Math.random() * 0.84) * (ART.edges[band + 1] - ART.edges[band]), // 近景那幅“画”里的位置
+      artA: Math.random() * Math.PI * 2 }; // vary：光点大小各不相同；fade：1 正常，选了别的类别时慢慢隐到很淡
   });
   const geo = new THREE.SphereGeometry(1, 16, 12); // 圆润的小球（之前的 20 面体看上去是六边形）
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
@@ -182,6 +185,7 @@ function buildRing(gaps) {
   rockData.forEach((r, i) => rocks.setColorAt(i, rockColor(r, c)));
   spinGroup.add(rocks);
   buildGlowDots();
+  artDots = art.setDots(rockData.length);
   if (!dust) { // 环上的细尘，让它远看也像一道环
     const n = 3000, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -454,7 +458,7 @@ try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
 function setView(mode, animate = true) {
   near.target = mode === "near" ? 1 : 0;
   // Spend extra pixels only on the close-up's thin curves, without enabling MSAA.
-  const ratio = Math.min(devicePixelRatio || 1, near.target ? 2 : 1.5);
+  const ratio = Math.min(devicePixelRatio || 1, 1.5); // 近景是逐像素画的“画”，1.5 倍已经很细，再高太费
   if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); resize(); }
   if (!animate) near.m = near.target;
   if (near.target && !near.bands) buildNearRing();
@@ -658,6 +662,16 @@ function tap(x, y) {
   if (!rocks) return;
   const line = legendLine();
   if (y >= line) return void (closeCal() || closeCard());
+  if (artFade > 0.5) { // 近景：点在“画”上的 GAP 点
+    let hit = null, hitD = 28;
+    for (const r of rockData) {
+      if (r.fade < 0.5 || r.sHidden || r.sy >= line) continue;
+      const d = Math.hypot(r.sx - x, r.sy - y);
+      if (d < hitD) { hitD = d; hit = r; }
+    }
+    if (hit) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); return openGap(hit); }
+    return void (closeCal() || closeCard());
+  }
   // 石头很小：投影到屏幕上，点到 32px 以内最近的那块就算（线以下的不算）
   const m = new THREE.Matrix4(), v = new THREE.Vector3();
   let best = null, bestD = 32;
@@ -706,6 +720,26 @@ async function load() {
 
 // ---------- 动画：只在看得见时渲染 ----------
 let running = !embedded, last = performance.now(), loadTimer = 0;
+// 近景的“画”（见 saturn-art.js）：镜头飞近到后半程，慢慢盖过 3D 的场景；完全盖住以后就不画 3D 了
+const art = createNearArt(renderer);
+art.setColors(CATEGORIES.map(([, c]) => c));
+let artDots = null, artFade = 0;
+const artPos = {}, artColor = new THREE.Color();
+function updateArtDots() {
+  if (!artDots) return;
+  const W = innerWidth;
+  rockData.forEach((r, i) => {
+    art.toScreen(r.artU, r.artA - near.spin, artPos);
+    r.sx = artPos.x; r.sy = artPos.y; r.sHidden = artPos.hidden;
+    artDots.position.setXYZ(i, artPos.x, -artPos.y, 0);
+    artColor.set(r.color).multiplyScalar(1.1);
+    artDots.pcolor.setXYZ(i, artColor.r, artColor.g, artColor.b);
+    // 和壁纸里的细粒一样大：2 像素上下，近的一侧略大、远的一侧略小
+    artDots.psize.setX(i, (1.9 + 0.5 * r.stab) * r.vary * (0.85 + 0.3 * artPos.depth) * ((focusCat || focusConv != null) && lit(r) ? 1.25 : 1));
+    artDots.palpha.setX(i, artPos.hidden || artPos.x < -4 || artPos.x > W + 4 ? 0 : 0.08 + 0.92 * r.fade);
+  });
+  for (const k of ["position", "pcolor", "psize", "palpha"]) artDots[k].needsUpdate = true;
+}
 function frame(now) {
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -765,7 +799,13 @@ function frame(now) {
   if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   placeLight();
-  renderer.render(scene, camera);
+  artFade = Math.min(1, Math.max(0, (near.m - 0.55) / 0.45));
+  if (artFade < 1) renderer.render(scene, camera);
+  if (artFade > 0) {
+    updateArtDots();
+    const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
+    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: false });
+  }
   if (running) requestAnimationFrame(frame);
 }
 function start() {
