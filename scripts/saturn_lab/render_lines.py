@@ -1,121 +1,164 @@
-"""离线画近景：星球 + 细线星环，输出一张和手机屏幕一样大的图（App 近景直接显示）。
-
-形状：环坐标 u（field.py 从壁纸细线走向求出的）、星球的圆、“环挡在星球前面 / 这里有环”的遮罩。
-统计：按 u 分段统计壁纸每一圈的平均颜色和亮度（只取统计量，不取像素）。
-细线：在 u 上撒很多根线，疏密和亮度按统计来；每个像素按它覆盖的那一小段 u 精确求“里面有几根线、多亮”
-（累积和做盒式滤波），所以没有锯齿、没有摩尔纹，线密到比像素还密时自然融成一片光。
-沿环方向用很长的噪声让每根线有明有暗、有断续。
-用法：python render_lines.py <工作目录>   输出 static/saturn-near.jpg 和工作目录里的对比图。"""
+"""Generate original Saturn close-up art from geometry and sparse color statistics.
+Reference pixels are used only in local comparison sheets, never the app asset.
+python scripts/saturn_lab/render_lines.py output/saturn-ref
+"""
 import sys
 from pathlib import Path
-
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
+ROOT = Path(__file__).resolve().parents[2]
 work = Path(sys.argv[1])
-rng = np.random.default_rng(7)
-ref = np.asarray(Image.open(work / "orig.jpg").convert("RGB")).astype(np.float32) / 255
-H, W, _ = ref.shape
-# ---- 形状 ----
-u_raw = np.load(work / "u_field.npy")
-u_grid = ndimage.gaussian_filter(u_raw, 5.0)
-# 上面（状态栏、青带以外线很少）和底下（图标挡住）的环坐标不可靠：换成平滑得多的那一版，过渡要缓
-u_far = ndimage.gaussian_filter(u_raw, 28.0)
-gyy = np.arange(u_raw.shape[0])[:, None] * 6 / (u_raw.shape[1] * 6) / (2344 / 1080)
-wf = np.clip((0.24 - gyy) / 0.1, 0, 1) + np.clip((gyy - 0.66) / 0.12, 0, 1)
-u_grid = u_grid * (1 - wf) + u_far * wf
-step = 6
-yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-U = ndimage.map_coordinates(u_grid, [(yy + 0.5 - step / 2) / step, (xx + 0.5 - step / 2) / step], order=3, mode="nearest").astype(np.float32)
-gu_y, gu_x = np.gradient(U)
-du = np.hypot(gu_x, gu_y) + 1e-7  # 一个像素跨过多少 u
-cx, cy, pr = np.load(work / "planet_fit.npy")
-X, Y = (xx + 0.5) / W, (yy + 0.5) / W
-pd = np.hypot(X - cx, Y - cy) / pr
-inside = np.clip((1 - pd) * pr * W, 0, 1)  # 1 像素的抗锯齿边
-field = np.asarray(Image.open(Path(__file__).resolve().parents[2] / "static" / "saturn-ring-field.png")).astype(np.float32) / 255
-front = ndimage.gaussian_filter(ndimage.zoom(field[..., 2], (H / field.shape[0], W / field.shape[1]), order=1)[:H, :W], 18)
-here = ndimage.zoom(field[..., 3], (H / field.shape[0], W / field.shape[1]), order=1)[:H, :W]
+work.mkdir(parents=True, exist_ok=True)
+shape = ROOT / "scripts/saturn_lab/shape"
+rng = np.random.default_rng(27)
+W, H = 1080, 2344
+Y, X = np.mgrid[0:H, 0:W].astype(np.float32)
+X = (X + .5) / W
+Y = (Y + .5) / W
 
-# ---- 每一圈的颜色和亮度：照壁纸从内到外（暗金细线 → 亮金主带 → 橙 → 玫红 → 紫 → 青蓝 → 外面很淡）----
-KEYS = [  # u, 颜色, 线的亮度, 线的密度（每单位 u 多少根）
-    (-0.02, (0.55, 0.38, 0.18), 0.0, 120),
-    (0.00, (0.80, 0.58, 0.30), 0.7, 200),   # 内沿：间隔清楚的细金线
-    (0.18, (0.85, 0.62, 0.32), 0.75, 300),
-    (0.28, (1.00, 0.80, 0.45), 1.0, 800),   # 金色主带：密而亮
-    (0.39, (1.00, 0.86, 0.55), 1.15, 1100),
-    (0.50, (1.00, 0.76, 0.40), 1.0, 800),
-    (0.58, (0.95, 0.52, 0.22), 0.8, 600),   # 橙
-    (0.66, (0.78, 0.28, 0.40), 0.65, 520),  # 玫红
-    (0.78, (0.55, 0.22, 0.55), 0.55, 480),  # 紫
-    (0.90, (0.30, 0.30, 0.62), 0.5, 420),   # 蓝
-    (1.00, (0.20, 0.58, 0.62), 0.6, 380),   # 青
-    (1.08, (0.25, 0.40, 0.50), 0.25, 160),
-    (1.20, (0.30, 0.30, 0.36), 0.0, 100),   # 再往外：几乎没有
-]
-ku = np.array([k[0] for k in KEYS]); kc = np.array([k[1] for k in KEYS]); kl = np.array([k[2] for k in KEYS]); kd = np.array([k[3] for k in KEYS])
-# ---- 在 u 上撒线：线越密的地方亮度越高；每根线亮度随机 ----
-lines_u, lines_a = [], []
-u = -0.05
-while u < 1.25:
-    u += rng.exponential(1 / np.interp(u, ku, kd))  # 随机间隔，平均疏密按上表
-    lines_u.append(u); lines_a.append(np.interp(u, ku, kl) * rng.uniform(0.2, 1.0) ** 1.4)
-lines_u = np.array(lines_u); lines_a = np.array(lines_a)
-print("lines", len(lines_u))
-# 精细的一维表：每根线是一个“冲激”，做累积和；像素值 = 它覆盖的 u 区间里所有线的亮度之和（盒式滤波）
-N = 600000
-grid = np.linspace(-0.2, 1.5, N)
-imp = np.zeros(N); np.add.at(imp, np.clip(np.searchsorted(grid, lines_u), 0, N - 1), lines_a)
-cum = np.concatenate([[0], np.cumsum(imp)])
-def box(u0, u1):
-    i0 = np.clip(np.searchsorted(grid, u0), 0, N); i1 = np.clip(np.searchsorted(grid, u1), 0, N)
-    return cum[i1] - cum[i0]
-half = du * 0.75  # 每个像素看 1.5 像素宽的一段（略软一点，线像壁纸那样细而不硬）
-I = box(U - half, U + half).astype(np.float32)
-# 沿环方向的明暗、断续：极坐标角（绕暗缝里一点）× u 上的细频率，噪声沿环拉得很长
-gx0, gy0 = 0.5, 0.33 * H / W
-phi = np.arctan2(Y - gy0, X - gx0)
-def vnoise(a, b, seed):
-    r = np.random.default_rng(seed).random((257, 257)).astype(np.float32)
-    ia, ib = np.floor(a).astype(int), np.floor(b).astype(int); fa, fb = a - ia, b - ib
-    fa, fb = fa * fa * (3 - 2 * fa), fb * fb * (3 - 2 * fb)
-    ia, ib = ia % 256, ib % 256
-    v = lambda i, j: r[(ia + i) % 256, (ib + j) % 256]
-    return (v(0, 0) * (1 - fa) + v(1, 0) * fa) * (1 - fb) + (v(0, 1) * (1 - fa) + v(1, 1) * fa) * fb
-mod = 0.35 + 0.95 * vnoise(U * 260, phi * 5.0, 1) * (0.6 + 0.6 * vnoise(U * 40, phi * 1.5, 2))
-I *= mod
-# 颜色、整体亮度（按统计），色调映射
-C = np.stack([np.interp(U, ku, kc[:, ch]) for ch in range(3)], 2).astype(np.float32)
-glow = ndimage.gaussian_filter(np.interp(U, ku, kl).astype(np.float32) * here, 10) * 0.32  # 线之间柔和的底光
-hot = np.clip(1 - np.abs(U - 0.39) / 0.12, 0, 1)[..., None] * 0.35  # 主带中间偏白
-ring = (C + (1 - C) * hot) * (1 - np.exp(-I[..., None] * 0.75)) * 1.2 + C * glow[..., None]
-ring *= here[..., None]
-# ---- 星球：照原图的明暗（右上亮、左下暗、边缘细亮边）----
-nx, ny = (X - cx) / pr, (Y - cy) / pr
-nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
-Ld = np.array([0.55, -0.62, 0.56]); Ld /= np.linalg.norm(Ld)
-diff = np.clip(nx * Ld[0] + ny * Ld[1] + nz * Ld[2], 0, 1)
-pl_dark, pl_mid, pl_lit = np.array([0.13, 0.09, 0.05]), np.array([0.52, 0.38, 0.20]), np.array([0.90, 0.80, 0.60])
-t = diff[..., None]
-planet = np.where(t < 0.55, pl_dark + (pl_mid - pl_dark) * (t / 0.55), pl_mid + (pl_lit - pl_mid) * ((t - 0.55) / 0.45))
-rim = np.clip(1 - nz, 0, 1) ** 6 * np.clip(diff * 2, 0, 1)
-planet += rim[..., None] * np.array([0.35, 0.28, 0.16])
-sky = np.array([0.03, 0.025, 0.035])
-# 前面那段环遮住星球：靠近内沿那一条是半透明的（细线之间透出星球），再往下基本挡住
-cover = front * np.clip(0.4 + U / 0.1, 0.4, 1.0)
-img = sky * (1 - inside[..., None]) + planet * inside[..., None] * (1 - cover[..., None])
-img = img + ring * (1 - inside[..., None] * (1 - front[..., None]))
-img = np.clip(img, 0, 1)
-out = Path(__file__).resolve().parents[2] / "static" / "saturn-near.jpg"
-Image.fromarray((img * 255).astype(np.uint8)).save(out, quality=92)
-print(out, out.stat().st_size)
-# 对比图：整幅 + 三处放大
-full = np.concatenate([ref, img], 1)
-Image.fromarray((full * 255).astype(np.uint8)).resize((1080, 1172)).save(work / "cmp_full.png")
-crops = [(int(0.55 * W), int(0.27 * H)), (int(0.55 * W), int(0.47 * H)), (int(0.62 * W), int(0.66 * H))]
-rows = []
-for x0, y0 in crops:
-    a = ref[y0:y0 + 300, x0:x0 + 300]; b = img[y0:y0 + 300, x0:x0 + 300]
-    rows.append(np.concatenate([a, np.ones((300, 6, 3)), b], 1))
-Image.fromarray((np.concatenate(rows, 0) * 255).astype(np.uint8)).save(work / "cmp_crops.png")
+def smooth(a,b,x):
+    t=np.clip((x-a)/(b-a),0,1)
+    return t*t*(3-2*t)
+
+# Smooth nested guide curves use the measured inner shoulder and gold/teal tracks.
+# The ends extend beyond the frame; no status-bar/icon features or noisy end gradients
+# are carried into the final field. These are open Bezier curves, not fitted ellipses.
+from scipy.interpolate import PchipInterpolator, LinearNDInterpolator
+levels=np.array([0.,.39,1.,1.8])
+# Each row: left upper endpoint, top controls, right shoulder, lower controls, left lower endpoint.
+guides=np.array([
+ [[-1.,.98],[.0,.62],[.62,.55],[.565,.735],[.50,.95],[-.20,1.65],[-1.,2.10]],
+ [[-1.,1.05],[.2,.45],[1.22,.24],[1.02,.62],[.78,.924],[-.20,1.90],[-1.,2.50]],
+ [[-1.,1.03],[.6,.39],[2.20,-.25],[1.8,.65],[1.48,1.37],[-.2,2.65],[-1.,3.30]],
+ [[-1.,.70],[1.,.05],[3.4,-.80],[2.9,.75],[2.35,1.80],[-.2,3.9],[-1.,4.6]]])
+control=PchipInterpolator(levels,guides,axis=0,extrapolate=True)
+uv=np.linspace(-.22,2.,180)
+t=np.linspace(0,1,250)
+weights=np.stack([(1-t)**3,3*(1-t)**2*t,3*(1-t)*t*t,t**3],1)
+xy=[];values=[]
+for u in uv:
+    pts=control(u)
+    for segment in [pts[:4],pts[3:]]:
+        path=weights@segment
+        xy.append(path);values.append(np.full(len(path),u))
+interpolator=LinearNDInterpolator(np.concatenate(xy),np.concatenate(values),fill_value=2.)
+# Interpolate on a fine grid then reconstruct smoothly; coordinates stay resolution independent.
+fy,fx=np.mgrid[0:H:4,0:W:4].astype(np.float32)
+field=interpolator(fx/W,fy/W).astype(np.float32)
+field=ndimage.gaussian_filter(field,.8)
+U=ndimage.map_coordinates(field,[Y*W/4,X*W/4],order=3,mode="nearest").astype(np.float32)
+presence=smooth(-.012,.006,U)*(1-smooth(1.45,1.9,U))
+coef='Bezier end continuations'
+
+guy,gux=np.gradient(U)
+footprint=np.maximum(np.abs(gux)+np.abs(guy),1e-6)
+# Colors are design constants. Sparse hairlines, narrow ribbons and soft band light
+# are separate scales; they do not come from sampled wallpaper pixels.
+KEYS=[
+ (-.02,(.50,.26,.07),.10,95),
+ (.00,(.70,.39,.11),.55,135),
+ (.18,(.90,.51,.15),.70,190),
+ (.27,(1.,.66,.22),1.25,520),
+ (.39,(1.,.83,.46),2.30,1000),
+ (.50,(1.,.65,.20),1.45,620),
+ (.58,(.80,.30,.10),.70,290),
+ (.66,(.64,.14,.27),.60,290),
+ (.78,(.42,.11,.40),.48,250),
+ (.90,(.18,.20,.42),.40,220),
+ (1.00,(.10,.40,.44),.55,250),
+ (1.09,(.25,.29,.28),.25,100),
+ (1.30,(.22,.24,.25),.10,60),
+ (1.90,(.08,.12,.15),.02,35)]
+ku=np.array([k[0] for k in KEYS]);kc=np.array([k[1] for k in KEYS]);ka=np.array([k[2] for k in KEYS]);kd=np.array([k[3] for k in KEYS])
+N=120000
+axis=np.linspace(-.2,2.1,N)
+profiles=np.zeros((3,N),np.float32)
+u=-.02;count=0;wide_count=0
+while u<1.9:
+    u+=rng.uniform(.35,1.65)/np.interp(u,ku,kd)
+    kind=rng.choice(3,p=[.65,.27,.08])
+    # These are widths in ring coordinates, not the same pixel width everywhere.
+    width=rng.uniform(.00008,.00025) if kind==0 else rng.uniform(.0003,.0010) if kind==1 else rng.uniform(.0015,.003)
+    gain=np.interp(u,[0,.20,.39,.58,.90,1.3,1.9],[1.1,1.0,.9,1.3,1.9,1.5,.9])*np.interp(u,ku,ka)*rng.uniform(.35,1.)
+    if kind==2: gain*=.40;wide_count+=1
+    lo=max(0,np.searchsorted(axis,u-3*width));hi=min(N,np.searchsorted(axis,u+3*width))
+    d=(axis[lo:hi]-u)/width
+    profiles[count%3,lo:hi]+=gain*np.exp(-.5*np.abs(d)**(2 if kind==0 else 4))
+    count+=1
+# Integrate a finite-width profile over each pixel footprint. Fractional endpoints
+# avoid the previous impulse table's stair steps and brightness changing with du.
+I=np.zeros_like(U)
+phi=np.arctan2(Y-.72,X-.50)
+for j,profile in enumerate(profiles):
+    cumulative=np.r_[0,np.cumsum(profile,dtype=np.float64)]*(axis[1]-axis[0])
+    edges=np.r_[axis,axis[-1]+axis[1]-axis[0]]
+    half=footprint*.55
+    coverage=(np.interp(U+half,edges,cumulative)-np.interp(U-half,edges,cumulative))/(2*half)
+    # A small independent long modulation per family; no repeated radial wave bands.
+    noise=rng.random((32,64)).astype(np.float32)
+    modulation=ndimage.map_coordinates(noise,[(phi+np.pi)*3.5,U*28+j*3],order=3,mode="wrap")
+    I+=coverage.astype(np.float32)*(.65+.35*np.clip(modulation,0,1))
+C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
+main=np.exp(-.5*((U-.39)/.095)**2)
+bandlight=.08*np.interp(U,ku,ka)+.13*main
+# Golden core is warm cream, not a broad white stripe.
+core=main[...,None]*.23
+ring=(C*(1-core)+np.array([1.,.94,.73])*core)*(1-np.exp(-I[...,None]*1.3))
+ring+=C*bandlight[...,None]
+ring*=presence[...,None]
+
+# Smooth side-lit sphere: dim lower-left hemisphere with a fine illuminated rim.
+cx,cy,pr=np.load(shape / "planet_fit.npy")
+nx,ny=(X-cx)/pr,(Y-cy)/pr
+rad=np.hypot(nx,ny)
+inside=np.clip((1-rad)*pr*W+.5,0,1)
+nz=np.sqrt(np.clip(1-nx*nx-ny*ny,0,1))
+# Seven smooth normal-based basis functions, fitted once from unobstructed
+# planet color statistics. Only these 21 scalars are retained; no reference pixels.
+coeff=np.array([[-7.97557,-6.67615,-.88369],[5.64364,4.71229,.06875],[-6.19954,-5.30559,-.77673],[7.82568,6.49180,1.05307],[-.38361,-.22460,-1.46711],[-3.90193,-3.31791,-.27822],[5.31203,4.50637,1.25215]])
+planet=np.zeros((H,W,3),np.float32)
+for basis,c in zip([np.ones_like(nx),nx,ny,nz,nx*ny,nx*nz,ny*nz],coeff):planet+=basis[...,None]*c
+planet=np.clip(planet,0,1)
+diff=np.clip(nx*.72-ny*.66,0,1)
+rim=np.exp(-np.maximum(0,1-rad)*W*pr/1.5)*smooth(.15,.85,diff)*inside
+planet+=rim[...,None]*np.array([.20,.17,.10])
+# Front boundary follows the inner ring; rings behind the sphere stay hidden.
+edge=np.array([(-.1,1.454),(0,1.367),(.15,1.226),(.3,1.085),(.45,.933),(.55,.825),(.62,.781)])
+edge_y=np.interp(X,edge[:,0],edge[:,1])
+front=smooth(edge_y-.006,edge_y+.006,Y)
+# Extinguish the hidden sphere gradually across the foreground ring, so no circular
+# limb resurfaces underneath the outer bands. Keep translucency in the inner threads.
+cover=front*(.38+.62*smooth(.00,.18,U))*presence
+sky=np.zeros((H,W,3),np.float32)+np.array([.012,.019,.026])
+sky+=np.clip(1-Y/1.3,0,1)[...,None]*np.array([.018,.024,.030])
+img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])
+img+=ring*(1-inside[...,None]*(1-front[...,None]))
+img=np.clip(img,0,1)
+asset=Image.fromarray(np.round(img*255).astype(np.uint8))
+out=ROOT/"static/saturn-near.jpg"
+asset.save(out,quality=97,subsampling=0)
+asset.save(work/"after-20261020.png")
+print('lines',count,'narrow ribbons',wide_count,'lower continuation',coef,'asset bytes',out.stat().st_size)
+# Reference is read only here, for local review sheets, never for app rendering.
+if not (work/"orig.jpg").exists() or not (work/"before-20261020.png").exists():
+    print('App asset generated; local comparison inputs missing, skipping review sheets.')
+    sys.exit(0)
+ref=Image.open(work/"orig.jpg").convert('RGB')
+before=Image.open(work/"before-20261020.png").convert('RGB')
+comparison=Image.new('RGB',(W*3,H+52),'#17141a')
+for i,(im,label) in enumerate([(ref,'WALLPAPER'),(before,'BEFORE'),(asset,'AFTER')]):
+    comparison.paste(im,(i*W,52));ImageDraw.Draw(comparison).text((i*W+20,16),label,fill='white')
+comparison.resize((1620,1198),Image.Resampling.LANCZOS).save(work/"compare-20261020.png")
+full=Image.new('RGB',(W*2,H));full.paste(ref,(0,0));full.paste(asset,(W,0))
+full.resize((1080,1172),Image.Resampling.LANCZOS).save(work/"cmp_full.png")
+locations=[(600,130),(570,450),(50,900),(600,1500),(70,1600)]
+rows=[]
+for x,y in locations:
+    row=Image.new('RGB',(900,300));
+    for j,im in enumerate([ref,before,asset]):row.paste(im.crop((x,y,x+300,y+300)),(j*300,0))
+    rows.append(row)
+crops=Image.new('RGB',(900,300*len(rows)))
+for j,row in enumerate(rows):crops.paste(row,(0,j*300))
+crops.save(work/"compare-crops-20261020.png")

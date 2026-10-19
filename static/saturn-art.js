@@ -1,6 +1,6 @@
 // 近景的“画”：一张离线画好的高清图 saturn-near.jpg（scripts/saturn_lab/render_lines.py 生成）。
-// 形状来自土星壁纸的细线走向（环坐标场），细线、颜色、亮度是自己生成的；每个像素按它覆盖的那一小段环精确求和，
-// 所以没有锯齿、没有摩尔纹。现在只看细线和星球：不画 GAP 点、不画尘埃，环也先不转。
+// 平滑曲线参考壁纸的走向，细线、窄带与星球由代码生成；对像素覆盖的有限线宽积分，减少锯齿。
+// 现在只看细线和星球：不画 GAP 点、不画尘埃，环也先不转。
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
@@ -9,7 +9,7 @@ export function createNearArt(renderer) {
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const uniforms = { tex: { value: null }, res: { value: new THREE.Vector2(1, 1) }, aspect: { value: ART.aspect }, fade: { value: 0 } };
-  const tex = new THREE.TextureLoader().load("/static/saturn-near.jpg");
+  const tex = new THREE.TextureLoader().load("/static/saturn-near.jpg?v=20261020-lines2");
   tex.colorSpace = THREE.NoColorSpace; // 原样显示图里的颜色（着色器不做色彩空间换算）
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 4;

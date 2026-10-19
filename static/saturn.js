@@ -458,7 +458,7 @@ try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
 function setView(mode, animate = true) {
   near.target = mode === "near" ? 1 : 0;
   // Spend extra pixels only on the close-up's thin curves, without enabling MSAA.
-  const ratio = Math.min(devicePixelRatio || 1, 1.5); // 近景是逐像素画的“画”，1.5 倍已经很细，再高太费
+  const ratio = Math.min(devicePixelRatio || 1, near.target ? 3 : 1.5); // 静态近景贴图按设备像素显示；全景保留原性能上限
   if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); resize(); }
   if (!animate) near.m = near.target;
   if (near.target && !near.bands) buildNearRing();
