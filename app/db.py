@@ -1,14 +1,24 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from threading import RLock
 
 from . import config
 
-config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+_engines = {}
+_engine_lock = RLock()
 
-engine = create_engine(
-    f"sqlite:///{config.DB_PATH}", connect_args={"check_same_thread": False}
-)
-SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+def get_engine():
+    path = str(config.DB_PATH)
+    with _engine_lock:
+        if path not in _engines:
+            config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            _engines[path] = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 30})
+        return _engines[path]
+
+
+def SessionLocal():
+    return sessionmaker(bind=get_engine(), expire_on_commit=False)()
 
 
 class Base(DeclarativeBase):
@@ -65,6 +75,7 @@ def _tables(conn) -> set[str]:
 
 def init_db():
     from . import migrate, models  # noqa: F401  注册所有表
+    engine = get_engine()
 
     with engine.begin() as conn:
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")

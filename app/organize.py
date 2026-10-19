@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
-from . import config, daily, extract, record_all
+from . import config, daily, extract, record_all, tenant
 from .db import SessionLocal
 from .models import Conversation
 
@@ -47,7 +47,7 @@ def start(conv_id: int, wait: bool = False) -> dict:
     if wait:
         _run(conv_id)
     else:
-        threading.Thread(target=_run, args=(conv_id,), daemon=True).start()
+        tenant.Thread(target=_run, args=(conv_id,), daemon=True).start()
     return out
 
 
@@ -121,9 +121,18 @@ def start_nightly():
     def loop():
         while True:
             try:
-                nightly()
+                if config.ACCOUNTS_ENABLED:
+                    from .accounts import account_ids
+                    for identity in account_ids():
+                        try:
+                            with tenant.scope(identity):
+                                nightly()
+                        except Exception:
+                            log.exception("Account nightly organization failed")
+                else:
+                    nightly()
             except Exception:  # noqa: BLE001  这一轮出错下一轮再试
                 log.exception("每晚整理出错")
             time.sleep(CHECK_SECONDS)
 
-    threading.Thread(target=loop, daemon=True, name="nightly-organize").start()
+    tenant.Thread(target=loop, daemon=True, name="nightly-organize").start()

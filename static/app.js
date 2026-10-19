@@ -3122,8 +3122,17 @@ async function logout(allDevices) {
     ? "退出所有设备？\n\n所有手机、电脑上的登录都会失效，包括这一台，大家都要重新输入访问密码。"
     : "退出登录？", [{ label: allDevices ? "全部退出" : "退出", value: true, class: "btn-danger" }, { label: "取消", value: null }]);
   if (!ok) return;
-  await api(`/api/logout${allDevices ? "?all_devices=true" : ""}`, { method: "POST" }).catch(() => null);
-  location.href = "/login";
+  sleepIris();
+  stopPlayback();
+  if (hc.rec) await stopDictation(false);
+  hc.refs.length = 0;
+  renderRefs();
+  $("#hc-input").value = "";
+  try {
+    await api(state.status.accounts ? '/api/account/logout' : `/api/logout${allDevices ? "?all_devices=true" : ""}`, { method: "POST" });
+  } catch (err) { toast(err.message, 4000); return; }
+  try { localStorage.setItem('accountChanged', String(Date.now()) + Math.random()); } catch {}
+  location.replace("/login");
 }
 
 // ---------- 库状态：日历 ----------
@@ -3295,8 +3304,9 @@ async function loadSettings() {
     edge && [h("h3", {}, "边缘条"),h("label", {class:"check"},edgeToggle," 回到桌面或其他软件时保留边缘条"),
       h("p", {class:"muted"},"向内滑动：截图问或直接聊天。待命时不收音；截图成功后自动开麦。")],
     state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
+      state.status.username && h("span", {}, state.status.username),
       h("button", { onclick: () => logout(false) }, "退出登录"),
-      h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))],
+      !state.status.accounts && h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))],
     h("p", { class: "muted small" }, `聊天模型：${state.status.model}`),
     h("p", { id: "app-version", class: "muted app-version" }, "Saturn English"));
   // 安卓 App 里：显示装的是哪个版本

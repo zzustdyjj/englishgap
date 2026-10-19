@@ -10,8 +10,26 @@ const Listen = (() => {
   audio.preload = "auto";
   const st = { id: null, data: null, rate: 1, poll: null, link: "", mini: false, lastId: null, generation: 0 };
   const VIDEO = /https?:\/\/(?:[\w-]+\.)*(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be)\/\S+/i;
-  const closedKey = (id) => `listenClosed:${id}`;
-  const posKey = (id) => `listenPos:${id}`; // 听到哪了：收起、关掉 App 再回来，从这里接着听
+  const learningKey = (kind, id) => {
+    const legacy = `${kind}:${id}`;
+    if (!state.status.accounts) return legacy;
+    const account = state.status.account_id;
+    if (!account) throw new Error('请先登录');
+    const key = `${kind}:${account}:${id}`;
+    // Existing device progress belongs exclusively to the reserved original owner.
+    if (account === 'owner') {
+      try {
+        const previous = localStorage.getItem(legacy);
+        if (previous !== null) {
+          if (localStorage.getItem(key) === null) localStorage.setItem(key, previous);
+          localStorage.removeItem(legacy);
+        }
+      } catch {}
+    }
+    return key;
+  };
+  const closedKey = id => learningKey('listenClosed', id);
+  const posKey = id => learningKey('listenPos', id);
   const fmt = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60); return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
   const el = (id) => document.getElementById(id);
 

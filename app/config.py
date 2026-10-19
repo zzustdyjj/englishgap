@@ -7,9 +7,16 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-DATA_DIR = Path(os.getenv("DATA_DIR") or BASE_DIR / "data")
-UPLOAD_DIR = DATA_DIR / "uploads"
-DB_PATH = DATA_DIR / "app.db"
+STORAGE_ROOT = Path(os.getenv("DATA_DIR") or BASE_DIR / "data")
+ACCOUNTS_ENABLED = os.getenv("ACCOUNTS_ENABLED", "0") == "1" or (STORAGE_ROOT / "accounts.sqlite3").exists()
+
+
+def __getattr__(name):
+    if name in ("DATA_DIR", "UPLOAD_DIR", "DB_PATH"):
+        from .tenant import data_dir
+        root = data_dir()
+        return root if name == "DATA_DIR" else root / ("uploads" if name == "UPLOAD_DIR" else "app.db")
+    raise AttributeError(name)
 
 # LiteLLM 格式的模型名，如 anthropic/claude-sonnet-5-5；mock 为演示模式
 LLM_MODEL = os.getenv("LLM_MODEL") or "mock"

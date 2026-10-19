@@ -5,7 +5,7 @@ import json
 import queue
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from .tenant import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -41,15 +41,35 @@ MAX_IMAGES_PER_MESSAGE = 3  # 一次最多引用 3 张截图
 MAX_MATERIAL_IMAGE_BYTES = 10 * 1024 * 1024  # 图片资料每张上限（前端会先缩小到 2000 像素左右）
 ALLOWED_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
-init_db()
-with SessionLocal() as _db:
-    clips.remove_orphans(_db)  # 上次没清掉的原声片段
-    manage.remove_empty_conversations(_db)  # 开了没说话就关掉浏览器留下的空对话
-organize.recover()  # 上次整理到一半就停了的，标为失败
-organize.start_nightly()  # 每天凌晨 4 点后自动整理前一天
+from . import accounts, tenant
+
+
+def _initialize_learning():
+    init_db()
+    with SessionLocal() as db:
+        clips.remove_orphans(db)
+        manage.remove_empty_conversations(db)
+    organize.recover()
+
+
+if config.ACCOUNTS_ENABLED:
+    accounts.initialize()
+    for identity in accounts.account_ids():
+        with tenant.scope(identity):
+            _initialize_learning()
+else:
+    _initialize_learning()
+organize.start_nightly()
 app = FastAPI(title="Personal English Agent")
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
-app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
+class ScopedUploads:
+    async def __call__(self, scope, receive, send):
+        await StaticFiles(directory=config.UPLOAD_DIR)(scope, receive, send)
+
+
+app.mount("/uploads", ScopedUploads(), name="uploads")
+if config.ACCOUNTS_ENABLED:
+    app.include_router(accounts.router)
 
 
 # ---------- 访问密码 ----------
@@ -60,6 +80,8 @@ LOGIN_PAGE = config.BASE_DIR / "static" / "login.html"  # 访问密码登录，�
 @app.middleware("http")
 async def require_password(request: Request, call_next):
     path = request.url.path
+    if config.ACCOUNTS_ENABLED:
+        return await call_next(request)
     if auth.enabled() and path != "/login" and not path.startswith("/static/"):
         if not await run_in_threadpool(auth.valid, request.cookies.get(auth.COOKIE)):
             if path.startswith("/api/"):
@@ -122,6 +144,8 @@ async def login(request: Request, password: str = Form("")):
 
 @app.post("/api/logout")
 def logout(request: Request, all_devices: bool = False):
+    if config.ACCOUNTS_ENABLED:
+        return accounts.logout(request)
     """退出登录；all_devices=true 时所有设备上的登录都作废（比如手机丢了）。"""
     n = auth.revoke_all() if all_devices else (auth.revoke(request.cookies.get(auth.COOKIE)) or 1)
     resp = JSONResponse({"ok": True, "revoked": n})
@@ -135,13 +159,16 @@ def index():
 
 
 @app.get("/api/status")
-def status():
+def status(request: Request):
     return {
         "model": config.LLM_MODEL,
         "voice_model": config.VOICE_MODEL,
         "mock": llm.is_mock(),
         "tts": "server" if tts.enabled() else "browser",
-        "auth": auth.enabled(),
+        "auth": config.ACCOUNTS_ENABLED or auth.enabled(),
+        "accounts": config.ACCOUNTS_ENABLED,
+        "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
+        "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
     }
 
 
@@ -2355,3 +2382,7 @@ def export_gaps(
                         headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
     return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
                         headers={"Content-Disposition": f'inline; filename="{stem}.html"'})
+
+
+# Outer account boundary wraps legacy HTTP middleware and complete streaming lifetimes.
+app.add_middleware(accounts.AccountMiddleware)

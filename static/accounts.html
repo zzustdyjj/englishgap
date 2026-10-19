@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0c12">
+  <meta name="referrer" content="no-referrer">
+  <title>Saturn English · 账户</title>
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .login { min-height:100dvh; height:auto; padding:32px 20px; overflow:auto }
+    .login-card { width:min(100%,380px); margin:auto }
+    .account-fields { display:grid; gap:12px; width:100%; text-align:left }
+    .account-fields label { display:grid; gap:6px; font-size:14px }
+    .account-fields input { width:100%; box-sizing:border-box }
+    .account-links { display:flex; gap:18px; justify-content:center; margin-top:18px }
+    .account-links button { background:none; border:0; padding:8px 0; font-size:14px }
+    .account-hint { font-size:13px; line-height:1.6; text-align:left }
+    #recovery-value { display:block; overflow-wrap:anywhere; user-select:all; padding:16px; margin:16px 0; border:1px solid #85715680; border-radius:12px; font-size:18px; line-height:1.7 }
+    #account-submit, #saved { width:100%; margin-top:14px }
+    #account-error { white-space:pre-wrap; text-align:left; margin:12px 0 }
+  </style>
+</head>
+<body>
+<main class="login">
+  <section class="login-card">
+    <img src="/static/icons/icon-192.png" alt="" width="76" height="76" class="login-icon">
+    <h1>Saturn English</h1>
+    <p id="account-title" class="muted">登录，继续你的学习</p>
+    <form id="account-form">
+      <div class="account-fields">
+        <label>账号<input id="username" name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="字母、数字或下划线"></label>
+        <label id="recovery-field" class="hidden">恢复码<input id="recovery" name="recovery_code" maxlength="200" autocomplete="off" spellcheck="false" placeholder="注册时保存的恢复码"></label>
+        <label><span id="password-label">密码</span><input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+        <label id="confirm-field" class="hidden">确认密码<input id="confirm" name="confirm" type="password" maxlength="128" autocomplete="new-password" placeholder="再次输入密码"></label>
+      </div>
+      <p id="register-hint" class="muted account-hint hidden">账号 3–32 位，不区分大小写。密码至少 8 位。注册后请保存恢复码，用于找回密码。</p>
+      <p id="reset-hint" class="muted account-hint hidden">重置后，所有设备需要重新登录，并会生成新的恢复码。</p>
+      <p id="account-error" class="err hidden" role="alert"></p>
+      <button id="account-submit" class="primary" type="submit">登录</button>
+    </form>
+    <nav class="account-links" id="account-links">
+      <button type="button" data-mode="register">创建账号</button>
+      <button type="button" data-mode="recover">忘记密码</button>
+      <button type="button" data-mode="login" class="hidden">返回登录</button>
+    </nav>
+    <section id="recovery-result" class="hidden">
+      <p id="recovery-description">这是你的恢复码。请复制或下载保存，离开此页后不会再次显示。</p>
+      <code id="recovery-value"></code>
+      <div class="actions"><button id="copy-code" type="button">复制</button><button id="download-code" type="button">下载保存</button></div>
+      <p class="muted account-hint">恢复码可以重置密码，请妥善保管。每次重置会替换旧码；密码和恢复码都丢失时无法自助找回。</p>
+      <button id="saved" class="primary" type="button">我已保存，进入 App</button>
+    </section>
+  </section>
+</main>
+<script src="/static/accounts.js"></script>
+</body>
+</html>

@@ -1,5 +1,10 @@
 # 界面交互的自动检查（点按、返回键、手势）
 
+账户流程：`accounts_flow.py` 在本地 mock 服务上验证自行注册、密码确认、恢复码、退出与重置。
+该服务设置 `ACCOUNTS_ENABLED=1`，默认端口 8795。后端隔离另运行 `python tests/accounts_check.py`，
+它自建临时数据库并包含原数据保留与后台隔离检查；客户端进度隔离运行 `node tests/accounts_client.cjs`。
+下面的旧交互脚本仍使用独立临时数据目录和旧访问密码模式（不设置 ACCOUNTS_ENABLED），用于检查导航本身。
+
 用 Playwright 在 Edge 里模拟手机（触屏、400×860），一步步按返回、划、点，打印每一步之后停在哪个界面。
 不是 pytest 测试（要起服务器、要真模型的部分不稳定），改了交互之后手动跑一遍。
 
