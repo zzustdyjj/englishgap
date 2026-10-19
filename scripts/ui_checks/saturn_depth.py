@@ -15,13 +15,22 @@ with sync_playwright() as pw:
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
     source=(ROOT/'static/saturn.js').read_text(encoding='utf-8')
-    source+='\nwindow.depthProbe={THREE,renderer,planet,planetDepth,pointCloud,stop:()=>running=false};'
+    source+='\nwindow.depthProbe={THREE,renderer,planet,planetDepth,pointCloud,buildRing,counts:()=>({gaps:rocks.count,dust:dust.geometry.drawRange.count}),stop:()=>running=false};'
     page.route('**/static/saturn.js',lambda route:route.fulfill(body=source,content_type='text/javascript'))
     page.goto(BASE+'/login')
     page.fill('input[type=password]',dotenv_values(ROOT/'.env').get('ACCESS_PASSWORD') or '')
     page.keyboard.press('Enter');page.wait_for_timeout(1500)
     page.evaluate('openSaturn()');page.wait_for_timeout(2000)
     frame=page.frames[-1];frame.wait_for_function('window.depthProbe')
+    density=frame.evaluate("""() => {
+      depthProbe.stop();
+      return [0,50,500,3000,4000,50].map(n=>{
+        depthProbe.buildRing(Array.from({length:n},(_,i)=>({id:i,category:'单词',status:'active'})));
+        return {requested:n,...depthProbe.counts()};
+      });
+    }""")
+    assert all(x['gaps']==x['requested'] and x['dust']==max(0,3000-x['requested']) for x in density),density
+    print('PASS: dust decreases/increases with real GAP count; no GAP hidden',density)
     result=frame.evaluate('''() => {
       const {THREE:T,renderer:r,planet,planetDepth,pointCloud,stop}=depthProbe;stop();
       const scene=new T.Scene(),camera=new T.PerspectiveCamera(50,1,.1,10);

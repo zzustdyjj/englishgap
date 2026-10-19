@@ -183,17 +183,19 @@ function buildRing(gaps) {
   spinGroup.add(rocks);
   buildGlowDots();
   if (!dust) { // 环上的细尘，让它远看也像一道环
-    const n = 2600, pos = new Float32Array(n * 3);
+    const n = 3000, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = RING_IN + Math.random() * BAND * 6;
       pos.set([Math.cos(a) * r, (Math.random() - 0.5) * 0.02, Math.sin(a) * r], i * 3);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2d6bd, size: 0.008, transparent: true, opacity: 0.5, depthWrite: false }));
+    dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2d6bd, size: 0.006, transparent: true, opacity: 0.32, depthWrite: false }));
     dust.renderOrder = RING_ORDER;
     spinGroup.add(dust);
   }
+  // Real GAPs always remain; only decorative dust fills the remaining density budget.
+  dust.geometry.setDrawRange(0, Math.max(0, 3000 - rockData.length));
 }
 
 // ---------- 近景：光丝、细尘、GAP 光点 ----------
@@ -237,7 +239,7 @@ const near = { m: 0, target: 0, light: false, bands: null, glow: null, spin: 0, 
 // 细带：每个点沿着弧的切线方向，在屏幕上往两边各推开半个线宽；边缘透明度平滑地落到 0
 function ribbonMaterial(color, additive) {
   return new THREE.ShaderMaterial({
-    uniforms: { color: { value: color }, opacity: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, width: { value: 1.7 } },
+    uniforms: { color: { value: color }, opacity: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, width: { value: 2.0 } },
     vertexShader: `attribute vec3 tangent3; attribute float side; attribute float salpha;
       uniform vec2 res; uniform float width; varying float vSide; varying float vAlpha;
       void main() {
@@ -252,7 +254,7 @@ function ribbonMaterial(color, additive) {
       }`,
     fragmentShader: `uniform vec3 color; uniform float opacity; varying float vSide; varying float vAlpha;
       void main() {
-        float edge = 1.0 - smoothstep(0.0, 1.0, abs(vSide));
+        float edge = 1.0 - smoothstep(0.25, 1.0, abs(vSide));
         gl_FragColor = vec4(color, edge * vAlpha * opacity);
       }`,
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -272,7 +274,7 @@ function buildNearRing() {
   near.bands = bands.map((b) => {
     // 光丝：很多段细弧，长短不一，两头淡。画成在屏幕上约 1.6 像素宽的细带，两边自己化开（着色器里抗锯齿），
     // 不靠多重采样——那个太费 GPU，而 1 像素的硬线会有锯齿
-    const arcs = Math.round(2600 * b.share / total), seg = 48, c = tint(b.col, near.light ? 0.62 : 1);
+    const arcs = Math.round(1600 * b.share / total), seg = 96, c = tint(b.col, near.light ? 0.62 : 1);
     const pos = [], tan = [], side = [], alpha = [], index = [];
     for (let i = 0; i < arcs; i++) {
       const r = b.r0 + Math.random() * b.w, a0 = Math.random() * Math.PI * 2, len = 0.3 + Math.random() * 1.6;
@@ -314,9 +316,9 @@ function buildNearRing() {
     return { cat: b.cat, streaks, sparks, fade: 1 };
   });
 }
-// GAP 光点：约 2 CSS 像素的清晰亮点，只在边缘抗锯齿，没有外围光晕
+// GAP 光点：约 3–4 CSS 像素的清晰亮点，只在边缘抗锯齿，没有外围光晕
 function buildGlowDots() {
-  if (near.glow) { spinGroup.remove(near.glow); near.glow.geometry.dispose(); }
+  if (near.glow) { spinGroup.remove(near.glow); near.glow.geometry.dispose(); near.glow.material.dispose(); }
   near.glow = pointCloud(Math.max(1, rockData.length), !lightTheme(), true);
   near.glow.geometry.setDrawRange(0, rockData.length);
   near.glow.renderOrder = RING_ORDER + 1;
@@ -337,7 +339,7 @@ const dummy = new THREE.Object3D();
 function updateRocks(t, dt) {
   if (!rocks) return;
   const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
-  const sizeFactor = 0.45 * Math.max(0.28, Math.min(1, Math.sqrt(100 / Math.max(1, rockData.length))));
+  const sizeFactor = 0.6 * Math.max(0.45, Math.min(1, Math.sqrt(300 / Math.max(1, rockData.length))));
   let recolor = false;
   rockData.forEach((r, i) => {
     r.ang += dt * (0.03 / Math.sqrt(r.rad)); // 内圈转得快；整体很慢，显得稳
@@ -364,12 +366,12 @@ function updateRocks(t, dt) {
       c.set(r.color).multiplyScalar(near.light ? 0.8 : 1);
       a.pcolor.setXYZ(i, c.r, c.g, c.b);
       const lift = (focusCat || focusConv != null) && lit(r) ? 1.5 : 1;
-      a.psize.setX(i, (1.8 + 0.6 * r.stab) * (lift > 1 ? 1.15 : 1));
+      a.psize.setX(i, (3.2 + 0.8 * r.stab) * (lift > 1 ? 1.15 : 1));
       a.palpha.setX(i, (0.8 + 0.2 * r.stab) * (0.08 + 0.92 * r.fade));
     });
     for (const k of ["position", "pcolor", "psize", "palpha"]) a[k].needsUpdate = true;
   }
-  rocks.material.emissive = new THREE.Color(0xff9f6a).multiplyScalar(0.25 * pulse);
+  rocks.material.emissive = new THREE.Color(0xff9f6a).multiplyScalar(0.18 + 0.2 * pulse);
 }
 
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
@@ -446,6 +448,9 @@ try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
 // 小眼睛：点一下出一个小菜单——换一种看法（近景 / 全景），或者隐藏文字只看土星
 function setView(mode, animate = true) {
   near.target = mode === "near" ? 1 : 0;
+  // Spend extra pixels only on the close-up's thin curves, without enabling MSAA.
+  const ratio = Math.min(devicePixelRatio || 1, near.target ? 2 : 1.5);
+  if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); resize(); }
   if (!animate) near.m = near.target;
   if (near.target && !near.bands) buildNearRing();
   document.body.dataset.view = mode;
@@ -723,7 +728,7 @@ function frame(now) {
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }
-  if (dust) { dust.material.opacity = 0.5 * (1 - near.m); dust.visible = near.m < 1; }
+  if (dust) { dust.material.opacity = 0.32 * (1 - near.m); dust.visible = near.m < 1; }
   if (rocks) rocks.visible = near.m < 1;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.01) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 2.6); }
