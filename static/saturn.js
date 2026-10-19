@@ -8,6 +8,17 @@ import * as THREE from "/static/vendor/three.module.min.js";
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const embedded = window.parent !== window;
+// 状态栏、底部导航条的高度：一装好就从主页面拿（同源），别等第一次划进来才收到——那样标题会先贴着状态栏再跳下来
+function syncInsets() {
+  try {
+    const cs = parent.getComputedStyle(parent.document.documentElement);
+    for (const k of ["sat", "sab"]) {
+      const v = cs.getPropertyValue(`--${k}`).trim();
+      if (v) document.documentElement.style.setProperty(`--${k}`, v);
+    }
+  } catch {}
+}
+if (embedded) syncInsets();
 const tell = (msg) => (embedded ? window.parent.postMessage(msg, location.origin) : null);
 const CATEGORIES = [ // 环从内到外：每个类别一道环带
   ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["发音", "#c98bd8"], ["听力", "#8fb7e8"], ["语用", "#9fd3b8"],
