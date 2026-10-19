@@ -157,22 +157,22 @@ scene.add(ringGroup);
 const spinGroup = new THREE.Group(); // 环面里的转动：近景里手指拖着转的就是它（环面的角度不变）
 ringGroup.add(spinGroup);
 let rocks = null, dust = null, rockData = [], signature = "";
-const RING_IN = 0.8, BAND = 0.11, DUST = RING_IN + BAND * 6 + 0.08;
+const RING_IN = 0.8, BAND = 0.11, RING_OUT = RING_IN + BAND * 6; // 6 道类别环带，从内到外连在一起
 
 function buildRing(gaps) {
   if (rocks) { spinGroup.remove(rocks); rocks.geometry.dispose(); rocks.material.dispose(); }
   const now = Date.now();
+  // 不再区分已解决：GAP 库已经不分学习中 / 已解决，每个 GAP 都在自己类别那道环里、同一个样子
   rockData = gaps.map((g) => {
-    const solved = g.status === "solved";
     const band = CAT_INDEX[g.category] ?? 1;
     const ang = Math.random() * Math.PI * 2;
-    const rad = solved ? DUST + Math.random() * 0.18 : RING_IN + band * BAND + Math.random() * BAND * 0.9;
+    const rad = RING_IN + band * BAND + (0.05 + Math.random() * 0.9) * BAND;
     const due = g.status === "active" && (!g.due_at || new Date(g.due_at).getTime() <= now);
     const seen = Math.min(6, g.encounters?.length || 1);
     const stab = g.stability ? Math.min(1, Math.log2(1 + g.stability) / 6) : 0.3;
-    return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: (solved ? 0.008 : 0.012) + seen * 0.003,
-      spin: Math.random() * 2 - 1, due, solved, stab, color: solved ? "#8c8590" : CATEGORIES[band][1],
-      cat: solved ? "已解决" : CATEGORIES[band][0], fade: 1 }; // fade：1 正常，选了别的类别时慢慢隐到很淡
+    return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: 0.012 + seen * 0.003,
+      spin: Math.random() * 2 - 1, due, stab, color: CATEGORIES[band][1], cat: CATEGORIES[band][0],
+      vary: 0.8 + Math.random() * 0.45, fade: 1 }; // vary：光点大小各不相同；fade：1 正常，选了别的类别时慢慢隐到很淡
   });
   const geo = new THREE.SphereGeometry(1, 16, 12); // 圆润的小球（之前的 20 面体看上去是六边形）
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
@@ -202,13 +202,15 @@ function buildRing(gaps) {
 // 圆点粒子：每个点自己的大小、颜色、透明度；中间实、边缘化开
 function pointMaterial(additive, crisp = false) {
   return new THREE.ShaderMaterial({
-    uniforms: { scale: { value: innerHeight * 0.5 }, opacity: { value: 0 } },
-    vertexShader: `attribute float psize; attribute vec3 pcolor; attribute float palpha;
-      varying vec3 vColor; varying float vAlpha; uniform float scale;
+    uniforms: { scale: { value: innerHeight * 0.5 }, opacity: { value: 0 }, time: { value: 0 } },
+    vertexShader: `attribute float psize; attribute vec3 pcolor; attribute float palpha; attribute float phase;
+      varying vec3 vColor; varying float vAlpha; uniform float scale; uniform float time;
       void main() {
-        vColor = pcolor; vAlpha = palpha;
+        vColor = pcolor;
+        vAlpha = palpha * (phase > 0.0 ? 0.6 + 0.4 * sin(time * (0.7 + fract(phase * 7.3) * 1.8) + phase * 6.283) : 1.0);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = ${crisp ? "psize * scale" : "max(1.0, psize * scale / -mv.z)"};
+        // GAP 光点（crisp）：psize 是在近景基准距离上的 CSS 像素，远小近大，但不小于 2.2 像素（远处的也看得见、点得中）
+        gl_PointSize = ${crisp ? "max(2.2 * scale, psize * scale * 2.6 / -mv.z)" : "max(1.0, psize * scale / -mv.z)"};
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `uniform float opacity; varying vec3 vColor; varying float vAlpha;
@@ -217,7 +219,7 @@ function pointMaterial(additive, crisp = false) {
         if (d > 1.0) discard;
         ${crisp ? `float aa = max(fwidth(d), 0.02);
         float coverage = 1.0 - smoothstep(1.0 - aa, 1.0, d);
-        gl_FragColor = vec4(mix(vColor, vec3(1.0), 0.65), coverage * vAlpha * opacity);`
+        gl_FragColor = vec4(mix(vColor, vec3(1.0), 0.12), coverage * vAlpha * opacity); // GAP 是彩色的：只掺一点白提亮`
         : `float core = smoothstep(0.32, 0.0, d), halo = pow(1.0 - d, 2.2) * 0.55;
         gl_FragColor = vec4(mix(vColor, vec3(1.0), core * 0.55), (core + halo) * vAlpha * opacity);`}
       }`,
@@ -231,6 +233,7 @@ function pointCloud(n, additive, crisp = false) {
   g.setAttribute("pcolor", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
   g.setAttribute("psize", new THREE.BufferAttribute(new Float32Array(n), 1));
   g.setAttribute("palpha", new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute("phase", new THREE.BufferAttribute(new Float32Array(n), 1));
   const p = new THREE.Points(g, pointMaterial(additive, crisp));
   p.frustumCulled = false;
   return p;
@@ -262,19 +265,18 @@ function ribbonMaterial(color, additive) {
   });
 }
 const ringRadius = (band) => RING_IN + band * BAND;
-// 光丝和细尘：按类别分道，每道是那一类的颜色（和底部图例一致），外面一圈灰的是已解决。
-// 每道单独一层，图例选了某一类时只有那一道亮着
+// 光丝：按类别分道，每道是那一类的颜色（和底部图例一致）；细尘一律是暖白色的星星点点，
+// 彩色的点就只有 GAP——一眼分得出。每道单独一层，图例选了某一类时只有那一道亮着
 function buildNearRing() {
   near.light = lightTheme();
   const additive = !near.light;
   const tint = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
-  const bands = [...CATEGORIES.map(([cat, col], i) => ({ cat, col, r0: ringRadius(i), w: BAND, share: 1 })),
-    { cat: "已解决", col: "#b9b0bd", r0: DUST, w: 0.2, share: 0.8 }];
+  const bands = CATEGORIES.map(([cat, col], i) => ({ cat, col, r0: ringRadius(i), w: BAND, share: 1 }));
   const total = bands.reduce((n, b) => n + b.share, 0);
   near.bands = bands.map((b) => {
     // 光丝：很多段细弧，长短不一，两头淡。画成在屏幕上约 1.6 像素宽的细带，两边自己化开（着色器里抗锯齿），
     // 不靠多重采样——那个太费 GPU，而 1 像素的硬线会有锯齿
-    const arcs = Math.round(1600 * b.share / total), seg = 96, c = tint(b.col, near.light ? 0.62 : 1);
+    const arcs = Math.round(1440 * b.share / total), seg = 96, c = tint(b.col, near.light ? 0.62 : 1);
     const pos = [], tan = [], side = [], alpha = [], index = [];
     for (let i = 0; i < arcs; i++) {
       const r = b.r0 + Math.random() * b.w, a0 = Math.random() * Math.PI * 2, len = 0.3 + Math.random() * 1.6;
@@ -301,15 +303,16 @@ function buildNearRing() {
     g.setIndex(index);
     const streaks = new THREE.Mesh(g, ribbonMaterial(c, additive));
     streaks.frustumCulled = false;
-    // 细尘：大量小亮点，不能点
+    // 细尘：暖白色的小亮点，大小不一（远小近大由透视自然给出），一部分轻轻闪；不能点
     const n = Math.round(16000 * b.share / total), sparks = pointCloud(n, additive), at = sparks.geometry.attributes;
-    const sc = tint(b.col, near.light ? 0.7 : 1);
+    const sc = near.light ? new THREE.Color(0.55, 0.5, 0.48) : new THREE.Color(1, 0.94, 0.84);
     for (let i = 0; i < n; i++) {
       const r = b.r0 + Math.random() * b.w, ang = Math.random() * Math.PI * 2;
       at.position.setXYZ(i, Math.cos(ang) * r, (Math.random() - 0.5) * 0.02, Math.sin(ang) * r);
       at.pcolor.setXYZ(i, sc.r, sc.g, sc.b);
-      at.psize.setX(i, 0.003 + Math.random() ** 4 * 0.016);
-      at.palpha.setX(i, 0.2 + Math.random() ** 2 * 0.8);
+      at.psize.setX(i, Math.random() < 0.06 ? 0.03 + Math.random() * 0.025 : 0.006 + Math.random() ** 3 * 0.03); // 少量大一点的闪点
+      at.palpha.setX(i, 0.35 + Math.random() ** 2 * 0.65);
+      at.phase.setX(i, Math.random() < 0.35 ? 0.01 + Math.random() : 0);
     }
     streaks.renderOrder = sparks.renderOrder = RING_ORDER;
     spinGroup.add(streaks, sparks);
@@ -363,11 +366,11 @@ function updateRocks(t, dt) {
     const a = near.glow.geometry.attributes, c = new THREE.Color();
     rockData.forEach((r, i) => {
       a.position.setXYZ(i, Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
-      c.set(r.color).multiplyScalar(near.light ? 0.8 : 1);
+      c.set(r.color).multiplyScalar(near.light ? 0.8 : 1.35); // 比同色的光带更亮一截，叠在环上也认得出
       a.pcolor.setXYZ(i, c.r, c.g, c.b);
       const lift = (focusCat || focusConv != null) && lit(r) ? 1.5 : 1;
-      a.psize.setX(i, (3.2 + 0.8 * r.stab) * (lift > 1 ? 1.15 : 1));
-      a.palpha.setX(i, (0.8 + 0.2 * r.stab) * (0.08 + 0.92 * r.fade));
+      a.psize.setX(i, (5 + 1 * r.stab) * r.vary * (lift > 1 ? 1.15 : 1));
+      a.palpha.setX(i, (0.92 + 0.08 * r.stab) * (0.08 + 0.92 * r.fade));
     });
     for (const k of ["position", "pcolor", "psize", "palpha"]) a[k].needsUpdate = true;
   }
@@ -384,7 +387,7 @@ const ringOutline = [], tmpV = new THREE.Vector3();
 function onSaturn(x, y) {
   const toScreen = (v) => { v.project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
   ringOutline.length = 0;
-  const r = DUST + 0.24;
+  const r = RING_OUT + 0.24;
   for (let i = 0; i < 32; i++) {
     const a = i / 32 * Math.PI * 2;
     ringOutline.push(toScreen(tmpV.set(Math.cos(a) * r, 0, Math.sin(a) * r).applyMatrix4(ringGroup.matrixWorld)));
@@ -482,7 +485,7 @@ $("#vm-ui").addEventListener("click", () => {
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest("#view-menu, #ui-toggle")) toggleViewMenu(false);
 }, true);
-$("#legend").innerHTML = [...CATEGORIES, ["已解决", "#8c8590"]]
+$("#legend").innerHTML = CATEGORIES
   .map(([c, col]) => `<button type="button" data-cat="${c}" aria-pressed="false"><i style="background:${col}"></i>${c}</button>`).join("");
 $("#legend").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-cat]");
@@ -672,11 +675,12 @@ function openGap(r) {
   const g = r.g;
   const due = g.due_at ? new Date(g.due_at) : null;
   const days = due ? Math.round((due - Date.now()) / 86400000) : 0;
-  const next = g.status === "solved" ? "已解决" : r.due ? "今天到期，可以复习了" : `${Math.max(1, days)} 天后复习`;
+  // 不标“已解决”之类的状态（GAP 库也不分了）；只在有复习安排时说一句什么时候复习
+  const next = r.due ? "今天到期，可以复习了" : g.status === "active" ? `${Math.max(1, days)} 天后复习` : "";
   $("#card-body").innerHTML = `<div class="tag">${esc(g.category)} · ${esc(g.label)}</div>
     <h2>${esc(g.unit.display)}${g.unit.sense ? `<span style="font-size:16px;font-style:normal">（${esc(g.unit.sense)}）</span>` : ""}</h2>
     <p>${esc(g.recall_question)}</p><p>${esc(g.answer)}</p>
-    <div class="meta">${esc(next)} · 遇到 ${g.encounters?.length || 1} 次${g.stability ? ` · 记得住约 ${Math.max(1, Math.round(g.stability))} 天` : ""}</div>
+    <div class="meta">${next ? `${esc(next)} · ` : ""}遇到 ${g.encounters?.length || 1} 次${g.stability ? ` · 记得住约 ${Math.max(1, Math.round(g.stability))} 天` : ""}</div>
     ${embedded ? `<button class="talk" type="button">和 Iris 聊这个</button>` : ""}`;
   $("#card-body .talk")?.addEventListener("click", () => { closeCard(); tell({ type: "saturn:discuss", gapId: g.id }); });
   $("#card").classList.add("open");
@@ -720,6 +724,7 @@ function frame(now) {
       b.streaks.material.uniforms.res.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
       b.sparks.material.uniforms.opacity.value = show * b.fade;
       b.sparks.material.uniforms.scale.value = innerHeight * 0.5;
+      b.sparks.material.uniforms.time.value = t;
       b.streaks.visible = b.sparks.visible = show > 0;
     }
   }
