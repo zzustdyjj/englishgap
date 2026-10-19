@@ -3307,7 +3307,6 @@ async function loadSettings() {
       state.status.username && h("span", {}, state.status.username),
       h("button", { onclick: () => logout(false) }, "退出登录"),
       !state.status.accounts && h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))] : []),
-    h("p", { class: "muted small" }, `聊天模型：${state.status.model}`),
     h("p", { id: "app-version", class: "muted app-version" }, "Saturn English"));
   // 安卓 App 里：显示装的是哪个版本
   irisPlugin()?.appInfo?.().then((r) => r?.version && ($("#app-version").textContent = `Saturn English ${r.version}`)).catch(() => {});
