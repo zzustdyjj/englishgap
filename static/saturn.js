@@ -209,8 +209,9 @@ function pointMaterial(additive, crisp = false) {
         vColor = pcolor;
         vAlpha = palpha * (phase > 0.0 ? 0.6 + 0.4 * sin(time * (0.7 + fract(phase * 7.3) * 1.8) + phase * 6.283) : 1.0);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        // GAP 光点（crisp）：psize 是在近景基准距离上的 CSS 像素，远小近大，但不小于 2.2 像素（远处的也看得见、点得中）
-        gl_PointSize = ${crisp ? "max(2.2 * scale, psize * scale * 2.6 / -mv.z)" : "max(1.0, psize * scale / -mv.z)"};
+        // GAP 光点（crisp）：psize 是在近景基准距离上的 CSS 像素，远小近大；不小于 2.2 像素（远处的也看得见、点得中），
+        // 最多放大到 1.6 倍（贴着镜头的那几颗不会变成大圆片，和尘埃不协调）
+        gl_PointSize = ${crisp ? "clamp(psize * scale * 2.6 / -mv.z, 2.2 * scale, psize * scale * 1.6)" : "max(1.0, psize * scale / -mv.z)"};
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `uniform float opacity; varying vec3 vColor; varying float vAlpha;
@@ -310,7 +311,7 @@ function buildNearRing() {
       const r = b.r0 + Math.random() * b.w, ang = Math.random() * Math.PI * 2;
       at.position.setXYZ(i, Math.cos(ang) * r, (Math.random() - 0.5) * 0.02, Math.sin(ang) * r);
       at.pcolor.setXYZ(i, sc.r, sc.g, sc.b);
-      at.psize.setX(i, Math.random() < 0.06 ? 0.03 + Math.random() * 0.025 : 0.006 + Math.random() ** 3 * 0.03); // 少量大一点的闪点
+      at.psize.setX(i, Math.random() < 0.06 ? 0.016 + Math.random() * 0.014 : 0.005 + Math.random() ** 3 * 0.02); // 少量大一点的闪点
       at.palpha.setX(i, 0.35 + Math.random() ** 2 * 0.65);
       at.phase.setX(i, Math.random() < 0.35 ? 0.01 + Math.random() : 0);
     }
@@ -366,10 +367,10 @@ function updateRocks(t, dt) {
     const a = near.glow.geometry.attributes, c = new THREE.Color();
     rockData.forEach((r, i) => {
       a.position.setXYZ(i, Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
-      c.set(r.color).multiplyScalar(near.light ? 0.8 : 1.35); // 比同色的光带更亮一截，叠在环上也认得出
+      c.set(r.color).multiplyScalar(near.light ? 0.8 : 1.15); // 比同色的光带亮一点，叠在环上也认得出
       a.pcolor.setXYZ(i, c.r, c.g, c.b);
       const lift = (focusCat || focusConv != null) && lit(r) ? 1.5 : 1;
-      a.psize.setX(i, (5 + 1 * r.stab) * r.vary * (lift > 1 ? 1.15 : 1));
+      a.psize.setX(i, (3.1 + 0.7 * r.stab) * r.vary * (lift > 1 ? 1.15 : 1)); // 和尘埃是一家人：只比大的尘埃略大一点
       a.palpha.setX(i, (0.92 + 0.08 * r.stab) * (0.08 + 0.92 * r.fade));
     });
     for (const k of ["position", "pcolor", "psize", "palpha"]) a[k].needsUpdate = true;
@@ -406,7 +407,8 @@ view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 // 近景的镜头：对准星球中心，从环面斜上方看（elev 越小环越扁），绕视线歪一个角度（roll）让环斜着横穿屏幕，
 // 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块。
 // 方位角不固定：沿用切换那一刻全景镜头所在的方向，过渡时镜头只往里推、略微压低、慢慢歪过去，不绕着星球转
-const NEAR = { dist: 2.6, elev: 0.3, roll: 0.7, ox: 0.47, oy: 0.04 };
+// 对照壁纸调的：镜头差不多悬在环的外沿上方往回看星球，脚下这段环很宽、铺满下半屏，环斜着从右上方扫到左下方，挡在星球下半边前面
+const NEAR = { dist: 2.1, elev: 0.35, roll: 0.4, ox: 0.6, oy: 0 };
 const upWorld = new THREE.Vector3(0, 1, 0), ringNormal = new THREE.Vector3(), lookPt = new THREE.Vector3(), tmpUp = new THREE.Vector3();
 const ringQuat = new THREE.Quaternion(), ringQuatInv = new THREE.Quaternion();
 const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
@@ -649,9 +651,14 @@ function goHome() {
   else location.href = "/";
 }
 
+// 底部图例上面有一条看不见的线：线以下是图例（点类别），线以上才是能点的 GAP。
+// 环铺满了下半屏，没有这条线的话，点图例时容易点开它旁边的 GAP，点 GAP 时也容易点到图例
+const legendLine = () => $("#legend").getBoundingClientRect().top - 8;
 function tap(x, y) {
   if (!rocks) return;
-  // 石头很小：投影到屏幕上，点到 32px 以内最近的那块就算
+  const line = legendLine();
+  if (y >= line) return void (closeCal() || closeCard());
+  // 石头很小：投影到屏幕上，点到 32px 以内最近的那块就算（线以下的不算）
   const m = new THREE.Matrix4(), v = new THREE.Vector3();
   let best = null, bestD = 32;
   for (let i = 0; i < rockData.length; i++) {
@@ -659,7 +666,9 @@ function tap(x, y) {
     rocks.getMatrixAt(i, m);
     v.setFromMatrixPosition(m).applyMatrix4(rocks.matrixWorld).project(camera);
     if (v.z > 1) continue;
-    const d = Math.hypot((v.x + 1) / 2 * innerWidth - x, (1 - v.y) / 2 * innerHeight - y);
+    const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+    if (sy >= line) continue;
+    const d = Math.hypot(sx - x, sy - y);
     if (d < bestD) { bestD = d; best = i; }
   }
   if (best != null) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); openGap(rockData[best]); }
