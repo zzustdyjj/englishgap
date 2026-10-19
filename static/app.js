@@ -3301,12 +3301,12 @@ async function loadSettings() {
     h("p", { class: "muted" }, "雾中的光：雾不收拢，雾的深处亮起一盏光，跟着对话明暗、靠近、打旋。凝成一团：雾聚成一个球。"),
     h("h3", {}, "语音"),
     h("label", { class: "check", for: "captions-default" }, captions, " 显示字幕和回答卡片（Iris 说的话）。关掉时语音对话只听不看，练听力"),
-    edge && [h("h3", {}, "边缘条"),h("label", {class:"check"},edgeToggle," 回到桌面或其他软件时保留边缘条"),
-      h("p", {class:"muted"},"向内滑动：截图问或直接聊天。待命时不收音；截图成功后自动开麦。")],
-    state.status.auth && [h("h3", {}, "账号"), h("div", { class: "actions" },
+    ...(edge ? [h("h3", {}, "边缘条"),h("label", {class:"check"},edgeToggle," 回到桌面或其他软件时保留边缘条"),
+      h("p", {class:"muted"},"向内滑动：截图问或直接聊天。待命时不收音；截图成功后自动开麦。")] : []),
+    ...(state.status.auth ? [h("h3", {}, "账号"), h("div", { class: "actions" },
       state.status.username && h("span", {}, state.status.username),
       h("button", { onclick: () => logout(false) }, "退出登录"),
-      !state.status.accounts && h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))],
+      !state.status.accounts && h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))] : []),
     h("p", { class: "muted small" }, `聊天模型：${state.status.model}`),
     h("p", { id: "app-version", class: "muted app-version" }, "Saturn English"));
   // 安卓 App 里：显示装的是哪个版本
