@@ -219,7 +219,32 @@ function pointCloud(n, additive) {
   p.frustumCulled = false;
   return p;
 }
-const near = { m: 0, target: 0, light: false, bands: null, glow: null, spin: 0, spinT: 0, vel: 0 };
+const near = { m: 0, target: 0, light: false, bands: null, glow: null, spin: 0, spinT: 0, vel: 0, az: 0 };
+// 细带：每个点沿着弧的切线方向，在屏幕上往两边各推开半个线宽；边缘透明度平滑地落到 0
+function ribbonMaterial(color, additive) {
+  return new THREE.ShaderMaterial({
+    uniforms: { color: { value: color }, opacity: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, width: { value: 1.7 } },
+    vertexShader: `attribute vec3 tangent3; attribute float side; attribute float salpha;
+      uniform vec2 res; uniform float width; varying float vSide; varying float vAlpha;
+      void main() {
+        vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 b = projectionMatrix * modelViewMatrix * vec4(position + tangent3 * 0.01, 1.0);
+        vec2 sa = a.xy / a.w * res, sb = b.xy / b.w * res;
+        vec2 dir = normalize(sb - sa + 1e-6);
+        vec2 n = vec2(-dir.y, dir.x);
+        a.xy += n * side * width / res * a.w;
+        gl_Position = a;
+        vSide = side; vAlpha = salpha;
+      }`,
+    fragmentShader: `uniform vec3 color; uniform float opacity; varying float vSide; varying float vAlpha;
+      void main() {
+        float edge = 1.0 - smoothstep(0.0, 1.0, abs(vSide));
+        gl_FragColor = vec4(color, edge * vAlpha * opacity);
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
+}
 const ringRadius = (band) => RING_IN + band * BAND;
 // 光丝和细尘：按类别分道，每道是那一类的颜色（和底部图例一致），外面一圈灰的是已解决。
 // 每道单独一层，图例选了某一类时只有那一道亮着
@@ -231,25 +256,34 @@ function buildNearRing() {
     { cat: "已解决", col: "#b9b0bd", r0: DUST, w: 0.2, share: 0.8 }];
   const total = bands.reduce((n, b) => n + b.share, 0);
   near.bands = bands.map((b) => {
-    // 光丝：很多段细弧，长短不一，两头淡
-    const arcs = Math.round(2600 * b.share / total), seg = 24, pos = [], col = [];
-    const c = tint(b.col, near.light ? 0.75 : 1);
+    // 光丝：很多段细弧，长短不一，两头淡。画成在屏幕上约 1.6 像素宽的细带，两边自己化开（着色器里抗锯齿），
+    // 不靠多重采样——那个太费 GPU，而 1 像素的硬线会有锯齿
+    const arcs = Math.round(2600 * b.share / total), seg = 24, c = tint(b.col, near.light ? 0.62 : 1);
+    const pos = [], tan = [], side = [], alpha = [], index = [];
     for (let i = 0; i < arcs; i++) {
       const r = b.r0 + Math.random() * b.w, a0 = Math.random() * Math.PI * 2, len = 0.3 + Math.random() * 1.6;
-      const bright = 0.2 + Math.random() ** 2 * 0.8, y = (Math.random() - 0.5) * 0.012;
-      for (let k = 0; k < seg; k++) {
-        for (const j of [k, k + 1]) {
-          const t = j / seg, ang = a0 + t * len;
+      const bright = 0.2 + Math.random() ** 2 * 0.8, y = (Math.random() - 0.5) * 0.012, base = pos.length / 3;
+      for (let k = 0; k <= seg; k++) {
+        const t = k / seg, ang = a0 + t * len, al = Math.sin(t * Math.PI) * bright * (near.light ? 0.8 : 0.42);
+        for (const sd of [-1, 1]) {
           pos.push(Math.cos(ang) * r, y, Math.sin(ang) * r);
-          col.push(c.r, c.g, c.b, Math.sin(t * Math.PI) * bright * (near.light ? 0.4 : 0.32));
+          tan.push(-Math.sin(ang), 0, Math.cos(ang));
+          side.push(sd);
+          alpha.push(al);
+        }
+        if (k < seg) {
+          const v = base + k * 2;
+          index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
         }
       }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
-    const streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0,
-      depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    g.setAttribute("tangent3", new THREE.Float32BufferAttribute(tan, 3));
+    g.setAttribute("side", new THREE.Float32BufferAttribute(side, 1));
+    g.setAttribute("salpha", new THREE.Float32BufferAttribute(alpha, 1));
+    g.setIndex(index);
+    const streaks = new THREE.Mesh(g, ribbonMaterial(c, additive));
     streaks.frustumCulled = false;
     // 细尘：大量小亮点，不能点
     const n = Math.round(16000 * b.share / total), sparks = pointCloud(n, additive), at = sparks.geometry.attributes;
@@ -348,38 +382,41 @@ function onSaturn(x, y) {
 const baseDist = () => 4.6 + Math.max(0, innerHeight / innerWidth - 1) * 1.6; // 竖屏离远一点，整道环都在屏幕里
 view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 // 近景的镜头：对准星球中心，从环面斜上方看（elev 越小环越扁），绕视线歪一个角度（roll）让环斜着横穿屏幕，
-// 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块
-const NEAR = { dist: 2.6, elev: 0.3, azim: -0.6, roll: 0.7, ox: 0.47, oy: 0.04 };
-const fullPos = new THREE.Vector3(), fullLook = new THREE.Vector3(), nearPos = new THREE.Vector3(), nearLook = new THREE.Vector3();
-const upFull = new THREE.Vector3(0, 1, 0), upNear = new THREE.Vector3(), tmpUp = new THREE.Vector3();
-const ringQuat = new THREE.Quaternion();
+// 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块。
+// 方位角不固定：沿用切换那一刻全景镜头所在的方向，过渡时镜头只往里推、略微压低、慢慢歪过去，不绕着星球转
+const NEAR = { dist: 2.6, elev: 0.3, roll: 0.7, ox: 0.47, oy: 0.04 };
+const upWorld = new THREE.Vector3(0, 1, 0), ringNormal = new THREE.Vector3(), lookPt = new THREE.Vector3(), tmpUp = new THREE.Vector3();
+const ringQuat = new THREE.Quaternion(), ringQuatInv = new THREE.Quaternion();
 const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
+// 全景镜头在环自己的坐标里的方位、仰角、距离
+function fullInRing() {
+  const p = tmpV.set(Math.sin(view.yaw) * Math.cos(view.pitch), Math.sin(view.pitch), Math.cos(view.yaw) * Math.cos(view.pitch))
+    .multiplyScalar(view.dist).applyQuaternion(ringQuatInv);
+  return { az: Math.atan2(p.x, p.z), el: Math.asin(p.y / p.length()), dist: p.length() };
+}
 function placeCamera() {
-  fullPos.set(Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist, Math.sin(view.pitch) * view.dist,
-    Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
-  fullLook.set(0, -0.05 - view.lift, 0); // 日历开着时土星抬到上半屏，不被面板挡住
-  const m = easeInOut(near.m);
-  if (m <= 0) {
-    if (camera.view?.enabled) camera.clearViewOffset();
-    camera.up.copy(upFull);
-    camera.position.copy(fullPos);
-    camera.lookAt(fullLook);
-    return;
-  }
   ringGroup.updateMatrixWorld();
   ringQuat.setFromRotationMatrix(ringGroup.matrixWorld);
-  const N = NEAR;
-  nearPos.set(Math.sin(N.azim) * Math.cos(N.elev), Math.sin(N.elev), Math.cos(N.azim) * Math.cos(N.elev))
-    .multiplyScalar(N.dist).applyQuaternion(ringQuat);
-  nearLook.set(0, 0, 0);
-  const fwd = tmpV.copy(nearLook).sub(nearPos).normalize();
-  upNear.set(0, 1, 0).applyQuaternion(ringQuat).applyAxisAngle(fwd, N.roll);
-  // 飞过去：位置沿一条往外鼓的弧线走（不是直线穿过星球），画面同时慢慢挪到一边
-  camera.position.lerpVectors(fullPos, nearPos, m).addScaledVector(tmpUp.set(0, 1, 0), Math.sin(m * Math.PI) * 0.9);
-  camera.up.lerpVectors(upFull, upNear, m).normalize();
-  camera.lookAt(tmpV.lerpVectors(fullLook, nearLook, m));
+  ringQuatInv.copy(ringQuat).invert();
+  const m = easeInOut(near.m), f = fullInRing();
+  if (m <= 0) near.az = f.az; // 在全景里时一直记着方向，切过去就从这个方向推近
+  const az = near.az, el = lerp(f.el, NEAR.elev, m), dist = lerp(f.dist, NEAR.dist, m);
+  camera.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).applyQuaternion(ringQuat);
+  lookPt.set(0, lerp(-0.05 - view.lift, 0, m), 0);
+  ringNormal.set(0, 1, 0).applyQuaternion(ringQuat);
+  const fwd = tmpV.copy(lookPt).sub(camera.position).normalize();
+  camera.up.lerpVectors(upWorld, ringNormal, m).normalize().applyAxisAngle(fwd, NEAR.roll * m);
+  camera.lookAt(lookPt);
+  if (m <= 0) { if (camera.view?.enabled) camera.clearViewOffset(); return; }
   const W = innerWidth, H = innerHeight;
-  camera.setViewOffset(W, H, N.ox * W * m, (N.oy * H - view.lift * H * 0.18) * m, W, H);
+  camera.setViewOffset(W, H, NEAR.ox * W * m, (NEAR.oy * H - view.lift * H * 0.18) * m, W, H);
+}
+// 太阳跟着镜头走（从镜头的左上方照过来）：不管从哪个方向看，星球都是亮面朝着你、边上一道暗
+const lightDir = new THREE.Vector3();
+function placeLight() {
+  lightDir.set(-0.95, 0.5, 0.12).applyQuaternion(camera.quaternion).multiplyScalar(8);
+  light.position.copy(lightDir);
 }
 
 // ---------- 文字 ----------
@@ -656,7 +693,8 @@ function frame(now) {
       // 图例选了一类：只有那一道亮着；日历选了一天：光丝都暗下去，只剩那天的光点
       const want = focusConv != null ? 0.12 : !focusCat || focusCat === b.cat ? 1 : 0.1;
       b.fade += (want - b.fade) * (1 - Math.exp(-dt * 6));
-      b.streaks.material.opacity = show * b.fade;
+      b.streaks.material.uniforms.opacity.value = show * b.fade;
+      b.streaks.material.uniforms.res.value.set(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio());
       b.sparks.material.uniforms.opacity.value = show * b.fade;
       b.sparks.material.uniforms.scale.value = innerHeight * 0.5;
       b.streaks.visible = b.sparks.visible = show > 0;
@@ -675,6 +713,7 @@ function frame(now) {
   near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 6));
   spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);
+  if (near.m > 0) view.velX = view.velY = 0;
   if (!pointer.down && (Math.abs(view.velX) > 1 || Math.abs(view.velY) > 1)) { // 松手后带一点惯性
     view.yawT -= view.velX * dt * 0.006;
     view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + view.velY * dt * 0.004));
@@ -686,8 +725,9 @@ function frame(now) {
   view.yaw += (view.yawT - view.yaw) * follow;
   view.dist += (baseDist() - view.dist) * (1 - Math.exp(-dt * 1.4));
   view.lift += ((document.body.classList.contains("cal-open") ? 1.15 : 0) - view.lift) * (1 - Math.exp(-dt * 4));
-  if (!pointer.down) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
+  if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
+  placeLight();
   renderer.render(scene, camera);
   if (running) requestAnimationFrame(frame);
 }

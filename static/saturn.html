@@ -5,7 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07060b">
 <title>Saturn</title>
-<script>if (window.parent !== window) document.documentElement.classList.add("embedded");</script>
+<script>
+// 在 App 里：先标记，并在画第一帧之前拿到状态栏、底部导航条的高度。
+// 下面的 saturn.js 要等 three.js 下载完才运行，等它来设的话，标题会先贴着状态栏画出来再跳下去
+if (window.parent !== window) {
+  document.documentElement.classList.add("embedded");
+  try {
+    const cs = parent.getComputedStyle(parent.document.documentElement);
+    for (const k of ["sat", "sab"]) {
+      const v = cs.getPropertyValue("--" + k).trim();
+      if (v) document.documentElement.style.setProperty("--" + k, v);
+    }
+  } catch (e) {}
+}
+</script>
 <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif+SC:wght@300;400&display=swap">
 <style>
