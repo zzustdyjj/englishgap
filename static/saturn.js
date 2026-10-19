@@ -6,6 +6,8 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
+import FULL from "/static/saturn-full-preset.js";
+import { fullParticles } from "/static/saturn-full.js";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -93,16 +95,17 @@ const nebulae = [];
   nebulae.push(sp);
 });
 
+let backgroundStars;
 // 远处的星：很淡
 {
-  const n = 1400, pos = new Float32Array(n * 3);
+  const n = Math.max(1400,FULL.stars), pos = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const v = new THREE.Vector3().randomDirection().multiplyScalar(120 + Math.random() * 80);
     pos.set([v.x, v.y, v.z], i * 3);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf6e9e1, size: 0.35, sizeAttenuation: true, transparent: true, opacity: 0.55 })));
+  backgroundStars = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf6e9e1, size: 0.35, sizeAttenuation: true, transparent: true, opacity: 0.55 })); scene.add(backgroundStars);
 }
 
 // ---------- 土星 ----------
@@ -151,11 +154,12 @@ ringGroup.rotation.set(0.22, 0, -0.12);
 scene.add(ringGroup);
 const spinGroup = new THREE.Group(); // 环面里的转动：近景里手指拖着转的就是它（环面的角度不变）
 ringGroup.add(spinGroup);
+const fullCloud = fullParticles(spinGroup);
 let rocks = null, dust = null, rockData = [], signature = "";
 const RING_IN = 0.8, BAND = 0.11, DUST = RING_IN + BAND * 6 + 0.08;
 
 function buildRing(gaps) {
-  if (rocks) { ringGroup.remove(rocks); rocks.geometry.dispose(); }
+  if (rocks) { spinGroup.remove(rocks); rocks.geometry.dispose(); rocks.material.dispose(); }
   const now = Date.now();
   rockData = gaps.map((g) => {
     const solved = g.status === "solved";
@@ -165,7 +169,7 @@ function buildRing(gaps) {
     const due = g.status === "active" && (!g.due_at || new Date(g.due_at).getTime() <= now);
     const seen = Math.min(6, g.encounters?.length || 1);
     const stab = g.stability ? Math.min(1, Math.log2(1 + g.stability) / 6) : 0.3;
-    return { g, ang, rad, y: (Math.random() - 0.5) * 0.025, size: (solved ? 0.008 : 0.012) + seen * 0.003,
+    return { g, ang, rad, nearRad: rad, y: (Math.random() - 0.5) * 0.025, size: (solved ? 0.008 : 0.012) + seen * 0.003,
       spin: Math.random() * 2 - 1, due, solved, stab, color: solved ? "#8c8590" : CATEGORIES[band][1],
       cat: solved ? "已解决" : CATEGORIES[band][0], fade: 1 }; // fade：1 正常，选了别的类别时慢慢隐到很淡
   });
@@ -330,14 +334,15 @@ function updateRocks(t, dt) {
   const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
   let recolor = false;
   rockData.forEach((r, i) => {
-    r.ang += dt * (0.03 / Math.sqrt(r.rad)); // 内圈转得快；整体很慢，显得稳
+    r.rad = r.nearRad + (FULL.inner - RING_IN) * (1 - near.m);
+    r.ang += dt * (0.03 / Math.sqrt(r.rad)) * near.m; // 内圈转得快；整体很慢，显得稳
     const want = lit(r) ? 1 : 0;
     if (r.fade !== want) {
       r.fade = want > r.fade ? Math.min(1, r.fade + dt * 3) : Math.max(0, r.fade - dt * 3);
       rocks.setColorAt(i, rockColor(r));
       recolor = true;
     }
-    dummy.position.set(Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
+    dummy.position.set(Math.cos(r.ang) * r.rad, r.y * near.m, Math.sin(r.ang) * r.rad);
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
     const lift = (focusCat || focusConv != null) && want ? 1.5 : 1; // 选中的这一类（这一天）稍微大一点
     const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
@@ -350,7 +355,7 @@ function updateRocks(t, dt) {
   if (near.glow && near.m > 0) { // 近景的光点：和石头同一个位置
     const a = near.glow.geometry.attributes, c = new THREE.Color();
     rockData.forEach((r, i) => {
-      a.position.setXYZ(i, Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
+      a.position.setXYZ(i, Math.cos(r.ang) * r.rad, r.y * near.m, Math.sin(r.ang) * r.rad);
       c.set(r.color).multiplyScalar(near.light ? 0.8 : 1);
       a.pcolor.setXYZ(i, c.r, c.g, c.b);
       const lift = (focusCat || focusConv != null) && lit(r) ? 1.5 : 1;
@@ -364,7 +369,7 @@ function updateRocks(t, dt) {
 
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
 // 角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）
-const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0, lift: 0 };
+const view = { yaw: FULL.azimuth, yawT: FULL.azimuth, pitch: FULL.elevation, pitchT: FULL.elevation, velX: 0, velY: 0, dist: 0, lift: 0 };
 const EDGE = () => innerWidth * 0.3; // 左边这三成：从这里往右拖总是回 Iris
 
 // 土星和环此刻在屏幕上占的地方（环外沿投影成的一圈 + 星球的圆）：手指按在这里面是“抓住它转”
@@ -386,7 +391,7 @@ function onSaturn(x, y) {
   const [cx, cy] = toScreen(tmpV.set(0, 0, 0)), [ex, ey] = toScreen(tmpV.copy(camera.up).multiplyScalar(0.62));
   return Math.hypot(x - cx, y - cy) < Math.hypot(ex - cx, ey - cy) + 24; // 环侧着看很扁时，星球本身也算
 }
-const baseDist = () => 4.6 + Math.max(0, innerHeight / innerWidth - 1) * 1.6; // 竖屏离远一点，整道环都在屏幕里
+const baseDist = () => FULL.distance + Math.max(0, innerHeight / innerWidth - 2344 / 1080) * 1.6; // 竖屏离远一点，整道环都在屏幕里
 view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 // 近景的镜头：对准星球中心，从环面斜上方看（elev 越小环越扁），绕视线歪一个角度（roll）让环斜着横穿屏幕，
 // 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块。
@@ -399,7 +404,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // 全景镜头在环自己的坐标里的方位、仰角、距离
 function fullInRing() {
   const p = tmpV.set(Math.sin(view.yaw) * Math.cos(view.pitch), Math.sin(view.pitch), Math.cos(view.yaw) * Math.cos(view.pitch))
-    .multiplyScalar(view.dist).applyQuaternion(ringQuatInv);
+    .multiplyScalar(view.dist);
   return { az: Math.atan2(p.x, p.z), el: Math.asin(p.y / p.length()), dist: p.length() };
 }
 function placeCamera() {
@@ -410,10 +415,10 @@ function placeCamera() {
   if (m <= 0) near.az = f.az; // 在全景里时一直记着方向，切过去就从这个方向推近
   const az = near.az, el = lerp(f.el, NEAR.elev, m), dist = lerp(f.dist, NEAR.dist, m);
   camera.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).applyQuaternion(ringQuat);
-  lookPt.set(0, lerp(-0.05 - view.lift, 0, m), 0);
+  lookPt.set(0, lerp(-view.lift, 0, m), 0);
   ringNormal.set(0, 1, 0).applyQuaternion(ringQuat);
   const fwd = tmpV.copy(lookPt).sub(camera.position).normalize();
-  camera.up.lerpVectors(upWorld, ringNormal, m).normalize().applyAxisAngle(fwd, NEAR.roll * m);
+  camera.up.copy(ringNormal).normalize().applyAxisAngle(fwd, NEAR.roll * m);
   camera.lookAt(lookPt);
   if (m <= 0) { if (camera.view?.enabled) camera.clearViewOffset(); return; }
   const W = innerWidth, H = innerHeight;
@@ -712,14 +717,19 @@ function frame(now) {
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = innerHeight * 0.5;
   }
-  if (dust) { dust.material.opacity = 0.5 * (1 - near.m); dust.visible = near.m < 1; }
-  if (rocks) rocks.visible = near.m < 1;
+  if (dust) dust.visible = false;
+  if (rocks) rocks.visible = false; // Keep transforms for GAP hit testing; full view uses pixel-sized dots.
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.01) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 2.6); }
   if (!pointer.down && near.m > 0.5) near.spinT += dt * 0.02 * k;
+  if (!pointer.down && near.m <= 0.5) near.spinT += dt * FULL.ringSpeed * k;
   near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 6));
   spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);
+  fullCloud.update(rockData, near.m, t * k, renderer.getPixelRatio());
+  backgroundStars.material.size = lerp(0.035,0.35,near.m);
+  backgroundStars.material.opacity = lerp(FULL.starAlpha,0.55,near.m);
+  backgroundStars.geometry.setDrawRange(0,Math.round(lerp(FULL.stars,1400,near.m)));
   if (near.m > 0) view.velX = view.velY = 0;
   if (!pointer.down && (Math.abs(view.velX) > 1 || Math.abs(view.velY) > 1)) { // 松手后带一点惯性
     view.yawT -= view.velX * dt * 0.006;
@@ -732,7 +742,7 @@ function frame(now) {
   view.yaw += (view.yawT - view.yaw) * follow;
   view.dist += (baseDist() - view.dist) * (1 - Math.exp(-dt * 1.4));
   view.lift += ((document.body.classList.contains("cal-open") ? 1.15 : 0) - view.lift) * (1 - Math.exp(-dt * 4));
-  if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
+  if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * FULL.orbitSpeed * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   placeLight();
   renderer.render(scene, camera);
