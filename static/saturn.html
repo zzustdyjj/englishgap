@@ -92,6 +92,19 @@ body.cal-open #legend { opacity: 0; pointer-events: none; }
 #cal-day b { color: var(--fg); font: 400 16px/1.3 var(--font-word); margin-right: 8px; -webkit-text-stroke: .35px currentColor; }
 #cal-day button { flex: none; border: 1px solid rgba(255,159,106,.45); background: rgba(255,159,106,.12); color: #ffd9c2;
                   border-radius: 999px; padding: 7px 14px; font: 13px var(--font-ui); }
+/* 小眼睛的菜单：换看法、隐藏文字 */
+#view-menu { position: fixed; top: calc(var(--sat) + 58px); right: 14px; z-index: 6; min-width: 220px; padding: 6px;
+             background: var(--card); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(16px);
+             -webkit-backdrop-filter: blur(16px); transform-origin: top right; transform: scale(.92) translateY(-6px); opacity: 0;
+             visibility: hidden; transition: opacity .18s, transform .22s cubic-bezier(.2,.8,.2,1), visibility .22s; }
+#view-menu.open { opacity: 1; transform: none; visibility: visible; }
+#view-menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px;
+                    background: transparent; color: var(--fg); text-align: left; font: 15px/1.3 var(--font-ui); }
+#view-menu button:active { background: rgba(255, 255, 255, .07); }
+#view-menu svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.4; opacity: .8; }
+#view-menu b { display: block; font-weight: 500; }
+#view-menu small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+body.ui-off #ui-toggle { opacity: .35 !important; }
 #card .talk { margin-top: 12px; width: 100%; min-height: 44px; border-radius: 999px; border: 1px solid rgba(255,159,106,.45);
               background: rgba(255,159,106,.12); color: #ffd9c2; font: 15px var(--font-ui); letter-spacing: .1em; }
 </style>
@@ -109,6 +122,10 @@ body.cal-open #legend { opacity: 0; pointer-events: none; }
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16"/></svg>
   </button>
   </div>
+</div>
+<div id="view-menu" role="menu">
+  <button id="vm-view" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="4.2"/></svg><span><b>近景</b><small></small></span></button>
+  <button id="vm-ui" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg><span><b>隐藏文字</b><small>只看土星</small></span></button>
 </div>
 <div id="back-hint" aria-hidden="true"></div>
 <div id="legend"></div>

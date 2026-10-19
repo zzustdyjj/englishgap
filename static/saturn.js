@@ -1,4 +1,6 @@
 // Saturn：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
+// 两种看法（右上角小眼睛里切换，镜头飞过去）：全景——整颗土星，石头绕着转；
+// 近景——贴近星环，星球只露出一角，斜着的环横穿屏幕，环由一道道彩色光丝和细尘组成，GAP 是其中更亮的光点。
 // 底部图例点一类：这一类亮着，其他的隐下去。右上角进 GAP 列表、库状态。
 // 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾）。
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
@@ -20,6 +22,14 @@ function syncInsets() {
 }
 if (embedded) syncInsets();
 const tell = (msg) => (embedded ? window.parent.postMessage(msg, location.origin) : null);
+// 浅色主题时底下是浅色的雾：光丝、光点不能用“加亮”叠加（会被底色吃掉），改成正常叠加、颜色压深一点
+function lightTheme() {
+  try {
+    const root = (embedded ? parent.document : document).documentElement;
+    const t = root.dataset.theme;
+    return t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+  } catch { return false; }
+}
 const CATEGORIES = [ // 环从内到外：每个类别一道环带
   ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["发音", "#c98bd8"], ["听力", "#8fb7e8"], ["语用", "#9fd3b8"],
 ];
@@ -134,6 +144,8 @@ scene.add(haze);
 const ringGroup = new THREE.Group();
 ringGroup.rotation.set(0.22, 0, -0.12);
 scene.add(ringGroup);
+const spinGroup = new THREE.Group(); // 环面里的转动：近景里手指拖着转的就是它（环面的角度不变）
+ringGroup.add(spinGroup);
 let rocks = null, dust = null, rockData = [], signature = "";
 const RING_IN = 0.8, BAND = 0.11, DUST = RING_IN + BAND * 6 + 0.08;
 
@@ -158,7 +170,8 @@ function buildRing(gaps) {
   rocks.count = rockData.length;
   const c = new THREE.Color();
   rockData.forEach((r, i) => rocks.setColorAt(i, rockColor(r, c)));
-  ringGroup.add(rocks);
+  spinGroup.add(rocks);
+  buildGlowDots();
   if (!dust) { // 环上的细尘，让它远看也像一道环
     const n = 2600, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -167,9 +180,96 @@ function buildRing(gaps) {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2d6bd, size: 0.008, transparent: true, opacity: 0.5 }));
-    ringGroup.add(dust);
+    dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2d6bd, size: 0.008, transparent: true, opacity: 0.5, depthWrite: false }));
+    spinGroup.add(dust);
   }
+}
+
+// ---------- 近景：光丝、细尘、GAP 光点 ----------
+// 圆点粒子：每个点自己的大小、颜色、透明度；中间实、边缘化开
+function pointMaterial(additive) {
+  return new THREE.ShaderMaterial({
+    uniforms: { scale: { value: innerHeight * 0.5 }, opacity: { value: 0 } },
+    vertexShader: `attribute float psize; attribute vec3 pcolor; attribute float palpha;
+      varying vec3 vColor; varying float vAlpha; uniform float scale;
+      void main() {
+        vColor = pcolor; vAlpha = palpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = max(1.0, psize * scale / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform float opacity; varying vec3 vColor; varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float core = smoothstep(0.32, 0.0, d), halo = pow(1.0 - d, 2.2) * 0.55;
+        gl_FragColor = vec4(mix(vColor, vec3(1.0), core * 0.55), (core + halo) * vAlpha * opacity);
+      }`,
+    transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
+}
+function pointCloud(n, additive) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute("pcolor", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute("psize", new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute("palpha", new THREE.BufferAttribute(new Float32Array(n), 1));
+  const p = new THREE.Points(g, pointMaterial(additive));
+  p.frustumCulled = false;
+  return p;
+}
+const near = { m: 0, target: 0, light: false, bands: null, glow: null, spin: 0, spinT: 0, vel: 0 };
+const ringRadius = (band) => RING_IN + band * BAND;
+// 光丝和细尘：按类别分道，每道是那一类的颜色（和底部图例一致），外面一圈灰的是已解决。
+// 每道单独一层，图例选了某一类时只有那一道亮着
+function buildNearRing() {
+  near.light = lightTheme();
+  const additive = !near.light;
+  const tint = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
+  const bands = [...CATEGORIES.map(([cat, col], i) => ({ cat, col, r0: ringRadius(i), w: BAND, share: 1 })),
+    { cat: "已解决", col: "#b9b0bd", r0: DUST, w: 0.2, share: 0.8 }];
+  const total = bands.reduce((n, b) => n + b.share, 0);
+  near.bands = bands.map((b) => {
+    // 光丝：很多段细弧，长短不一，两头淡
+    const arcs = Math.round(2600 * b.share / total), seg = 24, pos = [], col = [];
+    const c = tint(b.col, near.light ? 0.75 : 1);
+    for (let i = 0; i < arcs; i++) {
+      const r = b.r0 + Math.random() * b.w, a0 = Math.random() * Math.PI * 2, len = 0.3 + Math.random() * 1.6;
+      const bright = 0.2 + Math.random() ** 2 * 0.8, y = (Math.random() - 0.5) * 0.012;
+      for (let k = 0; k < seg; k++) {
+        for (const j of [k, k + 1]) {
+          const t = j / seg, ang = a0 + t * len;
+          pos.push(Math.cos(ang) * r, y, Math.sin(ang) * r);
+          col.push(c.r, c.g, c.b, Math.sin(t * Math.PI) * bright * (near.light ? 0.4 : 0.32));
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
+    const streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0,
+      depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    streaks.frustumCulled = false;
+    // 细尘：大量小亮点，不能点
+    const n = Math.round(16000 * b.share / total), sparks = pointCloud(n, additive), at = sparks.geometry.attributes;
+    const sc = tint(b.col, near.light ? 0.7 : 1);
+    for (let i = 0; i < n; i++) {
+      const r = b.r0 + Math.random() * b.w, ang = Math.random() * Math.PI * 2;
+      at.position.setXYZ(i, Math.cos(ang) * r, (Math.random() - 0.5) * 0.02, Math.sin(ang) * r);
+      at.pcolor.setXYZ(i, sc.r, sc.g, sc.b);
+      at.psize.setX(i, 0.003 + Math.random() ** 4 * 0.016);
+      at.palpha.setX(i, 0.2 + Math.random() ** 2 * 0.8);
+    }
+    spinGroup.add(streaks, sparks);
+    return { cat: b.cat, streaks, sparks, fade: 1 };
+  });
+}
+// GAP 光点：位置跟着石头，更大、更亮、带光晕，一眼能分出哪些能点
+function buildGlowDots() {
+  if (near.glow) { spinGroup.remove(near.glow); near.glow.geometry.dispose(); }
+  near.glow = pointCloud(Math.max(1, rockData.length), !lightTheme());
+  near.glow.geometry.setDrawRange(0, rockData.length);
+  spinGroup.add(near.glow);
 }
 
 // 记得越牢越亮；被图例“隐下去”时压到很暗（深色背景上就是半透明的感觉）
@@ -199,12 +299,24 @@ function updateRocks(t, dt) {
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
     const lift = (focusCat || focusConv != null) && want ? 1.5 : 1; // 选中的这一类（这一天）稍微大一点
     const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
-    dummy.scale.setScalar(s);
+    dummy.scale.setScalar(s * (1 - near.m) + 1e-4); // 近景里石头收起来，换成光点
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
   });
   rocks.instanceMatrix.needsUpdate = true;
   if (recolor) rocks.instanceColor.needsUpdate = true;
+  if (near.glow && near.m > 0) { // 近景的光点：和石头同一个位置
+    const a = near.glow.geometry.attributes, c = new THREE.Color();
+    rockData.forEach((r, i) => {
+      a.position.setXYZ(i, Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
+      c.set(r.color).multiplyScalar(near.light ? 0.8 : 1);
+      a.pcolor.setXYZ(i, c.r, c.g, c.b);
+      const lift = (focusCat || focusConv != null) && lit(r) ? 1.5 : 1;
+      a.psize.setX(i, (0.075 + r.size * 2) * lift * (r.due ? 1 + 0.25 * pulse : 1));
+      a.palpha.setX(i, (0.45 + 0.55 * r.stab) * (0.08 + 0.92 * r.fade));
+    });
+    for (const k of ["position", "pcolor", "psize", "palpha"]) a[k].needsUpdate = true;
+  }
   rocks.material.emissive = new THREE.Color(0xff9f6a).multiplyScalar(0.25 * pulse);
 }
 
@@ -234,24 +346,82 @@ function onSaturn(x, y) {
 }
 const baseDist = () => 4.6 + Math.max(0, innerHeight / innerWidth - 1) * 1.6; // 竖屏离远一点，整道环都在屏幕里
 view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
+// 近景的镜头：对准星球中心，从环面斜上方看（elev 越小环越扁），绕视线歪一个角度（roll）让环斜着横穿屏幕，
+// 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块
+const NEAR = { dist: 2.6, elev: 0.3, azim: -0.6, roll: 0.7, ox: 0.47, oy: 0.04 };
+const fullPos = new THREE.Vector3(), fullLook = new THREE.Vector3(), nearPos = new THREE.Vector3(), nearLook = new THREE.Vector3();
+const upFull = new THREE.Vector3(0, 1, 0), upNear = new THREE.Vector3(), tmpUp = new THREE.Vector3();
+const ringQuat = new THREE.Quaternion();
+const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 function placeCamera() {
-  camera.position.set(Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist, Math.sin(view.pitch) * view.dist,
+  fullPos.set(Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist, Math.sin(view.pitch) * view.dist,
     Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
-  camera.lookAt(0, -0.05 - view.lift, 0); // 日历开着时土星抬到上半屏，不被面板挡住
+  fullLook.set(0, -0.05 - view.lift, 0); // 日历开着时土星抬到上半屏，不被面板挡住
+  const m = easeInOut(near.m);
+  if (m <= 0) {
+    if (camera.view?.enabled) camera.clearViewOffset();
+    camera.up.copy(upFull);
+    camera.position.copy(fullPos);
+    camera.lookAt(fullLook);
+    return;
+  }
+  ringGroup.updateMatrixWorld();
+  ringQuat.setFromRotationMatrix(ringGroup.matrixWorld);
+  const N = NEAR;
+  nearPos.set(Math.sin(N.azim) * Math.cos(N.elev), Math.sin(N.elev), Math.cos(N.azim) * Math.cos(N.elev))
+    .multiplyScalar(N.dist).applyQuaternion(ringQuat);
+  nearLook.set(0, 0, 0);
+  const fwd = tmpV.copy(nearLook).sub(nearPos).normalize();
+  upNear.set(0, 1, 0).applyQuaternion(ringQuat).applyAxisAngle(fwd, N.roll);
+  // 飞过去：位置沿一条往外鼓的弧线走（不是直线穿过星球），画面同时慢慢挪到一边
+  camera.position.lerpVectors(fullPos, nearPos, m).addScaledVector(tmpUp.set(0, 1, 0), Math.sin(m * Math.PI) * 0.9);
+  camera.up.lerpVectors(upFull, upNear, m).normalize();
+  camera.lookAt(tmpV.lerpVectors(fullLook, nearLook, m));
+  const W = innerWidth, H = innerHeight;
+  camera.setViewOffset(W, H, N.ox * W * m, (N.oy * H - view.lift * H * 0.18) * m, W, H);
 }
 
 // ---------- 文字 ----------
 function applyUi(off) {
   document.body.classList.toggle("ui-off", off);
   $("#ui-toggle").setAttribute("aria-pressed", String(off));
-  $("#ui-toggle").setAttribute("aria-label", off ? "显示文字" : "隐藏文字");
+  $("#ui-toggle").setAttribute("aria-label", off ? "显示文字、换看法" : "看法、隐藏文字");
 }
 try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
-$("#ui-toggle").addEventListener("click", () => {
+// 小眼睛：点一下出一个小菜单——换一种看法（近景 / 全景），或者隐藏文字只看土星
+function setView(mode, animate = true) {
+  near.target = mode === "near" ? 1 : 0;
+  if (!animate) near.m = near.target;
+  if (near.target && !near.bands) buildNearRing();
+  document.body.dataset.view = mode;
+  try { localStorage.setItem("saturnView", mode); } catch {}
+}
+try { setView(localStorage.getItem("saturnView") === "near" ? "near" : "full", false); } catch { setView("full", false); }
+function toggleViewMenu(open = !$("#view-menu").classList.contains("open")) {
+  $("#view-menu").classList.toggle("open", open);
+  $("#ui-toggle").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const isNear = near.target === 1, off = document.body.classList.contains("ui-off");
+  $("#vm-view").querySelector("b").textContent = isNear ? "全景" : "近景";
+  $("#vm-view").querySelector("small").textContent = isNear ? "整颗土星，石头绕着转" : "贴近星环，GAP 是环里的光点";
+  $("#vm-ui").querySelector("b").textContent = off ? "显示文字" : "隐藏文字";
+}
+$("#ui-toggle").addEventListener("click", (e) => { e.stopPropagation(); toggleViewMenu(); });
+$("#vm-view").addEventListener("click", () => {
+  toggleViewMenu(false);
+  tell({ type: "saturn:haptic", kind: "tick" });
+  closeCard();
+  setView(near.target === 1 ? "full" : "near");
+});
+$("#vm-ui").addEventListener("click", () => {
+  toggleViewMenu(false);
   const off = !document.body.classList.contains("ui-off");
   applyUi(off);
   try { localStorage.setItem("solarUiOff", off ? "1" : ""); } catch {}
 });
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("#view-menu, #ui-toggle")) toggleViewMenu(false);
+}, true);
 $("#legend").innerHTML = [...CATEGORIES, ["已解决", "#8c8590"]]
   .map(([c, col]) => `<button type="button" data-cat="${c}" aria-pressed="false"><i style="background:${col}"></i>${c}</button>`).join("");
 $("#legend").addEventListener("click", (e) => {
@@ -363,6 +533,7 @@ document.addEventListener('pointerdown', e => {
 const pointer = { down: false };
 canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture?.(e.pointerId);
+  near.vel = 0;
   Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, st: performance.now(), moved: false,
     axis: null, t: performance.now(), onSaturn: onSaturn(e.clientX, e.clientY), ssx: e.screenX, ssy: e.screenY });
   view.velX = view.velY = 0;
@@ -378,7 +549,13 @@ canvas.addEventListener("pointermove", (e) => {
     if (pointer.axis === "nav") tell({ type: "saturn:drag-start", x: pointer.ssx, y: pointer.ssy });
   }
   if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.screenX, y: e.screenY }); // 屏幕坐标：这一层自己在跟着挪
-  if (pointer.axis === "rotate") {
+  if (pointer.axis === "rotate" && near.target === 1) {
+    const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
+    const d = (dx - dy * 0.6) * 0.004; // 环是斜的：顺着环的方向拖（往右或往上）都算往前转
+    near.spinT += d;
+    near.vel = near.vel * 0.6 + (d / dtp) * 0.4;
+    pointer.t = now;
+  } else if (pointer.axis === "rotate") {
     const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
     view.yawT -= dx * 0.006;
     view.pitchT = Math.min(1.3, Math.max(0.12, view.pitchT + dy * 0.004));
@@ -467,6 +644,35 @@ function frame(now) {
     n.material.opacity = 0.65 + 0.2 * Math.sin(t * 0.08 + d.phase);
   }
   planet.rotation.y += dt * 0.05 * k;
+  // 两种看法之间：约 1.4 秒飞过去
+  if (near.m !== near.target) {
+    near.m = near.target > near.m ? Math.min(1, near.m + dt / (reduce ? 0.3 : 1.4)) : Math.max(0, near.m - dt / (reduce ? 0.3 : 1.4));
+    if (near.m > 0 && !near.bands) buildNearRing();
+  }
+  if (near.bands) {
+    const show = Math.max(0, (near.m - 0.25) / 0.75); // 镜头快到了再浮现
+    for (const b of near.bands) {
+      // 图例选了一类：只有那一道亮着；日历选了一天：光丝都暗下去，只剩那天的光点
+      const want = focusConv != null ? 0.12 : !focusCat || focusCat === b.cat ? 1 : 0.1;
+      b.fade += (want - b.fade) * (1 - Math.exp(-dt * 6));
+      b.streaks.material.opacity = show * b.fade;
+      b.sparks.material.uniforms.opacity.value = show * b.fade;
+      b.sparks.material.uniforms.scale.value = innerHeight * 0.5;
+      b.streaks.visible = b.sparks.visible = show > 0;
+    }
+  }
+  if (near.glow) {
+    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8);
+    near.glow.visible = near.m > 0;
+    near.glow.material.uniforms.scale.value = innerHeight * 0.5;
+  }
+  if (dust) { dust.material.opacity = 0.5 * (1 - near.m); dust.visible = near.m < 1; }
+  if (rocks) rocks.visible = near.m < 1;
+  // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
+  if (!pointer.down && Math.abs(near.vel) > 0.01) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 2.6); }
+  if (!pointer.down && near.m > 0.5) near.spinT += dt * 0.02 * k;
+  near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 6));
+  spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);
   if (!pointer.down && (Math.abs(view.velX) > 1 || Math.abs(view.velY) > 1)) { // 松手后带一点惯性
     view.yawT -= view.velX * dt * 0.006;
@@ -503,10 +709,12 @@ addEventListener("message", (e) => {
     loadTimer = setTimeout(() => load().catch((err) => console.warn(err)), 450);
   } else if (e.data.type === "saturn:hide") {
     running = false;
+    toggleViewMenu(false);
     clearTimeout(loadTimer);
     closeCard();
     closeCal();
   } else if (e.data.type === "saturn:back") {
+    if ($("#view-menu").classList.contains("open")) return toggleViewMenu(false);
     if (closeCal()) return;
     if ($("#card").classList.contains("open")) return closeCard();
     goHome();
