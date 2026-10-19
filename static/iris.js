@@ -23,7 +23,7 @@ const Iris = (() => {
     organizing: { bright: 0.65, energy: 0, ripple: 0, speed: 0.22, gather: 1, lamp: 0.30, lampR: 0.95 },
   };
   const S = { mode: "sleep", amp: 0, level: 0, wake: 0, flowT: 0, splash: 0, cur: { ...TARGET.sleep }, words: [],
-    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0, style: "lamp" };
+    recall: [], recallNext: 0, recallTimer: 0, running: false, visible: true, pan: 0, style: "lamp", drawnPan: 0, inked: true };
   let host, glCanvas, ov, ctx, hit, gl = null, U = {};
   let W = 0, H = 0, R = 100, CX = 0, CY = 0, dpr = 1, glScale = 0.7, last = 0;
   let tapHandler = null, recallHandler = null;
@@ -152,8 +152,11 @@ void main(){
   function layout() {
     const rect = host.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    // 尺寸没变就不动画布：改 width/height 会重新分配并清空画布，正好在滑动开头卡一帧
+    if (rect.width === W && rect.height === H && d === dpr) return;
     W = rect.width; H = rect.height;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = d;
     R = Math.max(64, Math.min(W * 0.27, H * 0.22, 180));
     CX = W / 2; CY = H * 0.44;
     ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr);
@@ -297,10 +300,12 @@ void main(){
   function drawWords() {
     const fs = Math.max(13, R * 0.13);
     const away = Math.max(0, 1 - Math.abs(S.pan) / (W * 0.12)); // 划走到一半时，雾里的字已经淡没了，只剩雾
-    if (away <= 0.01) return;
+    if (away <= 0.01) return false;
+    let inked = false;
     ctx.globalAlpha = away;
     for (const w of S.words) {
       if (w.alpha <= 0.01) continue;
+      inked = true;
       const x = CX + S.pan + w.x * R, y = CY + w.y * R;
       ctx.save();
       if (w.phase === "settle" && w.dot > 0.6) {
@@ -336,10 +341,16 @@ void main(){
       ctx.restore();
     }
     ctx.globalAlpha = 1;
+    return inked;
   }
 
   function frame(ms) {
     if (!S.running) return;
+    // 沉睡时雾流得很慢，每秒画 30 次肉眼看不出差别，GPU 省一半（手机不发热，就不会降频卡顿）；
+    // 醒着、在划、有字在落时照常每帧画
+    const busy = S.mode !== "sleep" || S.pan !== S.drawnPan || S.words.some((w) => w.phase !== "memory" && w.phase !== "flow");
+    if (!busy && ms - last < 30) return void requestAnimationFrame(frame);
+    S.drawnPan = S.pan;
     const t = ms / 1000, dt = Math.min(0.05, (ms - last) / 1000);
     last = ms;
     const talking = S.mode === "listening" || S.mode === "speaking";
@@ -379,9 +390,9 @@ void main(){
     S.splash *= Math.pow(0.04, dt);
     updateWords(dt);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    if (S.inked) ctx.clearRect(0, 0, W, H); // 字那一层是全屏高清画布：上一帧没字就不用擦
     drawFluid(t);
-    drawWords();
+    S.inked = drawWords();
     requestAnimationFrame(frame);
   }
 

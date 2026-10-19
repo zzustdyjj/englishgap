@@ -444,7 +444,7 @@ async function load() {
 }
 
 // ---------- 动画：只在看得见时渲染 ----------
-let running = !embedded, last = performance.now();
+let running = !embedded, last = performance.now(), loadTimer = 0;
 function frame(now) {
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -486,10 +486,13 @@ addEventListener("message", (e) => {
   if (e.data.type === "saturn:show") {
     for (const k of ["sat", "sab"]) if (e.data[k]) document.documentElement.style.setProperty(`--${k}`, e.data[k]);
     view.dist = baseDist() + 1.2; // 每次进来都从稍远处推近一点
-    load().catch((err) => console.warn(err));
     start();
+    // 拉最新的 GAP 等滑进来以后再做：滑动途中解析数据、重建石头会顿一下
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => load().catch((err) => console.warn(err)), 450);
   } else if (e.data.type === "saturn:hide") {
     running = false;
+    clearTimeout(loadTimer);
     closeCard();
     closeCal();
   } else if (e.data.type === "saturn:back") {
@@ -506,4 +509,6 @@ if (!embedded) {
   placeCamera();
   renderer.render(scene, camera);
   tell({ type: "saturn:ready" });
+  // 在后台先装好时就把石头排好，第一次划进来就是满的
+  setTimeout(() => load().then(() => !running && renderer.render(scene, camera)).catch((err) => console.warn(err)), 800);
 }

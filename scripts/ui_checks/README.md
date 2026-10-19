@@ -32,6 +32,7 @@ python -m uvicorn app.main:app --port 8001
 | `rapid_back_and_drawer_intent.py` | 卡片快速返回 / 首帧取消 / 退场重开、抽屉拖动与取消不误触、17 天历史分页重绘不误开对话；失败返回非零退出码 |
 | `interruptible_transitions.py` | 栏内按钮/空白/历史条目左划收起、长历史上下滚动、0/20/50ms 连续点按、动画中返回与取消、卡片和土星退出时点按、列表按住刷新、历史/精听请求乱序与菜单取消；支持真机 CDP |
 | `history_cascade.py` | 历史列表高度过渡、条目错落淡入、收起中反向展开、动画中点开、相同数据刷新不重播、减少动态效果 |
+| `settings_and_spring.py` | 设置的分组列表、主题/样子底部选择、开关、子页（改了才出现保存、没保存返回会问、右划回列表、历史版本）；导航弹簧动画落定时间、动画中按住停住、甩动拉出/收起功能栏、进出土星 |
 | `phone_probe.py` | **真机**：接上手机的 WebView 调试端口，记录一次右划过程中的 pointer 事件（看手势被谁收走） |
 | `phone_swipe.py` | **真机**：用 `adb shell input swipe` 在手机上真实地划，截图看结果 |
 

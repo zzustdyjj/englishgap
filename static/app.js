@@ -99,12 +99,17 @@ const showTab = (name) => showPage(name === "learn" ? "chat" : name);
 
 // 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
 function setTopbar() {
-  $("#top-title").textContent = currentPage === "chat" ? (state.title || "今天") : PAGES[currentPage]?.title || "Iris";
+  const sub = currentPage === "settings" && setUI.view; // 设置的子页：左上角变成返回，标题是子页名
+  $("#top-title").textContent = sub ? SETTINGS_VIEWS[sub] : currentPage === "chat" ? (state.title || "今天") : PAGES[currentPage]?.title || "Iris";
+  $("#menu-btn").textContent = sub ? "‹" : "☰";
+  $("#menu-btn").setAttribute("aria-label", sub ? "返回设置" : "菜单");
+  $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
+  if (sub) actions.push(settingsTopAction());
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
-  $("#top-actions").replaceChildren(...actions);
+  $("#top-actions").replaceChildren(...actions.filter(Boolean));
 }
 
 const isWide = () => matchMedia("(min-width: 900px)").matches;
@@ -119,7 +124,7 @@ function toggleDrawer() {
 function closeDrawerOnNarrow() {
   if (!isWide()) document.body.classList.remove("drawer-open");
 }
-$("#menu-btn").addEventListener("click", toggleDrawer);
+$("#menu-btn").addEventListener("click", () => (currentPage === "settings" && setUI.view ? settingsBack() : toggleDrawer()));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
@@ -1254,9 +1259,10 @@ function applyCaptions() {
 // 三处是同一片雾里的三个位置。只有一个数 nav.x：首页前景的横向位移（px）。0 = 首页，-屏宽 = 土星，+抽屉宽 = 功能。
 // 手指按住拖，前景跟手；雾固定在屏幕上，只挪三成（视差）；往土星那边雾慢慢沉进深空。松手过了一半就过去，不到就弹回。
 // 点按与滑动尾随 click 的识别统一在 interaction.js；新输入不等待动画。
-const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true };
+const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true, spring: null, anims: [], settled: [] };
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const drawerW = () => $("#drawer").offsetWidth || 272;
+let drawerWidth = 0; // 每帧都读 offsetWidth 会逼浏览器排版，记下来，窗口变了再量
+const drawerW = () => drawerWidth || (drawerWidth = $("#drawer").offsetWidth || 272);
 function navTarget() {
   const b = document.body.classList;
   if (b.contains("saturn-open")) return -innerWidth;
@@ -1265,56 +1271,118 @@ function navTarget() {
 }
 const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer"),
   backdrop: $("#drawer-backdrop"), main: $("#main") };
+// 某个位置 x 时每个图层该是什么样。只有 transform / opacity：合成器直接挪图层，不用重新排版
+function navStyles(x) {
+  const W = innerWidth, dw = drawerW();
+  const hx = Math.min(0, x); // 只有去土星时首页才跟着走；拉功能栏时首页不动，功能栏盖上来
+  const move = (px) => (px ? `translate3d(${px}px,0,0)` : "");
+  return [
+    [navEls.home, { transform: move(hx) }],
+    [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
+    [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
+    [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
+    [navEls.saturn, { transform: `translate3d(${W + x}px,0,0)` }],
+    [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
+    [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
+  ];
+}
+// 不是图层位移的那部分：雾的视差、土星开始画、雾停不停
+function navSide(x) {
+  const W = innerWidth, dw = drawerW();
+  Iris.pan(Math.min(0, x) * 0.3);
+  if (x < 0) saturnShow();
+  // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
+  const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag && !nav.spring);
+  if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); }
+}
 function navApply() {
-  const x = nav.x, W = innerWidth, dw = drawerW();
+  const x = nav.x;
   if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
     for (const el of [navEls.home, navEls.stage, navEls.saturn, navEls.drawer]) el.style.transform = "";
     navEls.veil.style.opacity = 0;
     Iris.pan(0);
     return;
   }
-  // 只写 transform / opacity：合成器直接挪图层，不用重新排版
-  const hx = Math.min(0, x); // 只有去土星时首页才跟着走；拉功能栏时首页不动，功能栏盖上来
-  navEls.home.style.transform = hx ? `translate3d(${hx}px,0,0)` : "";
-  navEls.main.style.transform = hx && currentPage !== "home" ? `translate3d(${hx}px,0,0)` : ""; // 页面上往左拖进土星：页面也跟着走
-  navEls.stage.style.transform = hx ? `translate3d(${-hx}px,0,0)` : ""; // 雾不跟着前景走，在里面自己挪三成
+  for (const [el, css] of navStyles(x)) Object.assign(el.style, css);
   navEls.backdrop.style.display = x > 0 ? "block" : "";
-  navEls.backdrop.style.opacity = x > 0 ? Math.min(1, x / dw).toFixed(3) : "";
-  navEls.saturn.style.transform = `translate3d(${W + x}px,0,0)`;
-  navEls.drawer.style.transform = `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)`;
-  navEls.veil.style.opacity = (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3);
-  Iris.pan(hx * 0.3);
-  if (x < 0) saturnShow();
-  // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
-  const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag);
-  if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); } // 只在变化时切（show 会重排画布）
+  navSide(x);
 }
-function navAnimate() {
-  if (nav.raf) return;
-  let last = performance.now();
+// 松手后的动画：临界阻尼弹簧。接着手指甩出去的速度走，约 0.35 秒落位，不回弹（和 iOS 的页面切换一个手感）。
+// 位置是时间的公式，所以整段可以提前算好交给合成器（Web Animations）去播：JS 忙的时候（流式回答、加载数据）也不掉帧。
+// 中途再按下、或者目标变了，就按公式算出此刻的位置和速度，从那儿接着来。
+const SPRING_W = reduceMotion ? 40 : (2 * Math.PI) / 0.4;
+function springAt(s, t) {
+  const a = s.from - s.to, b = s.v + SPRING_W * a, e = Math.exp(-SPRING_W * t);
+  const x = s.to + (a + b * t) * e;
+  return { x: Math.min(s.hi, Math.max(s.lo, x)), v: (b - SPRING_W * (a + b * t)) * e };
+}
+function navStop() { // 停在此刻的位置（按下去、换目标时）
+  const s = nav.spring;
+  if (!s) return 0;
+  const { x, v } = springAt(s, (performance.now() - s.t0) / 1000);
+  nav.spring = null;
+  cancelAnimationFrame(nav.raf);
+  nav.raf = 0;
+  nav.x = x;
+  navApply(); // 先把此刻的位置写进内联样式，再撤掉动画，中间不会闪
+  for (const a of nav.anims) a.cancel();
+  nav.anims = [];
+  return v;
+}
+function navAnimate(v0 = 0) {
+  v0 += navStop();
+  const from = nav.x, to = nav.target;
+  const s = { from, to, v: v0, lo: Math.min(from, to), hi: Math.max(from, to), t0: performance.now() };
+  let T = 0; // 什么时候算落定：离终点不到半个像素、也几乎不动了
+  while (T < 1.2) { T += 1 / 120; const p = springAt(s, T); if (Math.abs(p.x - to) < 0.5 && Math.abs(p.v) < 30) break; }
+  nav.spring = s;
+  if (!isWide()) {
+    const frames = new Map();
+    for (let i = 0, n = Math.ceil(T * 60); i <= n; i++) // 每 1/60 秒一个关键帧，中间合成器自己插值（120Hz 也顺）
+      for (const [el, css] of navStyles(springAt(s, (T * i) / n).x)) {
+        if (!frames.has(el)) frames.set(el, []);
+        frames.get(el).push(Object.fromEntries(Object.entries(css).map(([k, val]) => [k, val || (k === "opacity" ? "0" : "none")])));
+      }
+    navEls.backdrop.style.display = Math.max(from, to) > 0 ? "block" : "";
+    nav.anims = [...frames].filter(([, f]) => f.some((k, i) => i && JSON.stringify(k) !== JSON.stringify(f[0])))
+      .map(([el, f]) => el.animate(f, { duration: T * 1000, easing: "linear", fill: "forwards" }));
+  }
   const step = (now) => {
-    nav.raf = 0;
-    if (nav.drag) return;
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    nav.x += (nav.target - nav.x) * (1 - Math.exp(-dt * (reduceMotion ? 60 : 7))); // 平滑地追过去：起步快、落地柔
-    if (Math.abs(nav.target - nav.x) < 0.5) nav.x = nav.target;
-    navApply();
-    if (nav.x !== nav.target) nav.raf = requestAnimationFrame(step);
-    else if (nav.x >= 0) saturnHide(); // 回到首页或抽屉：土星停下不画
+    if (nav.spring !== s) return;
+    const t = (now - s.t0) / 1000;
+    if (t >= T) return navSettle(s);
+    nav.x = springAt(s, t).x;
+    navSide(nav.x); // 图层交给动画，这里只管雾和土星
+    nav.raf = requestAnimationFrame(step);
   };
   nav.raf = requestAnimationFrame(step);
 }
-function navGo() {
+function navSettle(s) {
+  nav.spring = null;
+  nav.raf = 0;
+  nav.x = s.to;
+  navApply();
+  for (const a of nav.anims) a.cancel();
+  nav.anims = [];
+  if (nav.x >= 0) saturnHide(); // 回到首页或抽屉：土星停下不画
+  for (const fn of nav.settled.splice(0)) fn();
+}
+// 等这次滑动落定再做（拉数据、重绘列表）：动画中途插进来的活会让它顿一下
+function afterNav(fn) {
+  if (nav.spring || nav.drag) nav.settled.push(fn);
+  else fn();
+}
+function navGo(v = 0) {
   if (nav.drag) return;
   nav.target = navTarget();
-  if (nav.target !== nav.x) navAnimate();
+  if (nav.spring ? nav.spring.to !== nav.target : nav.target !== nav.x) navAnimate(v);
 }
-new MutationObserver(() => { navGo(); if (!nav.raf && !nav.drag) navApply(); })
+new MutationObserver(() => { navGo(); if (!nav.spring && !nav.drag) navApply(); })
   .observe(document.body, { attributes: true, attributeFilter: ["class"] });
-addEventListener("resize", () => { nav.x = nav.target = navTarget(); navApply(); });
+addEventListener("resize", () => { navStop(); drawerWidth = 0; nav.x = nav.target = navTarget(); navApply(); });
 
 function dragStart(from, x, y, axis = null, pointerId = null) {
+  navStop(); // 动画中按下：停在手指底下，接着跟手
   nav.edgeBackAt = 0;
   nav.drag = { pointerId, from, x0: x, y0: y, base: nav.x, axis, vx: 0, lx: x, lt: performance.now() };
 }
@@ -1352,7 +1420,7 @@ function dragEnd() {
   b.toggle("saturn-open", dest === "saturn");
   b.toggle("drawer-open", dest === "drawer");
   $("#saturn-layer").setAttribute("aria-hidden", String(dest !== "saturn"));
-  navGo();
+  navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
 $("#home").addEventListener("pointerdown", (e) => {
   if (currentPage !== "home" || e.target.closest(".home-controls, .sheet")) return;
@@ -1391,14 +1459,19 @@ function saturnShowMsg() {
   const cs = getComputedStyle(document.documentElement);
   return { type: "saturn:show", sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
 }
+function saturnMount() {
+  if (saturnFrame) return;
+  saturnFrame = h("iframe", { src: "/static/saturn.html", title: "GAP 库：土星" });
+  $("#saturn-layer").append(saturnFrame);
+}
 function saturnShow() {
   if (saturnShown) return;
   saturnShown = true;
-  if (!saturnFrame) {
-    saturnFrame = h("iframe", { src: "/static/saturn.html", title: "GAP 库：土星" });
-    $("#saturn-layer").append(saturnFrame);
-  } else saturnTell(saturnShowMsg());
+  if (!saturnFrame) saturnMount();
+  else saturnTell(saturnShowMsg());
 }
+// 打开 App 稍等一会儿、手机闲下来时，先把土星（three.js）在后台装好：第一次划过去不用现场加载，不会顿
+setTimeout(() => (window.requestIdleCallback || ((f) => setTimeout(f, 0)))(saturnMount, { timeout: 4000 }), 2500);
 function saturnHide() {
   if (!saturnShown) return;
   saturnShown = false;
@@ -1457,7 +1530,7 @@ const SATURN_FROM = (page) => page !== "settings";
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open")
+  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || (currentPage === "settings" && setUI.view)
       || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
@@ -1562,12 +1635,18 @@ function toggleDrawerHistory(open = !drawerHist.open) {
 }
 $("#nav-history").addEventListener("click", () => toggleDrawerHistory());
 // 每次拉出功能栏：列表刷新一下（今天的主题、新的一天）
-new MutationObserver(() => document.body.classList.contains("drawer-open") && loadDrawerHistory())
-  .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+// 只在“刚拉开”那一下刷新，并且等滑动落定：动画中途拉数据、重绘会顿一下
+let drawerWasOpen = false;
+new MutationObserver(() => {
+  const open = document.body.classList.contains("drawer-open");
+  if (open && !drawerWasOpen) afterNav(loadDrawerHistory);
+  drawerWasOpen = open;
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 renderDrawerHistory();
 
 // 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
 function pageBack() {
+  if (currentPage === "settings" && setUI.view) { settingsBack(); return true; }
   if (currentPage === "materials" && typeof mat !== "undefined") {
     if (mat.current != null) { mat.current = null; loadMaterials(); return true; }
     if ($("#mat-form").children.length) { $("#mat-form").replaceChildren(); return true; }
@@ -3233,101 +3312,252 @@ async function openDay(convId) {
       ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
 }
 
-// ---------- 设置：长期记忆、字幕、账号 ----------
+// ---------- 设置：一条一条的分组列表（大厂 App 那样）；复杂的（账号、人设、关于我）点进去编辑 ----------
 
 const VERSION_SOURCES = { user: "我改的", ai: "Iris 整理时更新", restore: "退回" };
+const SETTINGS_VIEWS = { account: "账号", agent: "人设与教学原则", profile: "关于我" };
+// view：现在看的是哪个子页（null = 列表）；drafts：没保存的修改，离开子页也先留着，回来接着改
+const setUI = { view: null, mem: null, edge: null, drafts: {}, epoch: 0 };
+const MEM_FIELDS = { agent: ["agent"], profile: ["profile_user", "profile_ai"] };
+
+const chevron = () => h("span", { class: "set-chev", "aria-hidden": "true" });
+// 一行：左边名字（下面可带一行小字），右边是当前值 / 开关 / 箭头
+function setRow({ label, sub, value, onclick, control, danger }) {
+  return h("button", { type: "button", class: `set-row${danger ? " danger" : ""}`, onclick, role: control ? "switch" : null,
+    "aria-checked": control ? String(control.on) : null },
+    h("span", { class: "set-text" }, h("span", { class: "set-label" }, label), sub && h("span", { class: "set-sub" }, sub)),
+    value != null && h("span", { class: "set-value" }, value),
+    control ? h("span", { class: "set-switch", "aria-hidden": "true" }) : !danger && chevron());
+}
+const setGroup = (title, ...rows) => h("section", { class: "set-group" }, title && h("h4", {}, title), h("div", { class: "set-card" }, ...rows));
+// 开关：点了马上变样子，再去真正改设置；改失败就弹回来
+function setSwitch(label, sub, on, apply) {
+  const row = setRow({ label, sub, control: { on }, onclick: async () => {
+    const next = row.getAttribute("aria-checked") !== "true";
+    row.setAttribute("aria-checked", String(next));
+    haptic("tick");
+    if ((await apply(next)) === false) row.setAttribute("aria-checked", String(!next));
+  } });
+  return row;
+}
 
 async function loadSettings() {
-  const mem = await api("/api/memory").catch((err) => toast(err.message, 4000));
-  if (!mem) return;
-  const agent = h("textarea", { class: "mem-input", rows: "14", "aria-label": "Iris 的人设和教学原则" }, mem.agent);
-  const mine = h("textarea", { class: "mem-input", rows: "4", "aria-label": "关于我（我写的）",
-    placeholder: "比如：目标是明年出国交流；别纠正我的口音，除非影响理解" }, mem.profile_user);
-  const seen = h("textarea", { class: "mem-input", rows: "6", "aria-label": "关于我（Iris 观察到的）" }, mem.profile_ai);
-  const versions = h("div");
-  const save = (key, el, msg) => async () => {
-    try {
-      await api(`/api/memory/${key}`, jsonBody("PUT", { content: el.value }));
-      toast(msg);
-    } catch (err) {
-      toast(err.message, 4000);
-    }
-  };
-  const captions = h("input", { type: "checkbox", id: "captions-default", checked: state.captions ? "" : null,
-    onchange: (e) => {
-      state.captions = e.target.checked;
-      try { localStorage.setItem("captions", state.captions ? "1" : "0"); } catch {}
-    } });
-  const edge = nativeEdgeSupported ? await irisPlugin().edge().catch(() => null) : null;
-  const edgeToggle = edge && h("input", {type:"checkbox", checked:edge.enabled ? "" : null, onchange:async e => {
-    await irisPlugin().edge({enabled:e.target.checked}).catch(err => toast(err.message,4000));
-    if(e.target.checked && !(await irisPlugin().overlay()).granted)await irisPlugin().requestOverlay();
-  }});
-  $("#settings").replaceChildren(
-    h("h3", {}, "Iris 的人设和教学原则"),
-    h("p", { class: "muted" }, "相当于 agent.md：每次对话 Iris 都会完整读到。改完点保存，下一句起生效。"),
-    agent,
-    h("div", { class: "actions" },
-      h("button", { class: "primary", onclick: save("agent", agent, "已保存") }, "保存"),
-      h("button", { onclick: () => { agent.value = mem.agent_default; toast("已换成默认内容，点保存才生效"); } }, "恢复默认"),
-      h("button", { onclick: () => showVersions("agent", versions) }, "历史版本")),
-    h("h3", {}, "关于我（我写的）"),
-    h("p", { class: "muted" }, "Iris 每次都会读到；整理时 AI 不会改动这部分。"),
-    mine,
-    h("div", { class: "actions" }, h("button", { class: "primary", onclick: save("profile_user", mine, "已保存") }, "保存")),
-    h("h3", {}, "关于我（Iris 观察到的）"),
-    h("p", { class: "muted" }, "每次结束、整理完自动更新，约 500 字。写得不对可以直接改。保留最近 30 版，可以退回。"),
-    seen,
-    h("div", { class: "actions" },
-      h("button", { class: "primary", onclick: save("profile_ai", seen, "已保存") }, "保存"),
-      h("button", { onclick: () => showVersions("profile_ai", versions) }, "历史版本")),
-    versions,
-    h("h3", {}, "外观"),
-    h("div", { class: "theme-pick", role: "group", "aria-label": "主题" }, ...THEMES.map(([key, name]) =>
-      h("button", { type: "button", "aria-pressed": String(themeChoice() === key),
-        onclick: (e) => {
-          setTheme(key);
-          e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
-        } }, name))),
-    h("p", { class: "muted" }, "Iris 的意识流也有深浅两套颜色，跟着这里变。"),
-    h("h3", {}, "Iris 醒来的样子"),
-    h("div", { class: "theme-pick", role: "group", "aria-label": "Iris 醒来的样子" }, ...IRIS_STYLES.map(([key, name]) =>
-      h("button", { type: "button", "aria-pressed": String(irisStyle() === key),
-        onclick: (e) => {
-          try { localStorage.setItem("irisStyle", key); } catch {}
-          Iris.setStyle(key);
-          e.currentTarget.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
-        } }, name))),
-    h("p", { class: "muted" }, "雾中的光：雾不收拢，雾的深处亮起一盏光，跟着对话明暗、靠近、打旋。凝成一团：雾聚成一个球。"),
-    h("h3", {}, "语音"),
-    h("label", { class: "check", for: "captions-default" }, captions, " 显示字幕和回答卡片（Iris 说的话）。关掉时语音对话只听不看，练听力"),
-    ...(edge ? [h("h3", {}, "边缘条"),h("label", {class:"check"},edgeToggle," 回到桌面或其他软件时保留边缘条"),
-      h("p", {class:"muted"},"向内滑动：截图问或直接聊天。待命时不收音；截图成功后自动开麦。")] : []),
-    ...(state.status.auth ? [h("h3", {}, "账号"), h("div", { class: "actions" },
-      state.status.username && h("span", {}, state.status.username),
-      h("button", { onclick: () => logout(false) }, "退出登录"),
-      !state.status.accounts && h("button", { class: "btn-danger", onclick: () => logout(true) }, "退出所有设备"))] : []),
-    h("p", { id: "app-version", class: "muted app-version" }, "Saturn English"));
+  const epoch = ++setUI.epoch;
+  setUI.view = null;
+  const [mem, edge] = await Promise.all([api("/api/memory").catch((err) => (toast(err.message, 4000), null)),
+    nativeEdgeSupported ? irisPlugin().edge().catch(() => null) : null]);
+  if (!mem || epoch !== setUI.epoch || currentPage !== "settings") return;
+  Object.assign(setUI, { mem, edge });
+  renderSettings();
   // 安卓 App 里：显示装的是哪个版本
-  irisPlugin()?.appInfo?.().then((r) => r?.version && ($("#app-version").textContent = `Saturn English ${r.version}`)).catch(() => {});
+  if (!appVersion) irisPlugin()?.appInfo?.().then((r) => {
+    if (r?.version) { appVersion = r.version; $("#app-version") && ($("#app-version").textContent = appVersionText()); }
+  }).catch(() => {});
 }
 
-async function showVersions(key, box) {
+function renderSettings(dir = 0) {
+  const view = setUI.view;
+  const box = $("#settings");
+  box.replaceChildren(view ? renderSettingsSub(view) : renderSettingsList());
+  setTopbar();
+  if (dir) { // 进子页：从右边推进来；退回：列表从左边回来（Material 的“同轴切换”）
+    window.scrollTo(0, 0);
+    if (!reduceMotion) box.firstChild.animate([{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
+      { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+}
+
+function renderSettingsList() {
+  const st = state.status, edge = setUI.edge;
+  const name = st.username || "";
+  return h("div", { class: "set-list" },
+    st.auth && h("div", { class: "set-card set-account" }, setRow({
+      label: h("span", { class: "set-who" }, h("span", { class: "set-avatar", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
+        h("span", {}, name || "已登录")),
+      onclick: () => openSettingsView("account") })),
+    setGroup("Iris",
+      setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
+      setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
+    setGroup("通话",
+      setSwitch("显示字幕和回答卡片", "关掉时只听不看，练听力", state.captions, (on) => {
+        state.captions = on;
+        try { localStorage.setItem("captions", on ? "1" : "0"); } catch {}
+      }),
+      edge && setSwitch("边缘条", "回到桌面时留在屏幕右边，向内滑可截图问", edge.enabled, async (on) => {
+        try {
+          await irisPlugin().edge({ enabled: on });
+          if (on && !(await irisPlugin().overlay()).granted) await irisPlugin().requestOverlay();
+          setUI.edge = { ...setUI.edge, enabled: on };
+        } catch (err) { toast(err.message, 4000); return false; }
+      })),
+    setGroup("外观",
+      setRow({ label: "主题", value: THEMES.find(([k]) => k === themeChoice())?.[1], onclick: pickTheme }),
+      setRow({ label: "Iris 醒来的样子", value: IRIS_STYLES.find(([k]) => k === irisStyle())?.[1], onclick: pickIrisStyle })),
+    h("p", { id: "app-version", class: "muted app-version" }, appVersionText()));
+}
+let appVersion = "";
+const appVersionText = () => `Saturn English${appVersion ? ` ${appVersion}` : ""}`;
+
+// 底部弹出的单选：打勾的是现在用的，点一下就换、收起
+function pickFrom(title, options, current, apply) {
+  showSheet(h("h3", { class: "sheet-title" }, title), h("div", { class: "set-card" }, ...options.map(([key, name, sub]) =>
+    h("button", { type: "button", class: "set-row", "aria-pressed": String(key === current), onclick: () => {
+      haptic("tick");
+      apply(key);
+      closeSheet();
+      if (currentPage === "settings" && !setUI.view) renderSettings();
+    } }, h("span", { class: "set-text" }, h("span", { class: "set-label" }, name), sub && h("span", { class: "set-sub" }, sub)),
+      h("span", { class: "set-check", "aria-hidden": "true" })))));
+}
+const pickTheme = () => pickFrom("主题", THEMES, themeChoice(), setTheme);
+const pickIrisStyle = () => pickFrom("Iris 醒来的样子", IRIS_STYLE_INFO, irisStyle(), (key) => {
+  try { localStorage.setItem("irisStyle", key); } catch {}
+  Iris.setStyle(key);
+});
+const IRIS_STYLE_INFO = [["lamp", "雾中的光", "雾不收拢，深处亮起一盏光，跟着对话明暗、靠近"], ["ball", "凝成一团", "雾聚成一个球"]];
+
+function openSettingsView(view) {
+  setUI.view = view;
+  renderSettings(1);
+}
+// 退回列表。有没保存的修改先问一句
+async function settingsBack() {
+  const view = setUI.view;
+  if (!view) return false;
+  const dirty = (MEM_FIELDS[view] || []).filter((k) => k in setUI.drafts);
+  if (dirty.length) {
+    const act = await chooseDialog("修改还没保存", [{ label: "保存", value: "save", class: "primary" },
+      { label: "不保存", value: "drop", class: "btn-danger" }, { label: "继续编辑", value: null }]);
+    if (!act || setUI.view !== view) return true;
+    if (act === "save" && !(await saveMemory(view))) return true;
+    for (const k of dirty) delete setUI.drafts[k];
+  }
+  setUI.view = null;
+  renderSettings(-1);
+  return true;
+}
+
+function renderSettingsSub(view) {
+  if (view === "account") return renderAccountView();
+  const mem = setUI.mem;
+  const field = (key, { label, hint, rows, placeholder }) => {
+    const ta = h("textarea", { class: "set-input", rows: String(rows), "aria-label": label, placeholder },
+      setUI.drafts[key] ?? mem[key] ?? "");
+    ta.addEventListener("input", () => {
+      if (ta.value === (mem[key] ?? "")) delete setUI.drafts[key]; else setUI.drafts[key] = ta.value;
+      setTopbar();
+    });
+    return h("section", { class: "set-group" }, label && h("h4", {}, label), ta, hint && h("p", { class: "set-hint" }, hint));
+  };
+  if (view === "agent") return h("div", { class: "set-sub-page" },
+    field("agent", { rows: 16, hint: "相当于 agent.md：每次对话 Iris 都会完整读到。保存后下一句起生效。" }),
+    h("div", { class: "set-card" },
+      setRow({ label: "历史版本", onclick: () => showMemVersions("agent") }),
+      setRow({ label: "恢复默认", sub: "换成最初的内容，保存后才生效", onclick: () => {
+        const ta = $("#settings textarea");
+        ta.value = mem.agent_default;
+        ta.dispatchEvent(new Event("input"));
+        toast("已换成默认内容，点保存才生效");
+      } })));
+  return h("div", { class: "set-sub-page" },
+    field("profile_user", { label: "我写的", rows: 5, placeholder: "比如：目标是明年出国交流；别纠正我的口音，除非影响理解",
+      hint: "Iris 每次都会读到；整理时不会改动这部分。" }),
+    field("profile_ai", { label: "Iris 观察到的", rows: 9,
+      hint: "每次结束、整理完自动更新，约 500 字。写得不对可以直接改。" }),
+    h("div", { class: "set-card" }, setRow({ label: "历史版本", sub: "Iris 观察到的，保留最近 30 版", onclick: () => showMemVersions("profile_ai") })));
+}
+
+function renderAccountView() {
+  const st = state.status, name = st.username || "";
+  return h("div", { class: "set-sub-page" },
+    h("div", { class: "set-profile" }, h("span", { class: "set-avatar big", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
+      h("b", {}, name || "已登录")),
+    h("div", { class: "set-card" },
+      setRow({ label: "退出登录", danger: true, onclick: () => logout(false) }),
+      !st.accounts && setRow({ label: "退出所有设备", sub: "所有手机、电脑上的登录都会失效", danger: true, onclick: () => logout(true) })));
+}
+
+// 子页右上角的“保存”：只有改过才出现
+function settingsTopAction() {
+  const view = setUI.view;
+  if (!(MEM_FIELDS[view] || []).some((k) => k in setUI.drafts)) return null;
+  return h("button", { class: "ghost top-btn top-save", onclick: () => saveMemory(view) }, "保存");
+}
+async function saveMemory(view) {
+  try {
+    for (const k of MEM_FIELDS[view].filter((key) => key in setUI.drafts)) {
+      const r = await api(`/api/memory/${k}`, jsonBody("PUT", { content: setUI.drafts[k] }));
+      setUI.mem[k] = r.content;
+      delete setUI.drafts[k];
+    }
+    haptic("tick");
+    toast("已保存");
+    setTopbar();
+    return true;
+  } catch (err) {
+    toast(err.message, 4000);
+    return false;
+  }
+}
+
+async function showMemVersions(key) {
   const list = await api(`/api/memory/${key}/versions`).catch((err) => toast(err.message, 4000));
   if (!list) return;
-  box.replaceChildren(h("div", { class: "card versions" },
-    h("b", {}, key === "agent" ? "人设的历史版本" : "画像的历史版本"),
-    ...list.map((v) => h("details", {},
+  showSheet(h("h3", { class: "sheet-title" }, key === "agent" ? "人设的历史版本" : "Iris 观察到的 · 历史版本"),
+    !list.length && h("p", { class: "muted" }, "还没有历史版本"),
+    ...list.map((v) => h("details", { class: "set-version" },
       h("summary", {}, `${v.created_at.slice(0, 16).replace("T", " ")} · ${VERSION_SOURCES[v.source] || v.source}`),
       h("pre", { class: "ver-text" }, v.content || "（空）"),
-      h("button", { onclick: async () => {
-        await api(`/api/memory/versions/${v.id}/restore`, { method: "POST" }).catch((err) => toast(err.message, 4000));
+      h("button", { type: "button", onclick: async () => {
+        const r = await api(`/api/memory/versions/${v.id}/restore`, { method: "POST" }).catch((err) => toast(err.message, 4000));
+        if (!r) return;
+        setUI.mem[r.key] = r.content;
+        delete setUI.drafts[r.key];
+        closeSheet();
         toast("已退回到这一版");
-        loadSettings();
-      } }, "退回到这一版"))),
-    !list.length && h("div", { class: "muted" }, "还没有历史版本"),
-    h("button", { class: "ghost", onclick: () => box.replaceChildren() }, "收起")));
+        if (currentPage === "settings" && setUI.view) renderSettings();
+      } }, "退回到这一版"))));
 }
+
+// 子页上从左往右划：跟着手指往右退，过了三分之一（或甩一下）就回到列表（和系统的返回手势一个意思）
+const setSwipe = { id: null };
+$("#main").addEventListener("pointerdown", (e) => {
+  if (currentPage !== "settings" || !setUI.view || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input")) return;
+  Object.assign(setSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
+}, true);
+addEventListener("pointermove", (e) => {
+  const s = setSwipe;
+  if (s.id !== e.pointerId) return;
+  const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+  if (!s.axis) {
+    if (Math.hypot(dx, dy) < 10) return;
+    s.axis = dx > Math.abs(dy) ? "x" : "y";
+    if (s.axis === "y") return void (s.id = null);
+  }
+  const now = performance.now();
+  s.v = (Math.max(0, dx) - s.dx) / Math.max(8, now - s.t);
+  s.dx = Math.max(0, dx); s.t = now;
+  const page = $("#settings").firstChild;
+  page.style.transform = `translateX(${s.dx}px)`;
+  page.style.opacity = String(1 - Math.min(0.6, s.dx / innerWidth));
+});
+const endSetSwipe = async (e) => {
+  const s = setSwipe;
+  if (s.id !== e.pointerId) return;
+  s.id = null;
+  if (s.axis !== "x") return;
+  window.TapControl?.claim(e.pointerId);
+  const page = $("#settings").firstChild;
+  const go = e.type === "pointerup" && (s.dx > innerWidth / 3 || s.v > 0.5);
+  const back = () => page.animate([{ transform: page.style.transform, opacity: page.style.opacity }, { transform: "none", opacity: 1 }],
+    { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" }).finished.then(() => { page.style.transform = page.style.opacity = ""; });
+  if (!go) return back();
+  const view = setUI.view;
+  await settingsBack();
+  if (setUI.view === view) back(); // 选了“继续编辑”
+};
+addEventListener("pointerup", endSetSwipe);
+addEventListener("pointercancel", endSetSwipe);
 
 // ---------- 启动 ----------
 
