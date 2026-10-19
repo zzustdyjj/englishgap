@@ -32,6 +32,7 @@ public class MainActivity extends BridgeActivity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         setBarStyle(true);
+        preferHighRefreshRate();
         WebView webView = getBridge().getWebView();
         getBridge().addWebViewListener(new WebViewListener(){
             @Override public void onPageStarted(WebView view){IrisPlugin.resetConversation(MainActivity.this);}
@@ -78,6 +79,25 @@ public class MainActivity extends BridgeActivity {
         ShareInbox.accept(this, intent);
     }
 
+    /**
+     * 屏幕支持 90/120Hz 时向系统要最高的那档（分辨率不变）。不要的话很多手机（比如 OPPO）给普通 App 只开 60Hz，
+     * 手指在屏幕上时才临时提到 90Hz：按返回、点按钮触发的动画都只有 60 帧，和 iPhone 比就是“不够顺”。
+     * 系统仍可以在省电模式、发热时自己降下来。
+     */
+    void preferHighRefreshRate() {
+        if (android.os.Build.VERSION.SDK_INT < 23) return;
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode cur = display.getMode(), best = cur;
+        for (android.view.Display.Mode m : display.getSupportedModes()) {
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                    && m.getRefreshRate() > best.getRefreshRate() + 0.5f) best = m;
+        }
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (lp.preferredDisplayModeId == best.getModeId()) return;
+        lp.preferredDisplayModeId = best.getModeId();
+        getWindow().setAttributes(lp);
+    }
+
     /** 深色主题：状态栏图标用白色；浅色主题：用黑色。 */
     void setBarStyle(boolean dark) {
         runOnUiThread(() -> {
@@ -107,6 +127,7 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         visible = true;
         super.onResume();
+        preferHighRefreshRate(); // 有的系统切回来会把刷新率重置
         BubbleManager.hide();
         EdgeService.ensure(this);
     }
