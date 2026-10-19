@@ -2021,6 +2021,7 @@ async function homeSend() {
   const refs = hc.refs.splice(0), spoken = hc.dictated;
   hc.dictated = false;
   $("#hc-input").value = "";
+  renderRefs();
   autoGrow();
   closeComposer();
   if (!refs.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 贴的是视频链接：精听
