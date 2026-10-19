@@ -17,7 +17,7 @@ Plan / execution ledger:
 - [x] Enforce request/stream/file ownership and propagate context into every worker.
 - [x] Add simple login/register/recover UI, recovery-code handoff and logout cleanup.
 - [x] Run focused multi-account/security/migration checks and existing regressions.
-- [ ] Review, deploy with an additional stopped-service backup, verify retained data and live isolation.
+- [x] Review, deploy with an additional stopped-service backup, verify retained data and live isolation.
 
 Baseline backup: /opt/englishgap/backups/before-accounts-20261019-120917
 Inventory: 378 messages, 50 gaps, 50 units, 50 encounters, 4 materials, 382 uploaded files.
@@ -31,3 +31,12 @@ real Edge mobile browser register/recover/logout flow passed; accounts_client.cj
 edge_voice.cjs passed. Backup CLI validated against all fixture accounts.
 Independent review found stale-tab writes and unscoped listening progress; both reproduced,
 fixed and verified RED/GREEN. Reviewer found no remaining material blocker.
+
+Deployment: 6afd7ed, server restarted successfully 2026-10-19 12:23:21 CST.
+Stopped-service snapshot: /opt/englishgap/backups/accounts-20261019-122243-984985.
+Post-deploy comparison: every original table row unchanged; 382 upload SHA256 hashes identical.
+Public HTTPS acceptance: secure HttpOnly cookies, self-registration, isolated conversation/memory/file
+access, pre-dispatch stale-account rejection, and logout passed. Two acceptance accounts removed.
+Server backup.sh now invokes backup_accounts.py for registry + all stores/files; original wrapper saved.
+first001 activation secret handed off privately via ignored local output; not included in repository.
+APK remains 1.0.5; remote web update is sufficient. No real model calls made by live acceptance.
