@@ -37,7 +37,8 @@ const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
 
 // ---------- 场景 ----------
 const canvas = $("#scene");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+// 不开多重采样抗锯齿：光丝、光点本来就是柔的，看不出差别；开着的话手机没被触摸时（GPU 降频）只能画到 30 帧
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5)); // 手机上 1.5 倍已经很清楚，省一截 GPU
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
