@@ -2508,7 +2508,7 @@ const CATEGORIES = ["单词", "表达", "语法", "发音", "听力", "语用"];
 const LABELS = ["不懂", "说不出", "说错", "不地道", "分不清"];
 const gapState = { all: [], open: new Set(), category: "", sheet: null, pending: null };
 // 和土星环上一样的颜色：一眼对上是哪一类
-const CAT_COLORS = { 单词: "#ffb27a", 表达: "#ff8a6a", 语法: "#ec6f93", 发音: "#c98bd8", 听力: "#8fb7e8", 语用: "#9fd3b8" };
+const CAT_COLORS = { 单词: "#f6c77a", 表达: "#f0955a", 语法: "#e0607a", 发音: "#b65cc0", 听力: "#6f86e6", 语用: "#3fbfb2" }; // 和土星环一致（取自土星壁纸的环）
 
 const unitLabel = (u) => (u.sense ? `${u.display}（${u.sense}）` : u.display);
 

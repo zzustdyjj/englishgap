@@ -5,7 +5,7 @@ import * as THREE from "/static/vendor/three.module.min.js";
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const CATEGORIES = [ // 土星环从内到外：每个类别一道环带
-  ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["发音", "#c98bd8"], ["听力", "#8fb7e8"], ["语用", "#9fd3b8"],
+  ["单词", "#f6c77a"], ["表达", "#f0955a"], ["语法", "#e0607a"], ["发音", "#b65cc0"], ["听力", "#6f86e6"], ["语用", "#3fbfb2"],
 ];
 const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
 
