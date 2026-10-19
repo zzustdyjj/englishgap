@@ -824,3 +824,38 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .set-version summary { cursor: pointer; font-size: 15px; }
 .set-version .ver-text { max-height: 40vh; overflow: auto; white-space: pre-wrap; font: 13px/1.6 system-ui, sans-serif; color: var(--iris-muted); }
 .set-version button { margin-top: 6px; }
+
+/* GAP 卡片：⋯ 菜单是一条一条的；每张卡底下一个主要动作 */
+.unit-tools { border-top: 0; margin: 10px 0 4px; padding-top: 0; }
+.unit-tools .set-card { margin-bottom: 4px; }
+.sheet-actions { margin-top: 14px; }
+.sheet-actions .primary { flex: 1; min-height: 44px; }
+.sheet-actions .ghost { flex: none; }
+.cat-pill.muted-pill { opacity: .75; border-style: dashed; }
+.cat-pill.muted-pill.on { opacity: 1; border-style: solid; }
+/* 历史：往天的对话（顶栏就是日期） */
+.day-note { margin: 0 0 12px; font-size: 12.5px; text-align: center; letter-spacing: .06em; }
+/* 资料：新建资料是单独一层 */
+#mat-form-view .mat-new { margin-top: 4px; }
+
+/* 长按气泡：按住时轻轻缩一下；菜单上方引用这句话 */
+.vs-line.you, .vs-reply { -webkit-touch-callout: none; transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.vs-line.you.pressing, .vs-reply.pressing { transform: scale(.97); }
+.bubble-quote { margin: 0 4px 14px; padding-left: 12px; border-left: 2px solid var(--accent-line); color: var(--iris-muted);
+  font-size: 14px; line-height: 1.55; }
+/* 没回上来：气泡里直接重试 */
+.vs-retry { display: flex; align-items: center; gap: 12px; width: 100%; padding: 2px 0; border: 0; border-radius: 0;
+  background: none; color: var(--iris-muted); font-size: 14.5px; text-align: left; }
+.vs-retry b { margin-left: auto; color: var(--iris-c2); font-weight: 600; }
+
+/* 加载占位：几条灰色的行，轻轻呼吸 */
+.skel { height: 54px; margin-bottom: 8px; border-radius: 16px; background: color-mix(in srgb, var(--iris-fg) 6%, transparent);
+  animation: skel 1.2s ease-in-out infinite alternate; }
+@keyframes skel { from { opacity: .45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+/* 统一：选中的分段、提示条都用珊瑚色的浅底描边（不再是实心红块、黄条）；遮罩跟主题走 */
+.mat-tabs button.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--iris-fg); font-weight: 600; }
+.notice { background: var(--accent-soft); color: var(--iris-fg); border: 1px solid var(--accent-line); border-radius: 14px; padding: 10px 12px; }
+.sheet-scrim { background: var(--scrim); }
+.bubble-quote { margin-right: 36px; }

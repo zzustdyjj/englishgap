@@ -134,7 +134,7 @@ with sync_playwright() as pw:
         ?new Promise(resolve=>setTimeout(()=>resolve({title:path.endsWith('1')?'旧对话':'新对话',messages:[]}),path.endsWith('1')?180:20))
         :saved(path,...args);
       try{showPage('history');await Promise.all([openDay(99001),openDay(99002)]);
-        return document.querySelector('#day-view b')?.textContent==='新对话';}
+        return document.querySelector('#top-title')?.textContent==='新对话';}
       finally{api=saved;}
     }""")
     check('连续点两天，较慢的旧请求不会覆盖新选择',result)

@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 
 source = (Path(__file__).resolve().parents[2]/'static/app.js').read_text(encoding='utf-8')
 helper = source[source.index('function h('):source.index('async function api(')]
-settings = source[source.index('const VERSION_SOURCES'):source.index('// 子页上从左往右划')]
+settings = source[source.index('const VERSION_SOURCES'):source.index('// ===== 页面里的下一层')]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='msedge')
     page = browser.new_page()
@@ -19,6 +19,7 @@ with sync_playwright() as pw:
         const irisPlugin = () => ({edge:async()=>({enabled:true}),appInfo:async()=>({version:'1.0.5'})});
         const logout = value => { window.logoutClicked = value; };
         const setTopbar = () => {}, haptic = () => {}, toast = () => {};
+        const withSkeleton = (box, rows, loading) => loading;
     '''+helper+settings)
     page.evaluate('loadSettings()')
     page.get_by_text('first001',exact=True).wait_for()

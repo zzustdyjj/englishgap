@@ -7,10 +7,13 @@
   <meta name="referrer" content="no-referrer">
   <title>Saturn English · 账户</title>
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
   <link rel="stylesheet" href="/static/style.css">
   <style>
     .login { min-height:100dvh; height:auto; padding:32px 20px; overflow:auto }
     .login-card { width:min(100%,380px); margin:auto }
+    #account-form, #recovery-result { width:100% }
+    .login-card .muted { font-style:normal; font-family:inherit; font-size:15px } /* 中文不用斜体 */
     .account-fields { display:grid; gap:12px; width:100%; text-align:left }
     .account-fields label { display:grid; gap:6px; font-size:14px }
     .account-fields input { width:100%; box-sizing:border-box }

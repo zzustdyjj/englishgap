@@ -1,7 +1,31 @@
 // 学习资料：用户提供课程文稿、字幕或录音 → AI 备课 → 看视频时围绕资料提问。
 // 依赖 app.js 里的 h / $ / api / jsonBody / toast / encodeWav / showTab / openConversation / openGapFromRecord。
 
-const mat = { current: null, scrollTo: null, pollTimer: null, method: "text" };
+const mat = { current: null, title: "", formOpen: false, scrollTo: null, pollTimer: null, method: "text" };
+
+// 资料页里的下一层：资料详情、新建资料（顶栏变返回、标题换成这一层，见 app.js 的 subLevel）
+function materialSubLevel() {
+  if (mat.current != null) return { title: mat.title || "资料", back: closeMaterial };
+  if (mat.formOpen) return { title: "新建资料", back: closeMaterialForm };
+  return null;
+}
+function closeMaterial() {
+  mat.current = null;
+  loadMaterials();
+  setTopbar();
+  subSlide($("#mat-list-view"), -1);
+  return true;
+}
+async function closeMaterialForm() {
+  const typed = [...$("#mat-form").querySelectorAll("input, textarea")].some((el) => el.type === "file" ? el.files.length : el.value.trim());
+  if (typed && !(await chooseDialog("放弃这份资料？填的内容不会保存", [{ label: "放弃", value: true, class: "btn-danger" }, { label: "继续填写", value: null }]))) return false;
+  mat.formOpen = false;
+  $("#mat-form").replaceChildren();
+  loadMaterials();
+  setTopbar();
+  subSlide($("#mat-list-view"), -1);
+  return true;
+}
 const MAT_STATUS = { transcribing: "转写中", preparing: "AI 备课中", ready: "已备好", failed: "出错了" };
 const MAT_KIND = { text: "粘贴文字", subtitle: "字幕/文本文件", pdf: "PDF", word: "Word", image: "图片", audio: "音频/录屏" };
 const MAX_IMAGES = 20;
@@ -20,15 +44,17 @@ async function loadMaterials() {
   clearTimeout(mat.pollTimer);
   if (mat.current != null) return renderMaterialDetail();
   $("#mat-detail-view").classList.add("hidden");
-  $("#mat-list-view").classList.remove("hidden");
-  const list = await api("/api/materials");
+  $("#mat-form-view").classList.toggle("hidden", !mat.formOpen);
+  $("#mat-list-view").classList.toggle("hidden", mat.formOpen);
+  if (mat.formOpen) return;
+  const list = await withSkeleton($("#mat-list"), 4, api("/api/materials"));
   $("#mat-list").replaceChildren(...list.map((m) =>
     h("li", { onclick: () => openMaterial(m.id) },
-      h("div", {}, `📚 ${m.title}`),
+      h("div", {}, m.title),
       h("div", { class: "sub" },
         [m.source_note, MAT_KIND[m.kind], m.gap_count ? `${m.gap_count} 个 GAP` : null, m.created_at.slice(0, 10)].filter(Boolean).join(" · "),
         m.status !== "ready" ? h("span", { class: `badge ${m.status === "failed" ? "" : "badge-wait"}` }, describeMaterialStatus(m)) : null))));
-  if (!list.length && !$("#mat-form").children.length) {
+  if (!list.length) {
     $("#mat-list").append(h("div", { class: "empty" }, "还没有资料。点「＋ 新建资料」，把一期课程的文稿或字幕交给 AI 备课。"));
   }
   if (list.some((m) => m.status === "transcribing" || m.status === "preparing")) {
@@ -37,7 +63,9 @@ async function loadMaterials() {
 }
 
 function openMaterial(id, seg = null) {
+  mat.entering = mat.current !== id;
   mat.current = id;
+  mat.title = "";
   mat.scrollTo = seg;
   if (currentPage !== "materials") showPage("materials");
   else loadMaterials();
@@ -46,8 +74,11 @@ function openMaterial(id, seg = null) {
 // ---------- 新建 ----------
 
 $("#mat-new-btn").addEventListener("click", () => {
-  if ($("#mat-form").children.length) return $("#mat-form").replaceChildren();
+  mat.formOpen = true;
   renderMaterialForm();
+  loadMaterials();
+  setTopbar();
+  subSlide($("#mat-form-view"), 1);
 });
 
 function renderMaterialForm() {
@@ -115,6 +146,7 @@ function renderMaterialForm() {
         }
         res = await api("/api/materials", { method: "POST", body: form });
       }
+      mat.formOpen = false;
       $("#mat-form").replaceChildren();
       openMaterial(res.id);
     } catch (err) {
@@ -126,7 +158,7 @@ function renderMaterialForm() {
 
   $("#mat-form").replaceChildren(h("div", { class: "card mat-new" },
     title, source, link, tabs, body,
-    h("div", { class: "actions" }, submit, h("button", { onclick: () => $("#mat-form").replaceChildren() }, "取消"))));
+    h("div", { class: "actions" }, submit, h("button", { onclick: () => closeMaterialForm() }, "取消"))));
 }
 
 // 照片先缩小到长边 2000 像素以内再上传：省流量，抄文字也够清楚
@@ -189,8 +221,11 @@ async function renderMaterialDetail() {
   }
   if (mat.current !== id) return;
   $("#mat-list-view").classList.add("hidden");
+  $("#mat-form-view").classList.add("hidden");
   const view = $("#mat-detail-view");
   view.classList.remove("hidden");
+  if (mat.title !== m.title) { mat.title = m.title; setTopbar(); }
+  if (mat.entering) { mat.entering = false; subSlide(view, 1); }
 
   const ready = m.status === "ready";
   const processing = m.status === "transcribing" || m.status === "preparing";
@@ -198,16 +233,13 @@ async function renderMaterialDetail() {
   const sec = (title, ...children) => h("div", { class: "mat-section" }, h("h3", {}, title), ...children);
 
   view.replaceChildren(...[
-    h("div", { class: "toolbar" },
-      h("button", { class: "ghost", onclick: () => { mat.current = null; loadMaterials(); } }, "‹ 返回"),
-      h("span", { class: "title" }, `📚 ${m.title}`)),
     h("div", { class: "muted" }, [m.source_note, MAT_KIND[m.kind], `${m.segments.length} 段`].filter(Boolean).join(" · ")),
     !ready ? h("div", { class: "notice" },
       processing ? `${describeMaterialStatus(m)}…文字资料现在就能用，备课笔记稍后补上；音频、图片要等识别完` : `出错了：${m.error || "未知原因"}`,
       m.status === "failed" ? h("button", { onclick: () => retryMaterial(m.id) }, "重试") : null) : null,
     h("div", { class: "actions" },
-      h("button", { class: "primary", disabled: m.status === "failed" ? "" : null, onclick: () => startMaterialChat(m.id, "discuss", m.title) }, "💬 陪我聊"),
-      h("button", { disabled: m.status === "failed" ? "" : null, onclick: () => startMaterialChat(m.id, "ask", m.title) }, "❓ 我来问"),
+      h("button", { class: "primary", disabled: m.status === "failed" ? "" : null, onclick: () => startMaterialChat(m.id, "discuss", m.title) }, "陪我聊"),
+      h("button", { disabled: m.status === "failed" ? "" : null, onclick: () => startMaterialChat(m.id, "ask", m.title) }, "我来问"),
       m.link ? h("button", { onclick: () => window.open(m.link, "_blank") }, "回原视频重看 ↗") : null,
       h("button", { class: "btn-bad", onclick: () => deleteMaterial(m) }, "删除")),
     h("p", { class: "muted" }, "「陪我聊」：AI 读过这份资料，先开个头，围绕它用英语和你聊。"
@@ -215,7 +247,7 @@ async function renderMaterialDetail() {
       + "都是语音对话，随时可以切回打字；在别的对话里，也可以点 ＋ 或「📄 资料」附上这份资料。"),
     m.conversations.length ? sec(`之前的提问（${m.conversations.length}）`,
       ...m.conversations.map((c) => h("button", { class: "ghost small-link", onclick: () => openConversationFromGap(c.id) },
-        `💬 ${c.created_at.slice(0, 16).replace("T", " ")} 的提问 ›`))) : null,
+        `${c.created_at.slice(0, 16).replace("T", " ")} 的提问 ›`))) : null,
     m.gaps.length ? sec(`从这份资料记下的 GAP（${m.gaps.length}）`,
       ...m.gaps.map((g) => h("button", { class: "record-item", onclick: () => openGapFromRecord({ unit: g.unit.display, gap_id: g.id }) },
         `${g.unit.display}（${g.gap_type}）`))) : null,
@@ -258,9 +290,9 @@ async function retryMaterial(id) {
 
 async function deleteMaterial(m) {
   const audio = m.kind === "audio" ? "原音频和从中截下的原声片段会一起删除；" : "";
-  if (!confirm(`删除资料「${m.title}」？\n${audio}用它记下的 GAP 和对话都会保留（只留文字），不再关联这份资料。`)) return;
+  if (!(await chooseDialog(`删除资料「${m.title}」？\n\n${audio}用它记下的 GAP 和对话都会保留（只留文字），不再关联这份资料。`,
+    [{ label: "删除", value: true, class: "btn-danger" }, { label: "取消", value: null }]))) return;
   await api(`/api/materials/${m.id}`, { method: "DELETE" });
-  mat.current = null;
   toast("已删除");
-  loadMaterials();
+  closeMaterial();
 }
