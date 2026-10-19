@@ -142,6 +142,10 @@ haze.renderOrder = -1; // 先画辉光，星球化开的边缘融进光里
 scene.add(haze);
 
 // ---------- 环：一个 GAP 一块石头 ----------
+// 星球和环都是半透明的，three.js 按“离镜头多远”排先后，而它们的中心是同一个点，顺序会随角度来回跳：
+// 环先画的话，后画的星球会把整道环盖住（近处那段也像跑到了星球后面）。固定先画星球、再画环，
+// 环自己和星球比深度：近的一侧挡在星球前面，远的一侧被星球挡住
+const RING_ORDER = 1;
 const ringGroup = new THREE.Group();
 ringGroup.rotation.set(0.22, 0, -0.12);
 scene.add(ringGroup);
@@ -182,6 +186,7 @@ function buildRing(gaps) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     dust = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf2d6bd, size: 0.008, transparent: true, opacity: 0.5, depthWrite: false }));
+    dust.renderOrder = RING_ORDER;
     spinGroup.add(dust);
   }
 }
@@ -295,6 +300,7 @@ function buildNearRing() {
       at.psize.setX(i, 0.003 + Math.random() ** 4 * 0.016);
       at.palpha.setX(i, 0.2 + Math.random() ** 2 * 0.8);
     }
+    streaks.renderOrder = sparks.renderOrder = RING_ORDER;
     spinGroup.add(streaks, sparks);
     return { cat: b.cat, streaks, sparks, fade: 1 };
   });
@@ -304,6 +310,7 @@ function buildGlowDots() {
   if (near.glow) { spinGroup.remove(near.glow); near.glow.geometry.dispose(); }
   near.glow = pointCloud(Math.max(1, rockData.length), !lightTheme());
   near.glow.geometry.setDrawRange(0, rockData.length);
+  near.glow.renderOrder = RING_ORDER + 1;
   spinGroup.add(near.glow);
 }
 
