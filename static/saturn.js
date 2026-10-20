@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-hair1";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -185,7 +185,7 @@ function buildRing(gaps) {
   rockData.forEach((r, i) => rocks.setColorAt(i, rockColor(r, c)));
   spinGroup.add(rocks);
   buildGlowDots();
-  artDots = art.setDots(rockData.length);
+  art.setGaps(rockData); // 近景里每个 GAP 是一颗彩色碎石，跟着环转
   if (!dust) { // 环上的细尘，让它远看也像一道环
     const n = 3000, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
@@ -722,24 +722,7 @@ async function load() {
 let running = !embedded, last = performance.now(), loadTimer = 0;
 // 近景的“画”（见 saturn-art.js）：镜头飞近到后半程，慢慢盖过 3D 的场景；完全盖住以后就不画 3D 了
 const art = createNearArt(renderer);
-art.setColors(CATEGORIES.map(([, c]) => c));
-let artDots = null, artFade = 0;
-const artPos = {}, artColor = new THREE.Color();
-function updateArtDots() {
-  if (!artDots) return;
-  const W = innerWidth;
-  rockData.forEach((r, i) => {
-    art.toScreen(r.artU, r.artA - near.spin, artPos);
-    r.sx = artPos.x; r.sy = artPos.y; r.sHidden = artPos.hidden;
-    artDots.position.setXYZ(i, artPos.x, -artPos.y, 0);
-    artColor.set(r.color).multiplyScalar(1.1);
-    artDots.pcolor.setXYZ(i, artColor.r, artColor.g, artColor.b);
-    // 和壁纸里的细粒一样大：2 像素上下，近的一侧略大、远的一侧略小
-    artDots.psize.setX(i, (1.9 + 0.5 * r.stab) * r.vary * (0.85 + 0.3 * artPos.depth) * ((focusCat || focusConv != null) && lit(r) ? 1.25 : 1));
-    artDots.palpha.setX(i, artPos.hidden || artPos.x < -4 || artPos.x > W + 4 ? 0 : 0.08 + 0.92 * r.fade);
-  });
-  for (const k of ["position", "pcolor", "psize", "palpha"]) artDots[k].needsUpdate = true;
-}
+let artFade = 0;
 function frame(now) {
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -802,7 +785,6 @@ function frame(now) {
   artFade = Math.min(1, Math.max(0, (near.m - 0.55) / 0.45));
   if (artFade < 1) renderer.render(scene, camera);
   if (artFade > 0) {
-    updateArtDots();
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
     art.render({ time: t, spin: near.spin, fade: artFade, focus, light: false });
   }

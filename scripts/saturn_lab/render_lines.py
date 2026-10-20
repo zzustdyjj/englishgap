@@ -60,6 +60,13 @@ field=ndimage.gaussian_filter(field,1.6)
 U=ndimage.map_coordinates(field,[(Y*W+pad)/4,(X*W+pad)/4],order=3,mode="nearest").astype(np.float32)
 presence=smooth(-.012,.006,U)*(1-smooth(1.45,1.9,U))
 np.save(work/"U.npy",U)  # 本地分析用（不进 App）
+# 石头走的路：每一圈（u 从 -0.1 到 1.5，每 0.025 一圈）沿着同一套引导曲线，上半段（星球后面）+ 下半段（星球前面），
+# 各 256 个点，单位屏幕宽、y 向下。手机上石头沿这些路移动，所以和细线一起转
+PATH_U=np.arange(-.1,1.5001,.025)
+tt=np.linspace(0,1,256); ww=np.stack([(1-tt)**3,3*(1-tt)**2*tt,3*(1-tt)*tt*tt,tt**3],1)
+paths=np.stack([np.concatenate([ww@control(u)[:4],ww@control(u)[3:]]) for u in PATH_U]).astype(np.float32)
+paths.tofile(ROOT/"static/saturn-ring-paths.bin")
+print("paths",paths.shape)
 coef='Bezier end continuations'
 
 guy,gux=np.gradient(U)
@@ -130,38 +137,21 @@ for j,profile in enumerate(profiles):
 line_u=np.array(line_u)
 nearest=np.clip(np.searchsorted(line_u,U),1,len(line_u)-1)
 nearest=np.where(np.abs(line_u[nearest-1]-U)<np.abs(line_u[nearest]-U),nearest-1,nearest)
-lr=np.random.default_rng(91); L_freq=lr.uniform(5,14,len(line_u)); L_phase=lr.uniform(0,6.283,len(line_u)); L_thr=lr.uniform(.22,.45,len(line_u))
-dash_noise=lr.random((len(line_u),256)).astype(np.float32)
-pos=((phi+np.pi)/(2*np.pi))*L_freq[nearest]*16+L_phase[nearest]*10
-i0=np.floor(pos).astype(int)%256; fr=pos-np.floor(pos); fr=fr*fr*(3-2*fr)
-nval=dash_noise[nearest,i0]*(1-fr)+dash_noise[nearest,(i0+1)%256]*fr
-dash=smooth(L_thr[nearest]-.12,L_thr[nearest]+.12,nval)
+# 每根线一个 1..255 的编号（手机着色器里由它算出这根线的节奏、相位、门槛），公式和 saturn-art.js 一致
+lr=np.random.default_rng(91)
+line_id=lr.integers(1,256,len(line_u)).astype(np.float32)
+LID=line_id[nearest]
+def fhash(x): return np.mod(np.sin(x)*43758.5453,1.0)
+def dash_at(phi_,lid,t=0.):
+    freq=5+9*fhash(lid*12.9898); phase=fhash(lid*78.233)*6.283; thr=.22+.23*fhash(lid*37.719)
+    pos=((phi_+np.pi)/(2*np.pi))*freq*16+phase*10+t
+    i=np.floor(pos); f=pos-i; f=f*f*(3-2*f)
+    n0=fhash(lid*3.17+np.mod(i,256)*1.731); n1=fhash(lid*3.17+np.mod(i+1,256)*1.731)
+    return smooth(thr-.12,thr+.12,n0*(1-f)+n1*f)
+dash=dash_at(phi,LID)
 amount=.8*smooth(.62,.98,U)
-I*= (1-amount*(1-(.25+.75*dash))).astype(np.float32)
-C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
-main=np.exp(-.5*((U-.39)/.155)**2)
-# Broad amber body with distinct lighter and darker strata, not a single white ridge.
-strata=1-.22*np.exp(-.5*((U-.35)/.018)**2)-.28*np.exp(-.5*((U-.47)/.024)**2)
-bandlight=(.025*np.interp(U,ku,ka)+.04*main)*strata  # 线之间只留很少的底光：缝隙要暗，才通透
-# Golden core is warm cream, not a broad white stripe.
-core=main[...,None]*.12
-# 线的亮度不再封顶在本色：越亮越往白走（亮线中心近白、外面裹着本色），这是壁纸“通透”的来源
-E=I[...,None]*1.25
-base=(C*(1-core)+np.array([1.,.94,.73])*core)
-ring=base*(1-np.exp(-E))*.92+np.array([1.,.93,.78])*np.clip(E-1.0,0,None)**1.3*.22
-ring+=C*bandlight[...,None]
-ring*=strata[...,None]*(1+.22*main[...,None])
-# Recover color in the lower outer bands without lifting the black sky.
-outer_fill=1+.35*smooth(.65,1.1,U)*smooth(.9,1.9,Y)
-ring*=presence[...,None]*outer_fill[...,None]
-# 颜色略饱和一点
-lum=ring.mean(2,keepdims=True); sat=(1.35-.4*smooth(.55,.85,U))[...,None]; ring=np.clip(lum+(ring-lum)*sat,0,None)
-ring*=np.array([1.04,.98,.86])  # 偏暖：壁纸的金是琥珀色，不是米白
-# 泛光：亮的部分晕开一圈（只加亮，不抬黑）
-bright=np.clip(ring-.5,0,None)
-bloom=ndimage.gaussian_filter(bright,(6,6,0))*.45+ndimage.gaussian_filter(bright,(28,28,0))*.18
-ring=ring+bloom
-
+I_full=I.copy()
+I_base=I*(1-amount)            # 外圈会闪的那部分去掉
 # Smooth side-lit sphere: dim lower-left hemisphere with a fine illuminated rim.
 cx,cy,pr=np.load(shape / "planet_fit.npy")
 nx,ny=(X-cx)/pr,(Y-cy)/pr
@@ -187,13 +177,51 @@ cover=front*(.38+.62*smooth(.00,.18,U))*presence
 sky=np.zeros((H,W,3),np.float32)+np.array([.012,.019,.026])
 sky+=np.clip(1-Y/1.3,0,1)[...,None]*np.array([.018,.024,.030])
 # 被前面环挡住的星球换成夜空（不是纯黑），线变稀以后不会露出星球的圆边
-img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])+sky*(inside*cover)[...,None]
-img+=ring*(1-inside[...,None]*(1-front[...,None]))
-img=1-np.exp(-np.clip(img,0,None)*1.08)  # 柔和收顶：亮处不硬切成一片白
-img=img/(1-np.exp(-1.08))
-img=np.clip(img,0,1)
+
+def compose(I):
+    C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
+    main=np.exp(-.5*((U-.39)/.155)**2)
+    # Broad amber body with distinct lighter and darker strata, not a single white ridge.
+    strata=1-.22*np.exp(-.5*((U-.35)/.018)**2)-.28*np.exp(-.5*((U-.47)/.024)**2)
+    bandlight=(.025*np.interp(U,ku,ka)+.04*main)*strata  # 线之间只留很少的底光：缝隙要暗，才通透
+    # Golden core is warm cream, not a broad white stripe.
+    core=main[...,None]*.12
+    # 线的亮度不再封顶在本色：越亮越往白走（亮线中心近白、外面裹着本色），这是壁纸“通透”的来源
+    E=I[...,None]*1.25
+    base=(C*(1-core)+np.array([1.,.94,.73])*core)
+    ring=base*(1-np.exp(-E))*.92+np.array([1.,.93,.78])*np.clip(E-1.0,0,None)**1.3*.22
+    ring+=C*bandlight[...,None]
+    ring*=strata[...,None]*(1+.22*main[...,None])
+    # Recover color in the lower outer bands without lifting the black sky.
+    outer_fill=1+.35*smooth(.65,1.1,U)*smooth(.9,1.9,Y)
+    ring*=presence[...,None]*outer_fill[...,None]
+    # 颜色略饱和一点
+    lum=ring.mean(2,keepdims=True); sat=(1.35-.4*smooth(.55,.85,U))[...,None]; ring=np.clip(lum+(ring-lum)*sat,0,None)
+    ring*=np.array([1.04,.98,.86])  # 偏暖：壁纸的金是琥珀色，不是米白
+    # 泛光：亮的部分晕开一圈（只加亮，不抬黑）
+    bright=np.clip(ring-.5,0,None)
+    bloom=ndimage.gaussian_filter(bright,(6,6,0))*.45+ndimage.gaussian_filter(bright,(28,28,0))*.18
+    ring=ring+bloom
+
+    img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])+sky*(inside*cover)[...,None]
+    img+=ring*(1-inside[...,None]*(1-front[...,None]))
+    img=1-np.exp(-np.clip(img,0,None)*1.08)  # 柔和收顶：亮处不硬切成一片白
+    img=img/(1-np.exp(-1.08))
+    img=np.clip(img,0,1)
+    return img
+A0=compose(I_base)
+A1=compose(I_full)
+B=np.clip(A1-A0,0,1)  # 外圈会闪那部分线的亮度（全亮时）
+# 静态预览 = 手机上 t=0 的样子：A0 + B ×（.25 + .75 × dash）
+img=np.clip(A0+B*(.25+.75*dash)[...,None],0,1)
+Image.fromarray(np.round(A0*255).astype(np.uint8)).save(ROOT/"static/saturn-near-base.jpg",quality=96,subsampling=0)
+Image.fromarray(np.round(np.clip(B*2,0,1)*255).astype(np.uint8)).save(ROOT/"static/saturn-near-flick.jpg",quality=94,subsampling=0)
+# 数据图：R、G = 沿环角度 phi（16 位），B = 线的编号，A = 暂不用
+ph=np.clip((phi+np.pi)/(2*np.pi),0,1)*65535
+data=np.stack([ph//256,ph%256,np.where(amount>0.001,LID,0),np.full_like(ph,255)],2).astype(np.uint8)
+Image.fromarray(data,"RGBA").save(ROOT/"static/saturn-near-data.png",optimize=True)
 asset=Image.fromarray(np.round(img*255).astype(np.uint8))
-out=ROOT/"static/saturn-near.jpg"
+out=work/"saturn-near-preview.jpg"  # 静态预览（t=0）；App 用的是 base / flick / data 三张
 asset.save(out,quality=97,subsampling=0)
 asset.save(work/"after-20261020.png")
 print('lines',count,'narrow ribbons',wide_count,'lower continuation',coef,'asset bytes',out.stat().st_size)
