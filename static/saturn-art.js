@@ -11,7 +11,7 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261021-day3";
+const V = "v=20261021-flow1";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
@@ -180,9 +180,10 @@ export function createNearArt(renderer) {
     }
   });
   const scatter = (t) => 0.014 * Math.min(1, Math.max(0, (t - 0.5) / 0.4)) ** 1.5; // 离线最多多远（环坐标）
-  // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。速度近处快（前面那段、越往左下越快）、远处慢（星球后面那段约三分之一）
-  // 远处约为近处的 0.15（近处快 6–7 倍），从后面那段中途就开始加速，经右肩一路快到左下
-  const vAt = (t) => 0.15 + 0.85 * Math.min(1, Math.max(0, (t - 0.2) / 0.75)) ** 1.3;
+  // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。按离镜头远近：屏幕上方那条远处的环（t 0.08–0.3）几乎在爬，
+  // 只有前面的 0.07；绕过右肩才开始加速，越往左下越快。t < 0.08 是星球后面、屏幕外看不见的那段：让它走快些，
+  // 不然石头都慢吞吞地堆在看不见的地方，前景反而稀了
+  const vAt = (t) => Math.max(0.07 + 0.93 * Math.min(1, Math.max(0, (t - 0.25) / 0.7)) ** 1.6, 0.4 * (1 - t / 0.08));
   // 远近的大小：后面那段越靠后越小（最远约 0.35），右肩一带正常，前面那段越往左下越大
   const depthSize = (t) => t < 0.5 ? 0.35 + 0.65 * Math.min(1, Math.max(0, (t - 0.1) / 0.4)) ** 1.2 : 1 + 0.35 * Math.min(1, (t - 0.5) / 0.45);
   fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
@@ -258,7 +259,9 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
   const dustPts = cloud(dust.length);
   let gapPts = null, gaps = [];
   const pos = [0, 0], col = new THREE.Color(), white = new THREE.Color(1, 0.9, 0.72), gold = new THREE.Color(1, 0.7, 0.34);
-  const speed = (u) => 0.9 / Math.pow(0.6 + Math.max(0, u), 1.5); // 内圈快、外圈慢（只是好看，不是精确的开普勒速度）
+  // 整道环同一个角速度：不再内圈快、外圈慢——近景里外圈恰好是离镜头最近的前景，按开普勒那样会让最近的反而最慢。
+  // 同样转一圈，外圈在屏幕上的路更长，自然走得更快：近快远慢交给透视
+  const speed = () => 0.8;
   const [pcx, pcy, pr] = PLANET;
   // 逆时针：从左下方（屏幕外）出现，沿前面那段往右上，绕过右肩，沿后面那段往左，最后消失在土星后面（左上，屏幕外）。
   // s.t 是这颗石头在“时间坐标”上的位置，随转动减小；返回可见度 0–1（经过土星边缘时渐隐，不会一下没了）
