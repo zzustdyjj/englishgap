@@ -9,7 +9,7 @@ export function createNearArt(renderer) {
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const uniforms = { tex: { value: null }, res: { value: new THREE.Vector2(1, 1) }, aspect: { value: ART.aspect }, fade: { value: 0 } };
-  const tex = new THREE.TextureLoader().load("/static/saturn-near.jpg?v=20261020-lines2");
+  const tex = new THREE.TextureLoader().load("/static/saturn-near.jpg?v=20261020-lines3");
   tex.colorSpace = THREE.NoColorSpace; // 原样显示图里的颜色（着色器不做色彩空间换算）
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 4;

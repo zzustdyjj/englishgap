@@ -31,8 +31,8 @@ levels=np.array([0.,.39,1.,1.8])
 guides=np.array([
  [[-1.,.98],[.0,.62],[.62,.55],[.565,.735],[.50,.95],[-.20,1.65],[-1.,2.10]],
  [[-1.,1.05],[.2,.45],[1.22,.24],[1.02,.62],[.78,.924],[-.20,1.90],[-1.,2.50]],
- [[-1.,1.03],[.6,.39],[2.20,-.25],[1.8,.65],[1.48,1.37],[-.2,2.65],[-1.,3.30]],
- [[-1.,.70],[1.,.05],[3.4,-.80],[2.9,.75],[2.35,1.80],[-.2,3.9],[-1.,4.6]]])
+ [[-1.,.78],[.6,.05],[2.20,-.42],[1.8,.65],[1.48,1.37],[-.2,2.65],[-1.,3.30]],
+ [[-1.,.30],[1.,-.40],[3.4,-1.1],[2.9,.75],[2.35,1.80],[-.2,3.9],[-1.,4.6]]])
 control=PchipInterpolator(levels,guides,axis=0,extrapolate=True)
 uv=np.linspace(-.22,2.,180)
 t=np.linspace(0,1,250)
@@ -45,10 +45,13 @@ for u in uv:
         xy.append(path);values.append(np.full(len(path),u))
 interpolator=LinearNDInterpolator(np.concatenate(xy),np.concatenate(values),fill_value=2.)
 # Interpolate on a fine grid then reconstruct smoothly; coordinates stay resolution independent.
-fy,fx=np.mgrid[0:H:4,0:W:4].astype(np.float32)
+# Padding is essential: nearest-clamped cubic interpolation bends the last rows
+# and columns back on themselves, producing visible hooks at screen edges.
+pad=32
+fy,fx=np.mgrid[-pad:H+pad+4:4,-pad:W+pad+4:4].astype(np.float32)
 field=interpolator(fx/W,fy/W).astype(np.float32)
 field=ndimage.gaussian_filter(field,.8)
-U=ndimage.map_coordinates(field,[Y*W/4,X*W/4],order=3,mode="nearest").astype(np.float32)
+U=ndimage.map_coordinates(field,[(Y*W+pad)/4,(X*W+pad)/4],order=3,mode="nearest").astype(np.float32)
 presence=smooth(-.012,.006,U)*(1-smooth(1.45,1.9,U))
 coef='Bezier end continuations'
 
@@ -60,16 +63,18 @@ KEYS=[
  (-.02,(.50,.26,.07),.10,95),
  (.00,(.70,.39,.11),.55,135),
  (.18,(.90,.51,.15),.70,190),
- (.27,(1.,.66,.22),1.25,520),
- (.39,(1.,.83,.46),2.30,1000),
- (.50,(1.,.65,.20),1.45,620),
- (.58,(.80,.30,.10),.70,290),
- (.66,(.64,.14,.27),.60,290),
- (.78,(.42,.11,.40),.48,250),
- (.90,(.18,.20,.42),.40,220),
- (1.00,(.10,.40,.44),.55,250),
- (1.09,(.25,.29,.28),.25,100),
- (1.30,(.22,.24,.25),.10,60),
+ (.24,(.96,.69,.32),1.05,430),
+ (.32,(1.,.79,.43),1.20,650),
+ (.39,(1.,.81,.48),1.12,650),
+ (.46,(.95,.72,.36),1.22,650),
+ (.54,(.94,.66,.28),1.05,460),
+ (.62,(.83,.40,.20),.78,310),
+ (.70,(.70,.20,.32),.80,300),
+ (.82,(.50,.19,.45),.68,260),
+ (.93,(.25,.30,.49),.62,230),
+ (1.00,(.18,.49,.51),.78,250),
+ (1.09,(.35,.40,.38),.46,150),
+ (1.30,(.31,.35,.36),.25,100),
  (1.90,(.08,.12,.15),.02,35)]
 ku=np.array([k[0] for k in KEYS]);kc=np.array([k[1] for k in KEYS]);ka=np.array([k[2] for k in KEYS]);kd=np.array([k[3] for k in KEYS])
 N=120000
@@ -101,13 +106,18 @@ for j,profile in enumerate(profiles):
     modulation=ndimage.map_coordinates(noise,[(phi+np.pi)*3.5,U*28+j*3],order=3,mode="wrap")
     I+=coverage.astype(np.float32)*(.65+.35*np.clip(modulation,0,1))
 C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
-main=np.exp(-.5*((U-.39)/.095)**2)
-bandlight=.08*np.interp(U,ku,ka)+.13*main
+main=np.exp(-.5*((U-.39)/.155)**2)
+# Broad amber body with distinct lighter and darker strata, not a single white ridge.
+strata=1-.22*np.exp(-.5*((U-.35)/.018)**2)-.28*np.exp(-.5*((U-.47)/.024)**2)
+bandlight=(.08*np.interp(U,ku,ka)+.15*main)*strata
 # Golden core is warm cream, not a broad white stripe.
-core=main[...,None]*.23
-ring=(C*(1-core)+np.array([1.,.94,.73])*core)*(1-np.exp(-I[...,None]*1.3))
+core=main[...,None]*.12
+ring=(C*(1-core)+np.array([1.,.94,.73])*core)*(1-np.exp(-I[...,None]*1.05))
 ring+=C*bandlight[...,None]
-ring*=presence[...,None]
+ring*=strata[...,None]*(1+.22*main[...,None])
+# Recover color in the lower outer bands without lifting the black sky.
+outer_fill=1+.35*smooth(.65,1.1,U)*smooth(.9,1.9,Y)
+ring*=presence[...,None]*outer_fill[...,None]
 
 # Smooth side-lit sphere: dim lower-left hemisphere with a fine illuminated rim.
 cx,cy,pr=np.load(shape / "planet_fit.npy")
@@ -142,15 +152,15 @@ asset.save(out,quality=97,subsampling=0)
 asset.save(work/"after-20261020.png")
 print('lines',count,'narrow ribbons',wide_count,'lower continuation',coef,'asset bytes',out.stat().st_size)
 # Reference is read only here, for local review sheets, never for app rendering.
-if not (work/"orig.jpg").exists() or not (work/"before-20261020.png").exists():
+if not (work/"orig.jpg").exists() or not (work/"before-lines3.jpg").exists():
     print('App asset generated; local comparison inputs missing, skipping review sheets.')
     sys.exit(0)
 ref=Image.open(work/"orig.jpg").convert('RGB')
-before=Image.open(work/"before-20261020.png").convert('RGB')
+before=Image.open(work/"before-lines3.jpg").convert('RGB')
 comparison=Image.new('RGB',(W*3,H+52),'#17141a')
 for i,(im,label) in enumerate([(ref,'WALLPAPER'),(before,'BEFORE'),(asset,'AFTER')]):
     comparison.paste(im,(i*W,52));ImageDraw.Draw(comparison).text((i*W+20,16),label,fill='white')
-comparison.resize((1620,1198),Image.Resampling.LANCZOS).save(work/"compare-20261020.png")
+comparison.resize((1620,1198),Image.Resampling.LANCZOS).save(work/"compare-lines3.png")
 full=Image.new('RGB',(W*2,H));full.paste(ref,(0,0));full.paste(asset,(W,0))
 full.resize((1080,1172),Image.Resampling.LANCZOS).save(work/"cmp_full.png")
 locations=[(600,130),(570,450),(50,900),(600,1500),(70,1600)]
@@ -161,4 +171,4 @@ for x,y in locations:
     rows.append(row)
 crops=Image.new('RGB',(900,300*len(rows)))
 for j,row in enumerate(rows):crops.paste(row,(0,j*300))
-crops.save(work/"compare-crops-20261020.png")
+crops.save(work/"compare-crops-lines3.png")
