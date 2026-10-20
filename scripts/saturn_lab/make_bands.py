@@ -30,18 +30,18 @@ def noise(x, y, cells_x, cells_y, seed):
 
 def flow_coordinates(x, y):
     """Backtrace all pigment and filaments through localized elliptical vortices."""
-    qx = x + .016 * (noise(x, y, 8, 17, 41) - .5)
-    qy = y + .010 * (noise(x, y, 13, 22, 42) - .5)
-    qx += .008 * (noise(qx, qy, 23, 37, 43) - .5)
-    qy += .0045 * (noise(qx, qy, 42, 43, 44) - .5)
+    qx = x + .009 * (noise(x, y, 8, 14, 41) - .5)
+    qy = y + .008 * (noise(x, y, 9, 16, 42) - .5)
     rng = np.random.default_rng(21)
     # Coherent storms along belt interfaces, with room for quiet zones.
-    for row_id, cy in enumerate([.23, .34, .44, .60, .72, .81]):
-        count = 3 if row_id in (1, 4) else 2
+    for row_id, cy in enumerate([(90 - lat) / 180 for lat in (34, 24, 2, -29)]):
+        count = 2
         for j in range(count):
             cx = (j / count + rng.uniform(-.10, .10) + row_id * .173) % 1
-            cy1 = cy + rng.uniform(-.009, .009)
-            rx, ry = rng.uniform(.022, .043), rng.uniform(.008, .017)
+            if row_id == 2:
+                cx = (.16 + j / count) % 1
+            cy1 = cy + rng.uniform(-.003, .003)
+            rx, ry = rng.uniform(.035, .060), rng.uniform(.016, .026)
             # Retain both sides of storms crossing longitude zero.
             cols = np.flatnonzero(np.abs((x[0] - cx + .5) % 1 - .5) < rx * 2.7)
             rows = np.flatnonzero(np.abs(y[:, 0] - cy1) < ry * 2.7)
@@ -49,7 +49,7 @@ def flow_coordinates(x, y):
             dx = ((qx[sl] - cx + .5) % 1 - .5) / rx
             dy = (qy[sl] - cy1) / ry
             r2 = dx * dx + dy * dy
-            angle = rng.uniform(3.2, 6.0) * (-1 if row_id % 2 else 1) * np.exp(-r2 * .7)
+            angle = rng.uniform(2.5, 4.2) * (-1 if row_id % 2 else 1) * np.exp(-r2 * .7)
             # Fade to zero before the local patch edge, including displaced clouds.
             # Otherwise rectangular patch limits can leave tiny straight seams.
             original_r = np.hypot(((x[sl] - cx + .5) % 1 - .5) / rx, (y[sl] - cy1) / ry)
@@ -57,14 +57,13 @@ def flow_coordinates(x, y):
             c, s = np.cos(angle), np.sin(angle)
             qx[sl] += rx * (dx * c - dy * s - dx)
             qy[sl] += ry * (dx * s + dy * c - dy)
-    qy += .0016 * (noise(qx, qy, 78, 110, 46) - .5)
     return qx, qy
 
 
 BANDS = [  # latitude, pigment to its south; common to both detail levels
     (90, (.40, .50, .56)), (76, (.52, .59, .60)), (67, (.70, .71, .65)),
     (55, (.85, .81, .71)), (34, (.77, .71, .61)),
-    (18, (.90, .86, .76)), (-10, (.79, .73, .63)),
+    (24, (.90, .86, .76)), (2, (.79, .73, .63)),
     (-29, (.87, .82, .72)), (-52, (.74, .71, .64)),
     (-68, (.62, .65, .63)), (-79, (.44, .54, .59)),
 ]
@@ -76,27 +75,26 @@ def cloud_surface(width=W, height=H):
     y = (y + .5) / height
     qx, qy = flow_coordinates(x, y)
     # The same meanders shape both the belt boundaries and the interior clouds.
-    qy += .007 * np.sin(2 * np.pi * (qx * 3 + noise(qx, qy, 5, 12, 48)))
+    qy += .004 * np.sin(2 * np.pi * (qx * 3 + noise(qx, qy, 5, 12, 48)))
     col = np.zeros((height, width, 3), np.float32) + np.array(BANDS[0][1], np.float32)
     interfaces = np.zeros((height, width), np.float32)
     for lat, color in BANDS[1:]:
         edge = (90 - lat) / 180
-        blend = smooth(edge - .009, edge + .009, qy)
+        blend = smooth(edge - .014, edge + .014, qy)
         col = col * (1 - blend[..., None]) + np.array(color, np.float32) * blend[..., None]
-        interfaces = np.maximum(interfaces, np.exp(-((qy - edge) / .018) ** 2))
-    # Broad cloud patches fill the belts; fine strands only mark broken sections
-    # of their interfaces. Dense latitude noise across every belt reads as wood.
-    ribbons = noise(qx, qy, 24, 105, 51) - .5
-    cloud = noise(qx, qy, 90, 145, 53) - .5
-    patches = smooth(.35, .72, noise(qx, qy, 17, 31, 55))
-    detail_mask = .2 + .8 * interfaces * patches
-    fine = noise(qx, qy, 155, 300, 52) - .5
-    tendrils = noise(qx + .012 * ribbons, qy + .003 * cloud, 65, 210, 54) - .5
-    # Sharper billow edges and small, weak cloud grains retain close-up texture
-    # without reintroducing continuous hairline stripes over the whole sphere.
-    texture = .14 * ribbons + .10 * np.tanh(4 * cloud) + .09 * fine + detail_mask * .13 * tendrils
+        if lat in (34, 24, 2, -29):
+            interfaces = np.maximum(interfaces, np.exp(-((qy - edge) / .023) ** 2))
+    # Quiet interiors are the default, not a floor beneath an all-over detail
+    # layer. Only broken stretches of four interfaces receive visible wisps.
+    patches = smooth(.43, .72, noise(qx, qy, 7, 9, 55))
+    detail_mask = interfaces * (.18 + .82 * patches)
+    atmosphere = noise(qx, qy, 6, 14, 51) - .5
+    grain = noise(qx, qy, 170, 260, 52) - .5
+    cloud = noise(qx, qy, 28, 110, 53) - .5
+    tendrils = noise(qx + .008 * cloud, qy, 48, 230, 54) - .5
+    texture = .065 * atmosphere + .006 * grain + detail_mask * (.24 * cloud + .12 * tendrils)
     col *= (1 + texture)[..., None]
-    cream = smooth(.10, .36, cloud + .3 * tendrils) * .055 * detail_mask
+    cream = smooth(.10, .36, cloud + .3 * tendrils) * .06 * detail_mask
     col = col * (1 - cream[..., None]) + np.array([.98, .94, .83]) * cream[..., None]
 
     # Keep six readable sides, then soften corners and disturb each side.
@@ -110,10 +108,11 @@ def cloud_surface(width=W, height=H):
     cap = 1 - smooth(-.0018, .0024, distance)
     polar_x = x + .16 * np.exp(-y / .032)
     polar_y = y + .0018 * np.sin(theta * 7 + y * 160)
-    polar_cloud = noise(polar_x, polar_y, 24, 160, 61) - .5
+    polar_cloud = noise(polar_x, polar_y, 12, 48, 61) - .5
     polar_fine = noise(polar_x, polar_y, 53, 190, 62) - .5
     polar = np.zeros_like(col) + np.array([.42, .52, .57])
-    polar *= (1 + .15 * polar_cloud + .045 * polar_fine)[..., None]
+    polar_detail = np.exp(-(distance / .005) ** 2)
+    polar *= (1 + .045 * polar_cloud + .035 * polar_fine * polar_detail)[..., None]
     eye = np.exp(-(y / .008) ** 2)
     polar *= (1 - .25 * eye[..., None])
     # A pole converges to one color, not a pinwheel of longitude stripes.
