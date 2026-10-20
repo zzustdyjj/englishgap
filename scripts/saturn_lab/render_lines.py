@@ -59,6 +59,7 @@ field=interpolator(fx/W,fy/W).astype(np.float32)
 field=ndimage.gaussian_filter(field,1.6)
 U=ndimage.map_coordinates(field,[(Y*W+pad)/4,(X*W+pad)/4],order=3,mode="nearest").astype(np.float32)
 presence=smooth(-.012,.006,U)*(1-smooth(1.45,1.9,U))
+np.save(work/"U.npy",U)  # 本地分析用（不进 App）
 coef='Bezier end continuations'
 
 guy,gux=np.gradient(U)
@@ -74,11 +75,12 @@ KEYS=[
  (.39,(1.,.81,.48),1.12,650),
  (.46,(.95,.72,.36),1.22,650),
  (.54,(.94,.66,.28),1.05,460),
- (.62,(.83,.40,.20),.78,310),
- (.70,(.70,.20,.32),.80,300),
- (.82,(.50,.19,.45),.68,260),
- (.93,(.25,.30,.49),.62,230),
- (1.00,(.18,.49,.51),.78,250),
+ (.60,(.86,.44,.30),.78,310),
+ (.66,(.70,.32,.50),.80,300),  # 紫：偏灰的紫，不再是橙红
+ (.74,(.56,.30,.62),.72,280),
+ (.86,(.36,.32,.58),.66,240),
+ (.93,(.24,.46,.58),.80,240),
+ (1.00,(.26,.62,.64),1.0,260),  # 青带亮一些
  (1.09,(.35,.40,.38),.46,150),
  (1.30,(.31,.35,.36),.25,100),
  (1.90,(.08,.12,.15),.02,35)]
@@ -87,13 +89,25 @@ N=120000
 axis=np.linspace(-.2,2.1,N)
 profiles=np.zeros((3,N),np.float32)
 u=-.02;count=0;wide_count=0
+# 壁纸外圈的几道暗带（按环坐标量的）：紫色外侧、紫和青之间（最宽最暗）、青带内侧一道窄缝
+LANES=[(.738,.758,.3),(.822,.852,.06),(.968,.980,.3)]
+def lane(u):
+    f=1.
+    for a,b,k in LANES:
+        f*=1-(1-k)*smooth(a-.008,a,u)*(1-smooth(b,b+.008,u))
+    return f
+line_u=[];line_w=[]
 while u<1.9:
-    u+=rng.uniform(.35,1.65)/np.interp(u,ku,kd)
-    kind=rng.choice(3,p=[.65,.27,.08])
+    u+=rng.uniform(.35,1.65)/(np.interp(u,ku,kd)*.8)  # 整体少五分之一
+    if rng.random()>lane(u): continue  # 暗带里只留零星几根
+    outer=smooth(.62,.9,u)
+    kind=rng.choice(3,p=[.65+.25*outer,.27-.2*outer,.08-.05*outer])  # 外圈多是发丝
     # These are widths in ring coordinates, not the same pixel width everywhere.
     width=rng.uniform(.00008,.00025) if kind==0 else rng.uniform(.0003,.0010) if kind==1 else rng.uniform(.0015,.003)
     gain=np.interp(u,[0,.20,.39,.58,.90,1.3,1.9],[1.1,1.0,.9,1.3,1.9,1.5,.9])*np.interp(u,ku,ka)*rng.uniform(.35,1.)
     if kind==2: gain*=.40;wide_count+=1
+    gain*=1-.15*smooth(.62,.9,u)  # 外圈发丝略淡
+    line_u.append(u);line_w.append(width)
     lo=max(0,np.searchsorted(axis,u-3*width));hi=min(N,np.searchsorted(axis,u+3*width))
     d=(axis[lo:hi]-u)/width
     profiles[count%3,lo:hi]+=gain*np.exp(-.5*np.abs(d)**(2 if kind==0 else 4))
@@ -111,6 +125,19 @@ for j,profile in enumerate(profiles):
     noise=rng.random((32,64)).astype(np.float32)
     modulation=ndimage.map_coordinates(noise,[(phi+np.pi)*3.5,U*28+j*3],order=3,mode="wrap")
     I+=coverage.astype(np.float32)*(.65+.35*np.clip(modulation,0,1))
+# 外圈的线时隐时现（吸积盘边缘那种断续）。每根线有自己的节奏和相位；明暗跟着“沿环位置 phi”走，
+# 以后做转动时让 phi 随时间平移（内圈快、外圈慢）就能看出在转。内圈的线保持连续。
+line_u=np.array(line_u)
+nearest=np.clip(np.searchsorted(line_u,U),1,len(line_u)-1)
+nearest=np.where(np.abs(line_u[nearest-1]-U)<np.abs(line_u[nearest]-U),nearest-1,nearest)
+lr=np.random.default_rng(91); L_freq=lr.uniform(5,14,len(line_u)); L_phase=lr.uniform(0,6.283,len(line_u)); L_thr=lr.uniform(.22,.45,len(line_u))
+dash_noise=lr.random((len(line_u),256)).astype(np.float32)
+pos=((phi+np.pi)/(2*np.pi))*L_freq[nearest]*16+L_phase[nearest]*10
+i0=np.floor(pos).astype(int)%256; fr=pos-np.floor(pos); fr=fr*fr*(3-2*fr)
+nval=dash_noise[nearest,i0]*(1-fr)+dash_noise[nearest,(i0+1)%256]*fr
+dash=smooth(L_thr[nearest]-.12,L_thr[nearest]+.12,nval)
+amount=.8*smooth(.62,.98,U)
+I*= (1-amount*(1-(.25+.75*dash))).astype(np.float32)
 C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
 main=np.exp(-.5*((U-.39)/.155)**2)
 # Broad amber body with distinct lighter and darker strata, not a single white ridge.
@@ -128,7 +155,7 @@ ring*=strata[...,None]*(1+.22*main[...,None])
 outer_fill=1+.35*smooth(.65,1.1,U)*smooth(.9,1.9,Y)
 ring*=presence[...,None]*outer_fill[...,None]
 # 颜色略饱和一点
-lum=ring.mean(2,keepdims=True); ring=np.clip(lum+(ring-lum)*1.35,0,None)
+lum=ring.mean(2,keepdims=True); sat=(1.35-.4*smooth(.55,.85,U))[...,None]; ring=np.clip(lum+(ring-lum)*sat,0,None)
 ring*=np.array([1.04,.98,.86])  # 偏暖：壁纸的金是琥珀色，不是米白
 # 泛光：亮的部分晕开一圈（只加亮，不抬黑）
 bright=np.clip(ring-.5,0,None)
@@ -159,7 +186,8 @@ front=smooth(edge_y-.006,edge_y+.006,Y)
 cover=front*(.38+.62*smooth(.00,.18,U))*presence
 sky=np.zeros((H,W,3),np.float32)+np.array([.012,.019,.026])
 sky+=np.clip(1-Y/1.3,0,1)[...,None]*np.array([.018,.024,.030])
-img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])
+# 被前面环挡住的星球换成夜空（不是纯黑），线变稀以后不会露出星球的圆边
+img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])+sky*(inside*cover)[...,None]
 img+=ring*(1-inside[...,None]*(1-front[...,None]))
 img=1-np.exp(-np.clip(img,0,None)*1.08)  # 柔和收顶：亮处不硬切成一片白
 img=img/(1-np.exp(-1.08))
@@ -170,11 +198,11 @@ asset.save(out,quality=97,subsampling=0)
 asset.save(work/"after-20261020.png")
 print('lines',count,'narrow ribbons',wide_count,'lower continuation',coef,'asset bytes',out.stat().st_size)
 # Reference is read only here, for local review sheets, never for app rendering.
-if not (work/"orig.jpg").exists() or not (work/"before-glow.jpg").exists():
+if not (work/"orig.jpg").exists() or not (work/"before-hair.jpg").exists():
     print('App asset generated; local comparison inputs missing, skipping review sheets.')
     sys.exit(0)
 ref=Image.open(work/"orig.jpg").convert('RGB')
-before=Image.open(work/"before-glow.jpg").convert('RGB')
+before=Image.open(work/"before-hair.jpg").convert('RGB')
 comparison=Image.new('RGB',(W*3,H+52),'#17141a')
 for i,(im,label) in enumerate([(ref,'WALLPAPER'),(before,'BEFORE'),(asset,'AFTER')]):
     comparison.paste(im,(i*W,52));ImageDraw.Draw(comparison).text((i*W+20,16),label,fill='white')
