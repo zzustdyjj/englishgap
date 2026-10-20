@@ -108,9 +108,14 @@ while u<1.9:
     u+=rng.uniform(.35,1.65)/(np.interp(u,ku,kd)*.8)  # 整体少五分之一
     if rng.random()>lane(u): continue  # 暗带里只留零星几根
     outer=smooth(.62,.9,u)
-    kind=rng.choice(3,p=[.65+.25*outer,.27-.2*outer,.08-.05*outer])  # 外圈多是发丝
+    below=smooth(.85,.87,u)  # 紫青之间那道暗缝以下：窄丝带（比线宽）
+    if below>.5:
+        kind=rng.choice(3,p=[.25,.6,.15])
+    else:
+        kind=rng.choice(3,p=[.65+.25*outer,.27-.2*outer,.08-.05*outer])  # 暗缝以上多是发丝
     # These are widths in ring coordinates, not the same pixel width everywhere.
     width=rng.uniform(.00008,.00025) if kind==0 else rng.uniform(.0003,.0010) if kind==1 else rng.uniform(.0015,.003)
+    if below>.5 and kind>0: width=rng.uniform(.0006,.0016)  # 丝带：窄，但明显比线宽
     gain=np.interp(u,[0,.20,.39,.58,.90,1.3,1.9],[1.1,1.0,.9,1.3,1.9,1.5,.9])*np.interp(u,ku,ka)*rng.uniform(.35,1.)
     if kind==2: gain*=.40;wide_count+=1
     gain*=1-.15*smooth(.62,.9,u)  # 外圈发丝略淡
@@ -142,9 +147,15 @@ lr=np.random.default_rng(91)
 line_id=lr.integers(1,256,len(line_u)).astype(np.float32)
 LID=line_id[nearest]
 def fhash(x): return np.mod(np.sin(x)*43758.5453,1.0)
+# 沿环的“时间坐标” tau：近处（前面、下方）流得快，绕到土星后面的远处流得慢（约三分之一）。
+# v(phi)：phi 从后上方（约 -140°）经右肩（约 20°）到前下方（约 110°）递增
+PHI_GRID=np.linspace(-np.pi,np.pi,4097)
+V_PHI=.3+.7*smooth(-.6,1.2,PHI_GRID)
+TAU_GRID=np.concatenate([[0],np.cumsum((1/V_PHI[1:]+1/V_PHI[:-1])/2*np.diff(PHI_GRID))]); TAU_GRID/=TAU_GRID[-1]
+def tau_of(phi_): return np.interp(phi_,PHI_GRID,TAU_GRID)
 def dash_at(phi_,lid,t=0.):
     freq=5+9*fhash(lid*12.9898); phase=fhash(lid*78.233)*6.283; thr=.22+.23*fhash(lid*37.719)
-    pos=((phi_+np.pi)/(2*np.pi))*freq*16+phase*10+t
+    pos=tau_of(phi_)*freq*16+phase*10+t
     i=np.floor(pos); f=pos-i; f=f*f*(3-2*f)
     n0=fhash(lid*3.17+np.mod(i,256)*1.731); n1=fhash(lid*3.17+np.mod(i+1,256)*1.731)
     return smooth(thr-.12,thr+.12,n0*(1-f)+n1*f)
@@ -216,8 +227,8 @@ B=np.clip(A1-A0,0,1)  # 外圈会闪那部分线的亮度（全亮时）
 img=np.clip(A0+B*(.25+.75*dash)[...,None],0,1)
 Image.fromarray(np.round(A0*255).astype(np.uint8)).save(ROOT/"static/saturn-near-base.jpg",quality=96,subsampling=0)
 Image.fromarray(np.round(np.clip(B*2,0,1)*255).astype(np.uint8)).save(ROOT/"static/saturn-near-flick.jpg",quality=94,subsampling=0)
-# 数据图：R、G = 沿环角度 phi（16 位），B = 线的编号，A = 暂不用
-ph=np.clip((phi+np.pi)/(2*np.pi),0,1)*65535
+# 数据图：R、G = 沿环的时间坐标 tau（16 位），B = 线的编号，A = 暂不用
+ph=np.clip(tau_of(phi),0,1)*65535  # 存 tau（不是 phi）：手机上流动按它走，近快远慢
 data=np.stack([ph//256,ph%256,np.where(amount>0.001,LID,0),np.full_like(ph,255)],2).astype(np.uint8)
 Image.fromarray(data,"RGBA").save(ROOT/"static/saturn-near-data.png",optimize=True)
 asset=Image.fromarray(np.round(img*255).astype(np.uint8))

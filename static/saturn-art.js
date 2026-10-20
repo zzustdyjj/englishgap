@@ -1,7 +1,8 @@
 // 近景：星球和细线星环是离线画好的图（scripts/saturn_lab/render_lines.py），拆成三张：
 //   saturn-near-base.jpg   除外圈“会闪的线”以外的一切（星球、夜空、内圈连续的亮线）
 //   saturn-near-flick.jpg  外圈会时隐时现的那部分线（全亮时的亮度 × 2）
-//   saturn-near-data.png   每个像素：沿环角度 phi（R、G 16 位）、它属于哪根线（B，1–255；0 = 不闪）
+//   saturn-near-data.png   每个像素：沿环的时间坐标 tau（R、G 16 位，近处疏、远处密：同样的流动，近处快、远处慢）、
+//                          它属于哪根线（B，1–255；0 = 不闪）
 // 手机上每帧只算“这根线此刻在这一段亮不亮”：明暗随着环转动沿 phi 流动——内圈连续的亮线看不出在转，外圈时隐时现的线
 // 一流动就看得出（吸积盘边缘那种感觉）。公式和 render_lines.py 的 dash_at 一致，t=0 时就是离线预览的样子。
 // 石头（尘埃、GAP）沿 saturn-ring-paths.bin 里每一圈的路移动：上半段在星球后面（被挡住），下半段挡在星球前面；
@@ -9,7 +10,7 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-rot1";
+const V = "v=20261020-rot2";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
@@ -27,9 +28,9 @@ void main() {
   vec4 d = texture2D(data, st);
   float lid = floor(d.b * 255.0 + 0.5);
   if (lid > 0.5) {
-    float phi = (d.r * 255.0 * 256.0 + d.g * 255.0) / 65535.0 * 6.2831853 - 3.1415927;
+    float tau = (d.r * 255.0 * 256.0 + d.g * 255.0) / 65535.0;
     float freq = 5.0 + 9.0 * fh(lid * 12.9898), phase = fh(lid * 78.233) * 6.283, thr = 0.22 + 0.23 * fh(lid * 37.719);
-    float pos = (phi + 3.1415927) / 6.2831853 * freq * 16.0 + phase * 10.0 - flow;
+    float pos = tau * freq * 16.0 + phase * 10.0 + flow; // flow 增大：明暗段往 tau 小的方向走（前下方 → 右肩 → 后上方，逆时针）
     float i = floor(pos), f = pos - i; f = f * f * (3.0 - 2.0 * f);
     float n0 = fh(lid * 3.17 + mod(i, 256.0) * 1.731), n1 = fh(lid * 3.17 + mod(i + 1.0, 256.0) * 1.731);
     float dash = smoothstep(thr - 0.12, thr + 0.12, mix(n0, n1, f));
@@ -88,8 +89,32 @@ export function createNearArt(renderer) {
   })));
 
   // ---- 石头 ----
-  let paths = null;
-  fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => { paths = new Float32Array(b); });
+  let paths = null, tauTab = null;
+  // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。速度近处快（前面那段、越往左下越快）、远处慢（星球后面那段约三分之一）
+  const vAt = (t) => 0.3 + 0.7 * Math.min(1, Math.max(0, (t - 0.4) / 0.45)) ** 1.2;
+  fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
+    paths = new Float32Array(b);
+    tauTab = new Float32Array(PATH.nu * PATH.nt);
+    for (let iu = 0; iu < PATH.nu; iu++) {
+      let acc = 0;
+      for (let it = 0; it < PATH.nt; it++) {
+        if (it) {
+          const o = (iu * PATH.nt + it) * 2;
+          acc += Math.hypot(paths[o] - paths[o - 2], paths[o + 1] - paths[o - 1]) / vAt(it / (PATH.nt - 1));
+        }
+        tauTab[iu * PATH.nt + it] = acc;
+      }
+      for (let it = 0; it < PATH.nt; it++) tauTab[iu * PATH.nt + it] /= acc;
+    }
+  });
+  // 第 iu 圈上，时间坐标 tau（0–1）在路上的参数 t：二分查表
+  function tOfTau(iu, tau) {
+    let lo = 0, hi = PATH.nt - 1;
+    const base = iu * PATH.nt;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tauTab[base + m] < tau) lo = m; else hi = m; }
+    const a = tauTab[base + lo], b = tauTab[base + hi];
+    return (lo + (b > a ? (tau - a) / (b - a) : 0)) / (PATH.nt - 1);
+  }
   // 第 u 圈、路上 t（0–1：前一半是星球后面那段，后一半是前面那段）处在屏幕上的位置（屏幕宽为单位）
   function pathAt(u, t, out) {
     const fu = Math.min(PATH.nu - 1.001, Math.max(0, (u - PATH.u0) / PATH.du));
@@ -122,15 +147,16 @@ export function createNearArt(renderer) {
     return p;
   }
   // 尘埃：每一圈多少颗照壁纸量的（主带最密，外圈稀疏）；大小不一，屏幕越往下越大（离你越近）
-  const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.65, 567], [0.65, 0.8, 299], [0.8, 0.95, 58], [0.95, 1.2, 8]];
+  // 外圈（右下角）比实测再多一些：壁纸底部被图标挡住了，那里其实有不少
+const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.65, 567], [0.65, 0.8, 600], [0.8, 0.95, 380], [0.95, 1.25, 260]];
   const total = DUST_HIST.reduce((n, [, , c]) => n + c, 0);
-  const N_DUST = 5200; // 整条路上的数量（屏幕上看得到的约一半）
+  const N_DUST = 6200; // 整条路上的数量（屏幕上看得到的约一半）
   const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
   const dust = [];
   for (const [a, b, c] of DUST_HIST) {
     for (let i = 0; i < Math.round(N_DUST * c / total); i++) {
       const big = rnd() < 0.08;
-      dust.push({ u: a + rnd() * (b - a), t: rnd(), core: big ? 2.8 + rnd() * 2.6 : 1.2 + Math.pow(rnd(), 2) * 1.8,
+      dust.push({ u: a + rnd() * (b - a), t: rnd(), core: big ? 2.0 + rnd() * 1.8 : 0.8 + Math.pow(rnd(), 2) * 1.2,
         sprite: Math.floor(rnd() * 16), angle: rnd() * 6.283, spinA: (rnd() - 0.5) * 1.2,
         tw: rnd() < 0.45 ? 0.6 + rnd() * 2.2 : 0, ph: rnd() * 6.283, warm: rnd(), y0: 0.08 * (rnd() - 0.5) });
     }
@@ -140,15 +166,20 @@ export function createNearArt(renderer) {
   const pos = [0, 0], col = new THREE.Color(), white = new THREE.Color(1, 0.9, 0.72), gold = new THREE.Color(1, 0.7, 0.34);
   const speed = (u) => 0.9 / Math.pow(0.6 + Math.max(0, u), 1.5); // 内圈快、外圈慢（只是好看，不是精确的开普勒速度）
   const [pcx, pcy, pr] = PLANET;
+  // 逆时针：从左下方（屏幕外）出现，沿前面那段往右上，绕过右肩，沿后面那段往左，最后消失在土星后面（左上，屏幕外）。
+  // s.t 是这颗石头在“时间坐标”上的位置，随转动减小；返回可见度 0–1（经过土星边缘时渐隐，不会一下没了）
   function place(attr, i, s, W, H, spinPath) {
-    let t = (s.t + spinPath * speed(s.u)) % 1; if (t < 0) t += 1;
-    pathAt(s.u + s.y0 * 0.15, t, pos);
+    const uu = s.u + s.y0 * 0.15;
+    let tau = (s.t - spinPath * speed(s.u)) % 1; if (tau < 0) tau += 1;
+    const iu = Math.min(PATH.nu - 1, Math.max(0, Math.round((uu - PATH.u0) / PATH.du)));
+    const t = tOfTau(iu, tau);
+    pathAt(uu, t, pos);
     const x = pos[0], y = pos[1];
-    // 后半段（星球后面）经过星球的被挡住；屏幕外的不画
-    const hidden = (t < 0.5 && Math.hypot(x - pcx, y - pcy) < pr) || x < -0.02 || x > 1.02 || y * W < -10 || y * W > H + 10;
+    let vis = 1;
+    if (t < 0.5) vis = Math.min(1, Math.max(0, (Math.hypot(x - pcx, y - pcy) - pr) * W / 3)); // 后面那段：被土星挡住
     attr.position.setXYZ(i, x * W, -y * W, 0);
-    s.sx = x * W; s.sy = y * W; s.sHidden = hidden;
-    return hidden;
+    s.sx = x * W; s.sy = y * W; s.sHidden = vis < 0.5 || x < 0 || x > 1 || y * W < 0 || y * W > H;
+    return vis;
   }
   return {
     // GAP：每个一颗彩色碎石，落在自己类别那道带上（edges 里每类的范围）
@@ -169,28 +200,28 @@ export function createNearArt(renderer) {
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
       rockMat.uniforms.ratio.value = ratio; rockMat.uniforms.fade.value = fade;
       const spinPath = spin * SPIN_SCALE / 6.2831853;
-      if (paths) {
+      if (paths && tauTab) {
         const a = dustPts.geometry.attributes, dim = focus >= 0 ? 0.35 : 1;
         dust.forEach((s, i) => {
-          const hidden = place(a, i, s, W, H, spinPath);
+          const vis = place(a, i, s, W, H, spinPath);
           col.copy(white).lerp(gold, s.warm);
           a.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
           const near = 0.75 + 0.5 * Math.min(1, Math.max(0, s.sy / H)); // 越往下越近、越大
           a.psize.setX(i, s.core * near / 0.55 * 2); // 石头占点的中间一半，外面是光晕
-          a.palpha.setX(i, hidden ? 0 : dim * (s.tw ? 0.55 + 0.45 * Math.sin(time * s.tw + s.ph) : 0.9));
+          a.palpha.setX(i, vis * dim * (s.tw ? 0.55 + 0.45 * Math.sin(time * s.tw + s.ph) : 0.9));
           a.sprite.setX(i, s.sprite); a.angle.setX(i, s.angle + time * s.spinA * 0.3);
         });
         for (const k in a) a[k].needsUpdate = true;
         if (gapPts) {
           const g = gapPts.geometry.attributes;
           gaps.forEach((r, i) => {
-            const hidden = place(g, i, r.art, W, H, spinPath);
-            r.sx = r.art.sx; r.sy = r.art.sy; r.sHidden = hidden;
+            const vis = place(g, i, r.art, W, H, spinPath);
+            r.sx = r.art.sx; r.sy = r.art.sy; r.sHidden = r.art.sHidden;
             col.set(r.color);
             g.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
             const near = 0.8 + 0.4 * Math.min(1, Math.max(0, r.sy / H));
             g.psize.setX(i, (2.6 + 0.8 * r.stab) * r.vary * near * (r.fade > 0.5 && focus >= 0 ? 1.2 : 1) / 0.55 * 2);
-            g.palpha.setX(i, hidden ? 0 : 0.1 + 0.9 * r.fade);
+            g.palpha.setX(i, vis * (0.1 + 0.9 * r.fade));
             g.sprite.setX(i, r.art.sprite); g.angle.setX(i, r.art.angle + time * r.art.spinA * 0.3);
           });
           for (const k in g) g[k].needsUpdate = true;
