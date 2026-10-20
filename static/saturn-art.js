@@ -10,19 +10,28 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-rot5";
+const V = "v=20261020-rot6";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
 const RING_FRAG = `
 precision highp float;
-uniform sampler2D base, flick, data; uniform vec2 res; uniform float aspect, fade, flow;
+uniform sampler2D base, flick, data; uniform vec2 res, xfT; uniform float aspect, fade, flow; uniform vec3 xf; // xf.x 缩放、xf.z 屏幕 CSS 宽；xfT 平移（CSS 像素）
 float fh(float x) { return fract(sin(x) * 43758.5453); }
 void main() {
-  vec2 q = vec2(gl_FragCoord.x / res.x, (res.y - gl_FragCoord.y) / res.x);
+  float px = res.x / xf.z; // 每个 CSS 像素多少设备像素（xf.z 里存着屏幕 CSS 宽）
+  vec2 cssP = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / px;
+  vec2 q = (cssP - xfT) / (xf.x * xf.z);
   vec2 uv = vec2(q.x, q.y / aspect);
-  if (uv.y < 0.0 || uv.y > 1.0) { gl_FragColor = vec4(vec3(0.03, 0.04, 0.05), fade); return; }
+  // 图缩小跟着星球时，四边柔和地化开（不露出矩形的边）；落定后铺满屏幕，不做羽化
+  float feather = 1.0 - xf.x;
+  float edge = feather > 0.001 ? smoothstep(0.0, 0.12, uv.x) * smoothstep(1.0, 0.85, uv.x) * smoothstep(0.0, 0.08, uv.y) * smoothstep(1.0, 0.9, uv.y) : 1.0;
+  float a = fade * mix(1.0, edge, clamp(feather * 4.0, 0.0, 1.0));
+  if (uv.y < 0.0 || uv.y > 1.0 || uv.x < 0.0 || uv.x > 1.0) {
+    if (feather < 0.001 && uv.x >= 0.0 && uv.x <= 1.0) { gl_FragColor = vec4(vec3(0.03, 0.04, 0.05), fade); return; }
+    discard;
+  }
   vec2 st = vec2(uv.x, 1.0 - uv.y);
   vec3 col = texture2D(base, st).rgb;
   vec4 d = texture2D(data, st);
@@ -36,7 +45,7 @@ void main() {
     float dash = smoothstep(thr - 0.12, thr + 0.12, mix(n0, n1, f));
     col += texture2D(flick, st).rgb * 0.5 * (0.25 + 0.75 * dash);
   }
-  gl_FragColor = vec4(col, fade);
+  gl_FragColor = vec4(col, a);
 }`;
 
 const ROCK_VERT = `
@@ -81,6 +90,7 @@ export function createNearArt(renderer) {
     base: { value: tex("saturn-near-base.jpg") }, flick: { value: tex("saturn-near-flick.jpg") },
     data: { value: tex("saturn-near-data.png", true) },
     res: { value: new THREE.Vector2(1, 1) }, aspect: { value: ART.aspect }, fade: { value: 0 }, flow: { value: 0 },
+    xf: { value: new THREE.Vector3(1, 0, 1) }, xfT: { value: new THREE.Vector2(0, 0) },
   };
   const ringScene = new THREE.Scene(), ringCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   ringScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
@@ -142,6 +152,7 @@ export function createNearArt(renderer) {
     return out;
   }
   const rockScene = new THREE.Scene(), rockCam = new THREE.OrthographicCamera(0, 1, 0, -1, -1, 1);
+  let rockGroupXf = { s: 1, tx: 0, ty: 0 };
   const atlas = tex("saturn-rocks.png");
   const rockMat = new THREE.ShaderMaterial({
     uniforms: { atlas: { value: atlas }, ratio: { value: 1 }, fade: { value: 0 } },
@@ -189,8 +200,9 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
     const x = pos[0], y = pos[1];
     let vis = 1;
     if (t < 0.5) vis = Math.min(1, Math.max(0, (Math.hypot(x - pcx, y - pcy) - pr) * W / 3)); // 后面那段：被土星挡住
-    attr.position.setXYZ(i, x * W, -y * W, 0);
-    s.sx = x * W; s.sy = y * W; s.sHidden = vis < 0.5 || x < 0 || x > 1 || y * W < 0 || y * W > H;
+    const X = rockGroupXf.tx + rockGroupXf.s * x * W, Y = rockGroupXf.ty + rockGroupXf.s * y * W;
+    attr.position.setXYZ(i, X, -Y, 0);
+    s.sx = X; s.sy = Y; s.sHidden = vis < 0.5 || x < 0 || x > 1 || y * W < 0 || y * W > H;
     s.depth = depthSize(t);
     return vis;
   }
@@ -205,9 +217,11 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
           spinA: (Math.random() - 0.5) * 0.8, off: 0 };
       }
     },
-    render({ time, spin, fade, focus }) {
+    render({ time, spin, fade, focus, xf = { s: 1, tx: 0, ty: 0 } }) {
       const ratio = renderer.getPixelRatio(), W = innerWidth, H = innerHeight;
       ringU.res.value.set(W * ratio, H * ratio);
+      ringU.xf.value.set(xf.s, 0, W); ringU.xfT.value.set(xf.tx, xf.ty);
+      rockGroupXf = xf;
       ringU.fade.value = fade;
       ringU.flow.value = spin * SPIN_SCALE * 15; // 外圈的明暗段沿环流动
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
@@ -220,7 +234,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
           col.copy(white).lerp(gold, s.warm);
           a.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
           const near = s.depth; // 远小近大
-          a.psize.setX(i, s.core * near / 0.55 * 2); // 石头占点的中间一半，外面是光晕
+          a.psize.setX(i, s.core * near / 0.55 * 2 * Math.max(0.3, rockGroupXf.s)); // 石头占点的中间一半，外面是光晕
           a.palpha.setX(i, vis * dim * (s.tw ? 0.55 + 0.45 * Math.sin(time * s.tw + s.ph) : 0.9));
           a.sprite.setX(i, s.sprite); a.angle.setX(i, s.angle + time * s.spinA * 0.3);
         });

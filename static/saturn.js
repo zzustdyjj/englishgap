@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot5";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot6";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -134,7 +134,7 @@ function softEdge(mat, width = 0.5) {
   return mat;
 }
 const planet = new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 48),
-  softEdge(new THREE.MeshStandardMaterial({ map: stripeTexture(["#f2c99a", "#eab98a", "#f6d8b4", "#e2a77c"]), roughness: 0.9 })));
+  softEdge(new THREE.MeshStandardMaterial({ map: stripeTexture(["#f0d3a4", "#e6c08e", "#f4dfba", "#d9b07c", "#9fb0b3", "#b7c1bd"]), roughness: 0.9 }))); // 金色区带间夹着青灰色风带（和近景一致）
 scene.add(planet);
 // Write the sphere depth in the opaque pass, independently of transparent sorting.
 // The visible sphere keeps its soft edge; front ring fragments pass depth, rear ones fail.
@@ -472,6 +472,19 @@ function placeCamera() {
   const W = innerWidth, H = innerHeight;
   camera.setViewOffset(W, H, end.ox * m, (end.oy - view.lift * H * 0.18) * m, W, H);
 }
+// 近景图跟着 3D 星球走：算出星球此刻在屏幕上的圆，把图缩放、平移到图里的星球和它重合（飞近时图从星球身上“长”出来）
+const xfV = new THREE.Vector3(), XF = { s: 1, tx: 0, ty: 0 };
+function planetToArt() {
+  const W = innerWidth, H = innerHeight, f = (H / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const d = camera.position.length();
+  const r = f * PLANET_R / Math.sqrt(Math.max(1e-4, d * d - PLANET_R * PLANET_R));
+  xfV.set(0, 0, 0).project(camera);
+  const cx = (xfV.x + 1) / 2 * W, cy = (1 - xfV.y) / 2 * H;
+  XF.s = r / (ART_PLANET.r * W);
+  XF.tx = cx - XF.s * ART_PLANET.cx * W; XF.ty = cy - XF.s * ART_PLANET.cy * W;
+  if (near.m >= 1) { XF.s = 1; XF.tx = 0; XF.ty = 0; } // 落定以后严格对齐
+  return XF;
+}
 // 太阳跟着镜头走，从镜头的右上方照过来——和近景那张图一样（右上亮、左下暗），过渡时明暗面不会翻过去
 const lightDir = new THREE.Vector3();
 function placeLight() {
@@ -646,8 +659,7 @@ canvas.addEventListener("pointermove", (e) => {
     pointer.moved = true;
     // 往右横拖，而且起手在星空里（或左边那一条）：翻回 Iris；按在土星或环上：拖着转它
     const sideways = tx > 0 && Math.abs(tx) > Math.abs(ty);
-    // 近景里环铺满全屏：只有从左边那三成起手往右划才是回 Iris，其余都是转环
-    pointer.axis = embedded && sideways && (pointer.sx < EDGE() || (near.target !== 1 && !pointer.onSaturn)) ? "nav" : "rotate";
+        pointer.axis = embedded && sideways && pointer.sx < EDGE() ? "nav" : "rotate"; // 全景、近景一样：只有从左边那三成起手往右划才回 Iris
     if (pointer.axis === "nav") tell({ type: "saturn:drag-start", x: pointer.ssx, y: pointer.ssy });
   }
   if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.screenX, y: e.screenY }); // 屏幕坐标：这一层自己在跟着挪
@@ -775,7 +787,8 @@ function frame(now) {
   }
   if (near.bands) {
     // 飞近途中浮现，后半程又淡出：等近景的图（带它自己的环）淡入时，3D 这边只剩星球，两套环不会叠在一起
-    const show = Math.min(1, Math.max(0, (near.m - 0.2) / 0.25)) * (1 - Math.min(1, Math.max(0, (near.m - 0.55) / 0.2)));
+    // 3D 的环：飞近途中浮现，随后和贴着星球长出来的近景图交替（一边淡出、一边淡入）
+    const show = Math.min(1, Math.max(0, (near.m - 0.15) / 0.25)) * (1 - Math.min(1, Math.max(0, (near.m - 0.4) / 0.4)));
     for (const b of near.bands) {
       // 图例选了一类：只有那一道亮着；日历选了一天：光丝都暗下去，只剩那天的光点
       const want = focusConv != null ? 0.12 : !focusCat || focusCat === b.cat ? 1 : 0.1;
@@ -789,7 +802,7 @@ function frame(now) {
     }
   }
   if (near.glow) {
-    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8) * (1 - Math.min(1, Math.max(0, (near.m - 0.55) / 0.2)));
+    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8) * (1 - Math.min(1, Math.max(0, (near.m - 0.4) / 0.4)));
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }
@@ -816,11 +829,11 @@ function frame(now) {
   if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   placeLight();
-  artFade = Math.min(1, Math.max(0, (near.m - 0.76) / 0.24)); // 3D 的环淡出以后、星球快和图重合时淡入
+  artFade = Math.min(1, Math.max(0, (near.m - 0.35) / 0.55)); // 近景图贴着星球、从半路慢慢淡入 // 3D 的环淡出以后、星球快和图重合时淡入
   if (artFade < 1) renderer.render(scene, camera);
   if (artFade > 0) {
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
-    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: false });
+    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: false, xf: planetToArt() });
   }
   if (running) requestAnimationFrame(frame);
 }

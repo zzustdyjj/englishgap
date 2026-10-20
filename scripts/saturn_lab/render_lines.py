@@ -193,7 +193,17 @@ eq=np.exp(-(lat/.12)**2)*.035                              # 赤道带略亮
 band=1+1.7*prof+eq
 tint=np.stack([np.ones_like(prof),1+1.0*prof,1+2.2*prof],2)  # 暗带偏褐，亮区偏米白
 polar=1-.18*np.clip((np.abs(lat)-.75)/.25,0,1)               # 两极略暗、偏灰
-planet=np.clip(planet*band[...,None]*tint*polar[...,None],0,1)
+# 青灰色的风带（像木星那样一眼看得出）：几条宽窄不一的带，边缘随经度起伏，带里有细纹
+grey=np.zeros_like(lat)
+for c0,w0,k in [(-.38,.07,.85),(-.16,.035,.6),(.12,.05,.75),(.33,.03,.55),(.52,.06,.7)]:
+    edge_w=.012*(ndimage.map_coordinates(br.random((8,32)).astype(np.float32),[np.full_like(lat,3.5),(lon+np.pi)/(2*np.pi)*31],order=3,mode="wrap")-.5)
+    d=np.abs(latw+edge_w-c0)/w0
+    grey=np.maximum(grey,k*np.clip(1.25-d,0,1)**1.5)
+grey*=.85+.3*fine
+planet=planet*band[...,None]*tint*polar[...,None]
+lumP=planet.mean(2,keepdims=True)
+greyc=lumP*np.array([.78,.92,1.0])*1.02                         # 同样明暗，换成青灰
+planet=np.clip(planet*(1-.75*grey[...,None])+greyc*(.75*grey[...,None]),0,1)
 diff=np.clip(nx*.72-ny*.66,0,1)
 rim=np.exp(-np.maximum(0,1-rad)*W*pr/1.5)*smooth(.15,.85,diff)*inside
 planet+=rim[...,None]*np.array([.20,.17,.10])
