@@ -257,3 +257,6 @@ for x,y in locations:
 crops=Image.new('RGB',(900,300*len(rows)))
 for j,row in enumerate(rows):crops.paste(row,(0,j*300))
 crops.save(work/"compare-crops-lines3.png")
+
+# 细线的位置（环坐标 u）：手机上星点挂在这些线上走，远处贴着线、近处散开一点
+np.array(line_u,np.float32).tofile(ROOT/"static/saturn-ring-lines.bin")

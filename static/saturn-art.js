@@ -10,7 +10,7 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-rot2";
+const V = "v=20261020-rot3";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
@@ -89,7 +89,17 @@ export function createNearArt(renderer) {
   })));
 
   // ---- 石头 ----
-  let paths = null, tauTab = null;
+  let paths = null, tauTab = null, lineU = null;
+  // 星点挂在细线上：远处（上方、土星后面）贴着线排成一列走；越往近处（中间到下方）离线越远，散中有序
+  fetch(`/static/saturn-ring-lines.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
+    lineU = new Float32Array(b);
+    for (const d of dust) {
+      let lo = 0, hi = lineU.length - 1; // 离它原来位置最近的那根线
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (lineU[m] < d.u) lo = m; else hi = m; }
+      d.u = Math.abs(lineU[lo] - d.u) < Math.abs(lineU[hi] - d.u) ? lineU[lo] : lineU[hi];
+    }
+  });
+  const scatter = (t) => 0.014 * Math.min(1, Math.max(0, (t - 0.5) / 0.4)) ** 1.5; // 离线最多多远（环坐标）
   // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。速度近处快（前面那段、越往左下越快）、远处慢（星球后面那段约三分之一）
   const vAt = (t) => 0.3 + 0.7 * Math.min(1, Math.max(0, (t - 0.4) / 0.45)) ** 1.2;
   fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
@@ -158,7 +168,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
       const big = rnd() < 0.08;
       dust.push({ u: a + rnd() * (b - a), t: rnd(), core: big ? 2.0 + rnd() * 1.8 : 0.8 + Math.pow(rnd(), 2) * 1.2,
         sprite: Math.floor(rnd() * 16), angle: rnd() * 6.283, spinA: (rnd() - 0.5) * 1.2,
-        tw: rnd() < 0.45 ? 0.6 + rnd() * 2.2 : 0, ph: rnd() * 6.283, warm: rnd(), y0: 0.08 * (rnd() - 0.5) });
+        tw: rnd() < 0.45 ? 0.6 + rnd() * 2.2 : 0, ph: rnd() * 6.283, warm: rnd(), off: 2 * rnd() - 1 });
     }
   }
   const dustPts = cloud(dust.length);
@@ -169,11 +179,10 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
   // 逆时针：从左下方（屏幕外）出现，沿前面那段往右上，绕过右肩，沿后面那段往左，最后消失在土星后面（左上，屏幕外）。
   // s.t 是这颗石头在“时间坐标”上的位置，随转动减小；返回可见度 0–1（经过土星边缘时渐隐，不会一下没了）
   function place(attr, i, s, W, H, spinPath) {
-    const uu = s.u + s.y0 * 0.15;
     let tau = (s.t - spinPath * speed(s.u)) % 1; if (tau < 0) tau += 1;
-    const iu = Math.min(PATH.nu - 1, Math.max(0, Math.round((uu - PATH.u0) / PATH.du)));
+    const iu = Math.min(PATH.nu - 1, Math.max(0, Math.round((s.u - PATH.u0) / PATH.du)));
     const t = tOfTau(iu, tau);
-    pathAt(uu, t, pos);
+    pathAt(s.u + s.off * scatter(t), t, pos);
     const x = pos[0], y = pos[1];
     let vis = 1;
     if (t < 0.5) vis = Math.min(1, Math.max(0, (Math.hypot(x - pcx, y - pcy) - pr) * W / 3)); // 后面那段：被土星挡住
@@ -189,7 +198,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
       gapPts = cloud(list.length);
       for (const r of list) {
         r.art = r.art || { u: r.artU, t: Math.random(), sprite: Math.floor(Math.random() * 16), angle: Math.random() * 6.283,
-          spinA: (Math.random() - 0.5) * 0.8, y0: 0 };
+          spinA: (Math.random() - 0.5) * 0.8, off: 0 };
       }
     },
     render({ time, spin, fade, focus }) {
@@ -200,7 +209,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
       rockMat.uniforms.ratio.value = ratio; rockMat.uniforms.fade.value = fade;
       const spinPath = spin * SPIN_SCALE / 6.2831853;
-      if (paths && tauTab) {
+      if (paths && tauTab && lineU) {
         const a = dustPts.geometry.attributes, dim = focus >= 0 ? 0.35 : 1;
         dust.forEach((s, i) => {
           const vis = place(a, i, s, W, H, spinPath);
