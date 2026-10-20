@@ -33,8 +33,14 @@ guides=np.array([
  [[-1.,1.05],[.2,.45],[1.22,.24],[1.02,.62],[.78,.924],[-.20,1.90],[-1.,2.50]],
  [[-1.,.78],[.6,.05],[2.20,-.42],[1.8,.65],[1.48,1.37],[-.2,2.65],[-1.,3.30]],
  [[-1.,.30],[1.,-.40],[3.4,-1.1],[2.9,.75],[2.35,1.80],[-.2,3.9],[-1.,4.6]]])
+# 拐弯处两段 Bezier 在 pts[3] 相接：把 pts[2]、pts[4] 调到同一条切线上（方向取两侧平均，长度不变），
+# 否则金带、外圈在那里各折了 10° 以上，看得出一个“硬拐”
+for g in guides:
+    d1, d2 = g[3] - g[2], g[4] - g[3]
+    tdir = d1 / np.linalg.norm(d1) + d2 / np.linalg.norm(d2); tdir /= np.linalg.norm(tdir)
+    g[2] = g[3] - tdir * np.linalg.norm(d1); g[4] = g[3] + tdir * np.linalg.norm(d2)
 control=PchipInterpolator(levels,guides,axis=0,extrapolate=True)
-uv=np.linspace(-.22,2.,180)
+uv=np.linspace(-.22,2.,540)  # 曲线加密：三角网线性插值留下的小棱角更细
 t=np.linspace(0,1,250)
 weights=np.stack([(1-t)**3,3*(1-t)**2*t,3*(1-t)*t*t,t**3],1)
 xy=[];values=[]
@@ -50,7 +56,7 @@ interpolator=LinearNDInterpolator(np.concatenate(xy),np.concatenate(values),fill
 pad=32
 fy,fx=np.mgrid[-pad:H+pad+4:4,-pad:W+pad+4:4].astype(np.float32)
 field=interpolator(fx/W,fy/W).astype(np.float32)
-field=ndimage.gaussian_filter(field,.8)
+field=ndimage.gaussian_filter(field,1.6)
 U=ndimage.map_coordinates(field,[(Y*W+pad)/4,(X*W+pad)/4],order=3,mode="nearest").astype(np.float32)
 presence=smooth(-.012,.006,U)*(1-smooth(1.45,1.9,U))
 coef='Bezier end continuations'
@@ -109,15 +115,25 @@ C=np.stack([np.interp(U,ku,kc[:,ch]) for ch in range(3)],2).astype(np.float32)
 main=np.exp(-.5*((U-.39)/.155)**2)
 # Broad amber body with distinct lighter and darker strata, not a single white ridge.
 strata=1-.22*np.exp(-.5*((U-.35)/.018)**2)-.28*np.exp(-.5*((U-.47)/.024)**2)
-bandlight=(.08*np.interp(U,ku,ka)+.15*main)*strata
+bandlight=(.025*np.interp(U,ku,ka)+.04*main)*strata  # 线之间只留很少的底光：缝隙要暗，才通透
 # Golden core is warm cream, not a broad white stripe.
 core=main[...,None]*.12
-ring=(C*(1-core)+np.array([1.,.94,.73])*core)*(1-np.exp(-I[...,None]*1.05))
+# 线的亮度不再封顶在本色：越亮越往白走（亮线中心近白、外面裹着本色），这是壁纸“通透”的来源
+E=I[...,None]*1.25
+base=(C*(1-core)+np.array([1.,.94,.73])*core)
+ring=base*(1-np.exp(-E))*.92+np.array([1.,.93,.78])*np.clip(E-1.0,0,None)**1.3*.22
 ring+=C*bandlight[...,None]
 ring*=strata[...,None]*(1+.22*main[...,None])
 # Recover color in the lower outer bands without lifting the black sky.
 outer_fill=1+.35*smooth(.65,1.1,U)*smooth(.9,1.9,Y)
 ring*=presence[...,None]*outer_fill[...,None]
+# 颜色略饱和一点
+lum=ring.mean(2,keepdims=True); ring=np.clip(lum+(ring-lum)*1.35,0,None)
+ring*=np.array([1.04,.98,.86])  # 偏暖：壁纸的金是琥珀色，不是米白
+# 泛光：亮的部分晕开一圈（只加亮，不抬黑）
+bright=np.clip(ring-.5,0,None)
+bloom=ndimage.gaussian_filter(bright,(6,6,0))*.45+ndimage.gaussian_filter(bright,(28,28,0))*.18
+ring=ring+bloom
 
 # Smooth side-lit sphere: dim lower-left hemisphere with a fine illuminated rim.
 cx,cy,pr=np.load(shape / "planet_fit.npy")
@@ -145,6 +161,8 @@ sky=np.zeros((H,W,3),np.float32)+np.array([.012,.019,.026])
 sky+=np.clip(1-Y/1.3,0,1)[...,None]*np.array([.018,.024,.030])
 img=sky*(1-inside[...,None])+planet*inside[...,None]*(1-cover[...,None])
 img+=ring*(1-inside[...,None]*(1-front[...,None]))
+img=1-np.exp(-np.clip(img,0,None)*1.08)  # 柔和收顶：亮处不硬切成一片白
+img=img/(1-np.exp(-1.08))
 img=np.clip(img,0,1)
 asset=Image.fromarray(np.round(img*255).astype(np.uint8))
 out=ROOT/"static/saturn-near.jpg"
@@ -152,11 +170,11 @@ asset.save(out,quality=97,subsampling=0)
 asset.save(work/"after-20261020.png")
 print('lines',count,'narrow ribbons',wide_count,'lower continuation',coef,'asset bytes',out.stat().st_size)
 # Reference is read only here, for local review sheets, never for app rendering.
-if not (work/"orig.jpg").exists() or not (work/"before-lines3.jpg").exists():
+if not (work/"orig.jpg").exists() or not (work/"before-glow.jpg").exists():
     print('App asset generated; local comparison inputs missing, skipping review sheets.')
     sys.exit(0)
 ref=Image.open(work/"orig.jpg").convert('RGB')
-before=Image.open(work/"before-lines3.jpg").convert('RGB')
+before=Image.open(work/"before-glow.jpg").convert('RGB')
 comparison=Image.new('RGB',(W*3,H+52),'#17141a')
 for i,(im,label) in enumerate([(ref,'WALLPAPER'),(before,'BEFORE'),(asset,'AFTER')]):
     comparison.paste(im,(i*W,52));ImageDraw.Draw(comparison).text((i*W+20,16),label,fill='white')
