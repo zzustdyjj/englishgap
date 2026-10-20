@@ -473,6 +473,7 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 .cal-cell.pending .cal-n { color: var(--danger); }
 .cal-cell.running { border-color: #c98a12; }
 .cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 12px; }
+.cal-legend > span { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; } /* 点和它的说明不拆到两行 */
 .cal-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); vertical-align: middle; }
 .cal-dot.done { background: var(--ok); }
 .cal-dot.pending { background: var(--danger); }
@@ -508,8 +509,9 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 #home:has(.vs-turn .vs-line:not(:empty)) #swipe-hint { display: none; }
 #home-veil { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #05040a; opacity: 0; }
 /* 浅色：去土星时首页上压的是浅底，土星全景透出来的就是主界面的浅色背景 */
-:root[data-theme="light"] #home-veil { background: var(--iris-bg); }
-@media (prefers-color-scheme: light) { :root[data-theme="system"] #home-veil { background: var(--iris-bg); } }
+/* 只压一半：深色那边是压暗、雾还隐约可见；浅色这边压浅，主界面的雾也要隐约透出来，不能变成一张白纸 */
+:root[data-theme="light"] #home-veil { background: rgba(246, 242, 238, .55); }
+@media (prefers-color-scheme: light) { :root[data-theme="system"] #home-veil { background: rgba(246, 242, 238, .55); } }
 #saturn-layer { position: fixed; inset: 0; z-index: 46; pointer-events: auto; }
 body.saturn-open #saturn-layer { pointer-events: auto; }
 #saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
@@ -678,7 +680,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 
 /* 历史：每天一张卡，日期用衬线 */
 #day-list li > div:first-child { font: 600 17px/1.4 var(--serif); letter-spacing: .03em; }
-.cal-dot.done { background: #ffb27a; }
+#day-list .cal-dot { margin: -2px 6px 0 0; }
+#day-list .cal-dot.done { background: #ffb27a; } /* 只是历史列表里用暖橙；库状态日历和它的图例仍是绿色，两者对得上 */
 
 /* GAP 库：类别胶囊（颜色和土星环一致）+ 一个单元一行 */
 #page-gaps #gap-search { width: 100%; box-sizing: border-box; margin-bottom: 12px; }

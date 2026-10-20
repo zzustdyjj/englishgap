@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART, EDGE_GLSL } from "/static/saturn-art.js?v=20261021-flow1";
+import { createNearArt, ART, EDGE_GLSL } from "/static/saturn-art.js?v=20261021-ui1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -167,9 +167,9 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
-const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-flow1");
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-ui1");
 artLightMap.colorSpace = THREE.NoColorSpace;
-const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-flow1"); // 近景里星球露出来的部分（被前环挡住的是 0）
+const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-ui1"); // 近景里星球露出来的部分（被前环挡住的是 0）
 artMatte.colorSpace = THREE.NoColorSpace;
 const planetArt = {
   artLight: { value: artLightMap }, artMatte: { value: artMatte }, artBlend: { value: 0 }, artRing: { value: 0 }, artDaylight: { value: 0 },
@@ -219,6 +219,13 @@ const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture("rgba(
 haze.scale.set(2.1, 2.1, 1);
 haze.renderOrder = -1; // 先画辉光，星球化开的边缘融进光里
 scene.add(haze);
+// 浅色全景：浅底上“加亮”的光点看不出亮。反过来——星球和环后面垫一层很淡的暖灰紫暮色，
+// 环上的细尘用奶白的亮点，比周围亮，才像在发光（深色主题是黑底衬亮点，这里是暮色衬亮点）
+const dayGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture("rgba(70, 52, 62, .55)", "rgba(70, 52, 62, .36)"),
+  transparent: true, depthWrite: false, depthTest: false }));
+dayGlow.scale.set(4.2, 4.2, 1);
+dayGlow.renderOrder = -1;
+scene.add(dayGlow);
 
 // ---------- 环：一个 GAP 一块石头 ----------
 // 星球和环都是半透明的，three.js 按“离镜头多远”排先后，而它们的中心是同一个点，顺序会随角度来回跳：
@@ -420,6 +427,7 @@ const dummy = new THREE.Object3D();
 function updateRocks(t, dt) {
   if (!rocks) return;
   const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
+  const day = lightTheme(); // 浅色：浅底上的小石头要大一点、颜色实一点才看得清
   const sizeFactor = 0.6 * Math.max(0.45, Math.min(1, Math.sqrt(300 / Math.max(1, rockData.length))));
   let recolor = false;
   rockData.forEach((r, i) => {
@@ -433,7 +441,7 @@ function updateRocks(t, dt) {
     dummy.position.set(Math.cos(r.ang) * r.rad, r.y, Math.sin(r.ang) * r.rad);
     dummy.rotation.set(t * r.spin * 0.5, t * r.spin * 0.35, 0);
     const lift = (focusCat || focusConv != null) && want ? 1.5 : 1; // 选中的这一类（这一天）稍微大一点
-    const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1); // 今天到期的在一胀一缩地发光
+    const s = r.size * lift * (0.7 + 0.3 * r.fade) * (r.due && r.fade > 0.5 ? 1 + 0.3 * pulse : 1) * (day ? 1.35 : 1); // 今天到期的在一胀一缩地发光
     dummy.scale.setScalar(s * sizeFactor * (1 - near.m) + 1e-4); // 近景里石头收起来，换成光点
     dummy.updateMatrix();
     rocks.setMatrixAt(i, dummy.matrix);
@@ -452,7 +460,7 @@ function updateRocks(t, dt) {
     });
     for (const k of ["position", "pcolor", "psize", "palpha"]) a[k].needsUpdate = true;
   }
-  rocks.material.emissive = new THREE.Color(0xff9f6a).multiplyScalar(0.18 + 0.2 * pulse);
+  rocks.material.emissive.set(0xff9f6a).multiplyScalar(day ? 0.06 + 0.08 * pulse : 0.18 + 0.2 * pulse);
 }
 
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
@@ -850,11 +858,13 @@ function frame(now) {
   ambient.intensity = daylight ? .65 : .35;
   light.intensity = daylight ? 1.8 : 2.2;
   haze.visible = !daylight;
+  dayGlow.visible = daylight && near.m < 0.6;
+  dayGlow.material.opacity = (1 - THREE.MathUtils.smoothstep(near.m, 0.1, 0.5));
   haze.material.opacity = 1 - THREE.MathUtils.smoothstep(near.m, .3, .6);
   const skyIn = daylight ? THREE.MathUtils.smoothstep(near.m, 0, 0.33) : 0; // 近景的天：环层出现（near.m 0.35）之前铺满
   skyMat.opacity = skyIn;
   starMat.color.set(daylight ? 0xffffff : 0xf6e9e1); starMat.opacity = daylight ? 0.7 * skyIn : 0.55;
-  if (dust) daylight ? dust.material.color.set(0xa08664).lerp(dayDust, skyIn) : dust.material.color.set(0xf2d6bd); // 浅色全景：主界面的浅底上用暖灰金
+  if (dust) daylight ? dust.material.color.set(0xfff8ec).lerp(dayDust, skyIn) : dust.material.color.set(0xf2d6bd); // 浅色全景：主界面的浅底上用暖灰金
   for (const n of nebulae) { // 星云很慢地漂移、呼吸
     const d = n.userData;
     n.position.set(d.base.x + Math.sin(t * 0.03 + d.phase) * 3, d.base.y + Math.cos(t * 0.025 + d.phase) * 2, d.base.z);
@@ -888,7 +898,7 @@ function frame(now) {
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }
-  if (dust) { dust.material.opacity = (daylight ? 0.5 : 0.32) * Math.max(0, 1 - near.m / 0.75); dust.visible = near.m < 0.75; }
+  if (dust) { dust.material.opacity = (daylight ? 0.85 : 0.32) * Math.max(0, 1 - near.m / 0.75); dust.visible = near.m < 0.75; }
   if (rocks) rocks.visible = near.m < 0.75;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.005) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 3.2); }

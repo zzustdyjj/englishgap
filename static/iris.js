@@ -102,9 +102,13 @@ void main(){
   density += heat * (0.22 + 0.38 * mist) * presence;
   float glow = exp(-max(d - edge, 0.0) * 4.5) * 0.42 * (1.0 - body) * smoothstep(1.45, 1.12, d) * g;
   float a = clamp((body * density + glow) * u_bright, 0.0, 1.0);
-  // 深色主题：雾提亮一点，像光透过烟；浅色主题：雾更淡、更柔，像晨雾里的霞光
-  vec3 mistCol = mix(col * mix(1.35, 1.0, u_light), mix(col, vec3(1.0, 0.96, 0.93), 0.3), u_light);
-  a *= mix(1.0, mix(0.7, 1.0, g), u_light);
+  // 深色主题：雾提亮一点，像光透过烟。浅色主题：像宣纸上化开的水彩——不往白里掺（那样只剩一片淡粉），
+  // 浓处沉到梅紫、淡处偏杏金，颜色有层次；整体也更实一些，浅底上才看得出流动
+  vec3 dayCol = mix(col, vec3(0.93, 0.66, 0.36), (1.0 - smoothstep(0.2, 0.55, f)) * 0.45);
+  dayCol = mix(dayCol, vec3(0.58, 0.30, 0.50), smoothstep(0.55, 0.95, f) * 0.55);
+  dayCol = mix(dayCol, vec3(0.80, 0.42, 0.40), smoothstep(0.3, 0.9, m2) * 0.25);
+  vec3 mistCol = mix(col * 1.35, dayCol, u_light);
+  a *= mix(1.0, mix(1.25, 1.0, g), u_light);
   mistCol = mix(mistCol, vec3(1.0, 0.72, 0.38), heat * 0.40); // 暖金色从深处透过流层
   vec3 rgb = mix(mistCol, col, g) * a;
   // 高光沿弯曲的层理展开，暗部仍保留遮挡和纵深。
