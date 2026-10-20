@@ -507,6 +507,9 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 #swipe-hint.show { opacity: .55; }
 #home:has(.vs-turn .vs-line:not(:empty)) #swipe-hint { display: none; }
 #home-veil { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #05040a; opacity: 0; }
+/* 浅色：去土星时首页上压的是浅底，土星全景透出来的就是主界面的浅色背景 */
+:root[data-theme="light"] #home-veil { background: var(--iris-bg); }
+@media (prefers-color-scheme: light) { :root[data-theme="system"] #home-veil { background: var(--iris-bg); } }
 #saturn-layer { position: fixed; inset: 0; z-index: 46; pointer-events: auto; }
 body.saturn-open #saturn-layer { pointer-events: auto; }
 #saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
@@ -523,7 +526,9 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
   #saturn-layer { background: #07060b; transform: translateX(100%); visibility: hidden;
                   transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
   body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
+  :root[data-theme="light"] #saturn-layer { background: var(--iris-bg); }
 }
+@media (min-width: 900px) and (prefers-color-scheme: light) { :root[data-theme="system"] #saturn-layer { background: var(--iris-bg); } }
 
 /* ---------- 精听：对话上方的进度条（整段 + 当前附近按句放大） ---------- */
 #listen-panel { position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px));
