@@ -11,9 +11,12 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261021-ui1";
+const V = "v=20261021-dbg1";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
+// 近景流速（调试面板可改）：drift 没人碰时的自转、floor 远处速度（前景为 1）、pow 加速陡度、t0 从哪开始加速、dash 外圈闪烁段流速
+export const FLOW_DEFAULT = { drift: 0.07, floor: 0.05, pow: 2.0, t0: 0.25, dash: 20 };
+const FLOW = { ...FLOW_DEFAULT };
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
 const ART_ASPECT = ART.aspect.toFixed(4);
@@ -183,12 +186,13 @@ export function createNearArt(renderer) {
   // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。按离镜头远近：屏幕上方那条远处的环（t 0.08–0.3）几乎在爬，
   // 只有前面的 0.07；绕过右肩才开始加速，越往左下越快。t < 0.08 是星球后面、屏幕外看不见的那段：让它走快些，
   // 不然石头都慢吞吞地堆在看不见的地方，前景反而稀了
-  const vAt = (t) => Math.max(0.07 + 0.93 * Math.min(1, Math.max(0, (t - 0.25) / 0.7)) ** 1.6, 0.4 * (1 - t / 0.08));
+  const vAt = (t) => Math.max(FLOW.floor + (1 - FLOW.floor) * Math.min(1, Math.max(0, (t - FLOW.t0) / (0.95 - FLOW.t0))) ** FLOW.pow,
+    0.4 * (1 - t / 0.08));
   // 远近的大小：后面那段越靠后越小（最远约 0.35），右肩一带正常，前面那段越往左下越大
   const depthSize = (t) => t < 0.5 ? 0.35 + 0.65 * Math.min(1, Math.max(0, (t - 0.1) / 0.4)) ** 1.2 : 1 + 0.35 * Math.min(1, (t - 0.5) / 0.45);
-  fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
-    paths = new Float32Array(b);
-    tauTab = new Float32Array(PATH.nu * PATH.nt);
+  function buildTau() { // 流速参数改了（调试面板）就重算一遍：65 × 512，很快
+    if (!paths) return;
+    tauTab = tauTab || new Float32Array(PATH.nu * PATH.nt);
     for (let iu = 0; iu < PATH.nu; iu++) {
       let acc = 0;
       for (let it = 0; it < PATH.nt; it++) {
@@ -200,6 +204,10 @@ export function createNearArt(renderer) {
       }
       for (let it = 0; it < PATH.nt; it++) tauTab[iu * PATH.nt + it] /= acc;
     }
+  }
+  fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
+    paths = new Float32Array(b);
+    buildTau();
   });
   // 第 iu 圈上，时间坐标 tau（0–1）在路上的参数 t：二分查表
   function tOfTau(iu, tau) {
@@ -280,6 +288,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
     return vis;
   }
   return {
+    setFlow(v) { Object.assign(FLOW, v); buildTau(); },
     // GAP：每个一颗彩色碎石，落在自己类别那道带上（edges 里每类的范围）
     setGaps(list) {
       gaps = list;
@@ -297,7 +306,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
       rockGroupXf = xf;
       ringU.fade.value = fade;
       ringU.lightMode.value = light ? 1 : 0; ringU.sky.value = sky;
-      ringU.flow.value = spin * SPIN_SCALE * 15; // 外圈的明暗段沿环流动
+      ringU.flow.value = spin * SPIN_SCALE * FLOW.dash; // 外圈的明暗段沿环流动
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
       rockMat.uniforms.ratio.value = ratio; rockMat.uniforms.fade.value = fade;
       rockMat.uniforms.lightMode.value = light ? 1 : 0;

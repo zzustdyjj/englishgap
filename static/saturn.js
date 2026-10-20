@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART, EDGE_GLSL } from "/static/saturn-art.js?v=20261021-ui1";
+import { createNearArt, ART, EDGE_GLSL, FLOW_DEFAULT } from "/static/saturn-art.js?v=20261021-dbg1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -167,9 +167,9 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
-const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-ui1");
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-dbg1");
 artLightMap.colorSpace = THREE.NoColorSpace;
-const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-ui1"); // 近景里星球露出来的部分（被前环挡住的是 0）
+const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-dbg1"); // 近景里星球露出来的部分（被前环挡住的是 0）
 artMatte.colorSpace = THREE.NoColorSpace;
 const planetArt = {
   artLight: { value: artLightMap }, artMatte: { value: artMatte }, artBlend: { value: 0 }, artRing: { value: 0 }, artDaylight: { value: 0 },
@@ -849,6 +849,45 @@ async function load() {
 let running = !embedded, last = performance.now(), loadTimer = 0;
 // 近景星环随镜头推近浮现；3D 星球始终保留，沿用同一纹理坐标与自转时钟。
 const art = createNearArt(renderer);
+// ---------- 近景流速调试面板（临时）：小眼睛菜单 → 流速调试 ----------
+const FLOW_UI = [["drift", "整体转速", 0, 0.3, 0.005], ["floor", "远处速度", 0.01, 0.6, 0.01], ["pow", "加速陡度", 0.5, 4, 0.1],
+  ["t0", "加速起点", 0, 0.6, 0.01], ["dash", "闪烁流速", 0, 60, 1]];
+const flow = { ...FLOW_DEFAULT };
+try { Object.assign(flow, JSON.parse(localStorage.getItem("saturnFlow") || "{}")); } catch {}
+art.setFlow(flow);
+function flowPanel() {
+  let el = $("#flow-dbg");
+  if (el) { el.hidden = !el.hidden; return; }
+  el = document.createElement("div");
+  el.id = "flow-dbg";
+  el.innerHTML = FLOW_UI.map(([k, label, lo, hi, step]) =>
+    `<label><span>${label}</span><input type="range" data-k="${k}" min="${lo}" max="${hi}" step="${step}" value="${flow[k]}"><b data-v="${k}"></b></label>`).join("")
+    + `<div class="row"><code></code><button type="button" data-act="reset">恢复默认</button><button type="button" data-act="close">收起</button></div>`;
+  document.body.append(el);
+  const show = () => {
+    for (const [k] of FLOW_UI) el.querySelector(`[data-v="${k}"]`).textContent = (+flow[k]).toFixed(k === "dash" ? 0 : 3);
+    el.querySelector("code").textContent = FLOW_UI.map(([k]) => `${k}=${+(+flow[k]).toFixed(3)}`).join(" ");
+  };
+  el.addEventListener("input", (e) => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    flow[k] = +e.target.value;
+    art.setFlow(flow); show();
+    try { localStorage.setItem("saturnFlow", JSON.stringify(flow)); } catch {}
+  });
+  el.addEventListener("click", (e) => {
+    const act = e.target.dataset.act;
+    if (act === "close") el.hidden = true;
+    if (act === "reset") {
+      Object.assign(flow, FLOW_DEFAULT); art.setFlow(flow);
+      for (const i of el.querySelectorAll("input")) i.value = flow[i.dataset.k];
+      show();
+      try { localStorage.removeItem("saturnFlow"); } catch {}
+    }
+  });
+  show();
+}
+$("#vm-flow").addEventListener("click", () => { toggleViewMenu(false); flowPanel(); });
 let artFade = 0;
 function frame(now) {
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
@@ -902,7 +941,7 @@ function frame(now) {
   if (rocks) rocks.visible = near.m < 0.75;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.005) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 3.2); }
-  if (!pointer.down && near.m > 0.5) near.spinT += dt * 0.04 * k; // 没人碰时的自转：前景的碎石 3–6 秒横穿屏幕
+  if (!pointer.down && near.m > 0.5) near.spinT += dt * flow.drift * k; // 没人碰时的自转（默认 0.07：前景的碎石两三秒就横穿屏幕，远处在爬）
   near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 3)); // 跟手但不发飘
   spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);

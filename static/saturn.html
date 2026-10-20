@@ -149,6 +149,16 @@ html[data-theme="light"] #cal-day button,
 html[data-theme="light"] #card .talk { color:#79532b; border-color:rgba(121,83,43,.35); background:rgba(153,111,53,.10); }
 html[data-theme="light"] #legend i { filter:brightness(.78) saturate(.85); }
 html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6; }
+/* 近景流速调试面板（临时） */
+#flow-dbg { position: fixed; left: 10px; right: 10px; bottom: calc(var(--sab) + 10px); z-index: 20; padding: 10px 12px 8px;
+  border-radius: 16px; background: var(--card); border: 1px solid var(--line); font-size: 13px; touch-action: auto; user-select: none; }
+#flow-dbg label { display: grid; grid-template-columns: 64px 1fr 44px; align-items: center; gap: 8px; height: 34px; }
+#flow-dbg input { width: 100%; accent-color: var(--coral); }
+#flow-dbg b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+#flow-dbg .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+#flow-dbg code { flex: 1; font-size: 10.5px; color: var(--muted); line-height: 1.35; user-select: text; }
+#flow-dbg button { border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 999px; padding: 6px 12px; font: 13px var(--font-ui); }
+body:has(#flow-dbg:not([hidden])) #legend { opacity: 0; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -168,6 +178,7 @@ html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6
 <div id="view-menu" role="menu">
   <button id="vm-view" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="4.2"/></svg><span><b>近景</b><small></small></span></button>
   <button id="vm-ui" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg><span><b>隐藏文字</b><small>只看土星</small></span></button>
+  <button id="vm-flow" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span><b>流速调试</b><small>临时：调近景流速</small></span></button>
 </div>
 <div id="back-hint" aria-hidden="true"></div>
 <div id="legend"></div>
@@ -184,6 +195,6 @@ html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6
 <div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
 <script src="/static/interaction.js"></script>
 <script src="/static/account-transport.js"></script>
-<script type="module" src="/static/saturn.js?v=20261021-ui1"></script>
+<script type="module" src="/static/saturn.js?v=20261021-dbg1"></script>
 </body>
 </html>
