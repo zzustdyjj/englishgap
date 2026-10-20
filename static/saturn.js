@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-light1";
+import { createNearArt, ART, EDGE_GLSL } from "/static/saturn-art.js?v=20261021-day1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -92,6 +92,7 @@ const nebulae = [];
 });
 
 // 远处的星：很淡
+const starMat = new THREE.PointsMaterial({ color: 0xf6e9e1, size: 0.35, sizeAttenuation: true, transparent: true, opacity: 0.55 });
 {
   const n = 1400, pos = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
@@ -100,8 +101,41 @@ const nebulae = [];
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xf6e9e1, size: 0.35, sizeAttenuation: true, transparent: true, opacity: 0.55 })));
+  scene.add(new THREE.Points(g, starMat));
 }
+
+// 浅色主题的天：不是一张平的米色纸，而是一片淡淡的黄昏天——上方偏灰蓝（远、暗一点），
+// 右上方太阳那边暖亮，下方落到暖沙色；几团很淡的云雾。全景、过渡、近景共用这一张（近景的环层也按屏幕位置取同一张图做底），
+// 所以整个过程背景不会换。同一张画布做两份贴图：场景背景按 sRGB 解码，近景着色器直接拿原值
+const daySkyCanvas = (() => {
+  const c = Object.assign(document.createElement("canvas"), { width: 256, height: 512 });
+  const x = c.getContext("2d");
+  const v = x.createLinearGradient(0, 0, 0, 512);
+  v.addColorStop(0, "#b7bccb"); v.addColorStop(0.42, "#d3d0d0"); v.addColorStop(1, "#ddcfc1");
+  x.fillStyle = v; x.fillRect(0, 0, 256, 512);
+  const sun = x.createRadialGradient(236, 70, 0, 236, 70, 300);
+  sun.addColorStop(0, "rgba(250, 236, 214, .85)"); sun.addColorStop(0.45, "rgba(244, 226, 204, .32)"); sun.addColorStop(1, "rgba(244, 226, 204, 0)");
+  x.fillStyle = sun; x.fillRect(0, 0, 256, 512);
+  let r = 11;
+  const rand = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+  x.filter = "blur(14px)";
+  for (let i = 0; i < 26; i++) { // 云雾：亮的偏暖、暗的偏灰紫，都很淡
+    const px = rand() * 256, py = rand() * 512, pr = 30 + rand() * 70, warm = rand() < 0.55;
+    const g = x.createRadialGradient(px, py, 0, px, py, pr);
+    g.addColorStop(0, warm ? "rgba(255, 240, 225, .16)" : "rgba(150, 140, 168, .10)");
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    x.fillStyle = g; x.fillRect(0, 0, 256, 512);
+  }
+  x.filter = "none";
+  const edge = x.createRadialGradient(150, 230, 120, 128, 256, 330); // 四角略暗，有纵深
+  edge.addColorStop(0, "rgba(80, 70, 80, 0)"); edge.addColorStop(1, "rgba(80, 70, 80, .16)");
+  x.fillStyle = edge; x.fillRect(0, 0, 256, 512);
+  return c;
+})();
+const daySky = new THREE.CanvasTexture(daySkyCanvas);
+daySky.colorSpace = THREE.SRGBColorSpace;
+const daySkyRaw = new THREE.CanvasTexture(daySkyCanvas);
+daySkyRaw.colorSpace = THREE.NoColorSpace;
 
 // ---------- 土星 ----------
 // 表面：scripts/saturn_lab/make_bands.py 生成的展开图（层级分明、互相交错起伏的纬度带，北极六边形）；远近景共享同一套云层结构
@@ -128,18 +162,20 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
-const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261020-light1");
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-day1");
 artLightMap.colorSpace = THREE.NoColorSpace;
+const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-day1"); // 近景里星球露出来的部分（被前环挡住的是 0）
+artMatte.colorSpace = THREE.NoColorSpace;
 const planetArt = {
-  artLight: { value: artLightMap }, artBlend: { value: 0 }, artDaylight: { value: 0 },
+  artLight: { value: artLightMap }, artMatte: { value: artMatte }, artBlend: { value: 0 }, artRing: { value: 0 }, artDaylight: { value: 0 },
   artXf: { value: new THREE.Vector3(1, 0, 0) }, artScreen: { value: new THREE.Vector3(1, 1, 1) },
 };
 function softEdge(mat, width = 0.5) {
   mat.transparent = true;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, planetArt);
-    sh.fragmentShader = `uniform sampler2D artLight;
-      uniform float artBlend, artDaylight; uniform vec3 artXf, artScreen;\n` + sh.fragmentShader;
+    sh.fragmentShader = `uniform sampler2D artLight, artMatte;
+      uniform float artBlend, artRing, artDaylight; uniform vec3 artXf, artScreen;\n${EDGE_GLSL}\n` + sh.fragmentShader;
     sh.fragmentShader = sh.fragmentShader.replace("#include <dithering_fragment>", `#include <dithering_fragment>
       float facingSoft = abs(dot(normalize(normal), normalize(vViewPosition)));
       gl_FragColor.a *= smoothstep(0.0, mix(${width.toFixed(2)},.035,artBlend), facingSoft);
@@ -147,9 +183,16 @@ function softEdge(mat, width = 0.5) {
       artP = (artP-artXf.yz)/(artXf.x*artScreen.x);
       if (artBlend > 0.0 && artP.x >= 0.0 && artP.x <= 1.0 && artP.y >= 0.0 && artP.y <= 2.1704) {
         vec3 sideLight = texture2D(artLight,vec2(artP.x,1.0-artP.y/2.1704)).rgb*2.0;
-        sideLight = mix(sideLight,max(sideLight,vec3(.58)),artDaylight);
+        sideLight = mix(sideLight,max(sideLight,vec3(.46,.40,.37)),artDaylight); // 浅色：阴影只抬一点（天光是冷的），暖一点，仍有体积
         vec3 surfaceColor = sRGBTransferOETF(vec4(diffuseColor.rgb,1.0)).rgb;
         gl_FragColor.rgb = mix(gl_FragColor.rgb,sideLight*surfaceColor,artBlend);
+      }
+      if (artDaylight > 0.5 && artRing > 0.0) {
+        // 浅色：前面那段环浮现多少，就把它后面那块球面盖掉多少，过渡途中不会透出星球的下半圆。
+        // 按近景的几何（遮罩、图外用解析的窗口）来盖，不管环层此刻在图边化开了多少——图还没铺到的下方也不露出球
+        bool inArt = artP.x >= 0.0 && artP.x <= 1.0 && artP.y >= 0.0 && artP.y <= 2.1704;
+        float vis = inArt ? texture2D(artMatte,vec2(artP.x,1.0-artP.y/2.1704)).r : sphereWindow(artP);
+        gl_FragColor.a *= mix(1.0, vis, artRing);
       }`);
   };
   return mat;
@@ -802,7 +845,9 @@ function frame(now) {
   light.intensity = daylight ? 1.8 : 2.2;
   haze.visible = !daylight;
   haze.material.opacity = 1 - THREE.MathUtils.smoothstep(near.m, .3, .6);
-  if (dust) dust.material.color.set(daylight ? 0x877458 : 0xf2d6bd);
+  scene.background = daylight ? daySky : null;
+  starMat.color.set(daylight ? 0xffffff : 0xf6e9e1); starMat.opacity = daylight ? 0.7 : 0.55;
+  if (dust) dust.material.color.set(daylight ? 0xfff2da : 0xf2d6bd);
   for (const n of nebulae) { // 星云很慢地漂移、呼吸
     const d = n.userData;
     n.position.set(d.base.x + Math.sin(t * 0.03 + d.phase) * 3, d.base.y + Math.cos(t * 0.025 + d.phase) * 2, d.base.z);
@@ -836,7 +881,7 @@ function frame(now) {
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }
-  if (dust) { dust.material.opacity = 0.32 * Math.max(0, 1 - near.m / 0.75); dust.visible = near.m < 0.75; }
+  if (dust) { dust.material.opacity = (daylight ? 0.6 : 0.32) * Math.max(0, 1 - near.m / 0.75); dust.visible = near.m < 0.75; }
   if (rocks) rocks.visible = near.m < 0.75;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.005) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 3.2); }
@@ -865,12 +910,13 @@ function frame(now) {
   planetArt.artXf.value.set(artXf.s, artXf.tx, artXf.ty);
   planetArt.artScreen.value.set(innerWidth, innerHeight, renderer.getPixelRatio());
   artFade = Math.min(1, Math.max(0, (near.m - 0.35) / 0.55)); // 近景图贴着星球、从半路慢慢淡入 // 3D 的环淡出以后、星球快和图重合时淡入
+  planetArt.artRing.value = artFade;
   // One globe, one orientation and one rotation clock in both views. Only the
   // ring layer is composited on top, so no second planet can cross-fade through.
   renderer.render(scene, camera);
   if (artFade > 0) {
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
-    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: daylight, xf: artXf });
+    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: daylight, sky: daySkyRaw, xf: artXf });
   }
   if (running) requestAnimationFrame(frame);
 }

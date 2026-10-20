@@ -11,16 +11,14 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-light1";
+const V = "v=20261021-day1";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
-const RING_FRAG = `
-precision highp float;
-uniform sampler2D base, flick, data, matte; uniform float lightMode; uniform vec2 res, xfT; uniform float aspect, fade, flow; uniform vec3 xf;
-float fh(float x) { return fract(sin(x) * 43758.5453); }
-// The SAME 3D sphere remains underneath throughout the flight. Punch out its
+const ART_ASPECT = ART.aspect.toFixed(4);
+// 星球露出来的窗口和浅色边缘：环层和 saturn.js 里的星球着色器共用
+export const EDGE_GLSL = `// The SAME 3D sphere remains underneath throughout the flight. Punch out its
 // visible area; the foreground ring still masks its lower limb.
 float sphereWindow(vec2 p) {
   float disc = 1.0 - smoothstep(1.2133, 1.2153, length(p - vec2(-0.5088, 1.4279)));
@@ -32,6 +30,27 @@ float sphereWindow(vec2 p) {
   edge = mix(edge,.781,clamp((p.x-.55)/.07,0.0,1.0));
   return disc * (1.0 - smoothstep(edge-.006,edge+.006,p.y));
 }
+// 浅色：图的边在浅色底上一眼就看得出。缩小时四边大范围化开（同深色）；左边镜像延伸、慢慢淡出；
+// 右、上、下按“图边离屏幕边还有多远”化开——离得远化得宽，贴到屏幕边时正好收成 0。q：图坐标（图宽为单位）
+float dayEdge(vec2 q, float s1, float W, float Hs, vec2 T) {
+  vec2 uv = vec2(q.x, q.y / ${ART_ASPECT});
+  float big = smoothstep(0.85, 0.45, s1);
+  float ux = abs(uv.x);
+  float edgeBig = smoothstep(0.0, 0.3, ux) * smoothstep(1.0, 0.6, ux) * smoothstep(0.0, 0.2, uv.y) * smoothstep(1.0, 0.75, uv.y);
+  float a = mix(1.0, edgeBig, big) * (uv.x < 0.0 ? exp(uv.x / 0.08) : 1.0);
+  if (s1 > .9999) return a;
+  float gR = max(0.0, W - T.x - s1 * W) / W, gT = max(0.0, T.y) / W, gB = max(0.0, Hs - T.y - s1 * W * ${ART_ASPECT}) / W;
+  float dR = (1.0 - ux) * s1, dT = uv.y * ${ART_ASPECT} * s1, dB = (1.0 - uv.y) * ${ART_ASPECT} * s1;
+  return a * smoothstep(0.0, clamp(gR * 4.0, 1e-4, .35), dR) * smoothstep(0.0, clamp(gT * 4.0, 1e-4, .35), dT)
+           * smoothstep(0.0, clamp(gB * 4.0, 1e-4, .35), dB);
+}
+`;
+
+const RING_FRAG = `
+precision highp float;
+uniform sampler2D base, flick, data, matte, sky; uniform float lightMode; uniform vec2 res, xfT; uniform float aspect, fade, flow; uniform vec3 xf;
+float fh(float x) { return fract(sin(x) * 43758.5453); }
+${EDGE_GLSL}
 void main() {
   float px = res.x / xf.z; // 每个 CSS 像素多少设备像素（xf.z 里存着屏幕 CSS 宽）
   vec2 cssP = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / px;
@@ -49,7 +68,12 @@ void main() {
   bool outR = uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0;
   float a = fade * mix(1.0, edgeBig, big);
   if (uv.x < 0.0) { a *= exp(uv.x / 0.08); uv.x = -uv.x; }   // 左边：镜像延伸，慢慢淡出
-  vec3 skyc = mix(vec3(0.03, 0.04, 0.05), vec3(238.0,233.0,224.0)/255.0, lightMode);
+  vec3 skyc = lightMode > .5 ? texture2D(sky, gl_FragCoord.xy / res).rgb : vec3(0.03, 0.04, 0.05); // 浅色：和场景背景同一张天
+  if (lightMode > .5) { // 浅色：边缘怎么化开见 dayEdge（星球那边用同一个函数决定被前环挡掉多少）
+    a = fade * dayEdge(q, s1, xf.z, res.y / px, xfT);
+    if (outR) discard;
+    edgeSmall = 1.0;
+  }
   if (outR) {
     float cover = smoothstep(0.75, 0.95, s1); // 快铺满时，图外那一窄条填夜空色（盖住后面的 3D）
     if (cover * fade < 0.002) discard;
@@ -72,15 +96,17 @@ void main() {
     col += texture2D(flick, st).rgb * 0.5 * (0.25 + 0.75 * dash);
   }
   if (lightMode > .5) {
-    // Remove the baked night sky, then render the same lines as colored matter
-    // over a warm daylight backdrop. No image inversion or bright additive ink.
+    // 浅色：扣掉图里烘焙的夜空，剩下的“光”画在黄昏天上——暗一些的线是带颜色的青铜、灰紫，最亮的线是香槟色，
+    // 一明一暗交织，像日光下的丝。没有线的地方就是底下那张天（不压暗，过渡时图的边缘才看不出来）。不反相
     vec3 rawSky = vec3(.012,.019,.026) + clamp(1.0-q.y/1.3,0.0,1.0)*vec3(.018,.024,.030);
     vec3 nightSky = (1.0-exp(-rawSky*1.08))/(1.0-exp(-1.08));
     vec3 energy = max(col-nightSky*coverage,vec3(0.0));
     float strength = max(energy.r,max(energy.g,energy.b));
     vec3 hue = energy/max(strength,.001);
-    vec3 ink = vec3(.10) + hue*.45;
-    col = mix(skyc,ink,1.0-exp(-strength*2.2));
+    vec3 deep = mix(vec3(.40,.34,.32), hue*.68, .5);          // 一般的线：带颜色的青铜、灰紫，比天暗一点
+    vec3 lit = mix(hue, vec3(1.0,.97,.90), .62);               // 最亮的线：香槟色，比天亮
+    vec3 ink = mix(deep, lit, smoothstep(.3, 1.1, strength));
+    col = mix(skyc, ink, (1.0-exp(-strength*2.6))*.94);
   } else {
     col /= max(coverage,.001);
   }
@@ -103,7 +129,7 @@ void main() {
   // 点的中间一半是石头本身，外面是一圈柔和的光晕（壁纸里的碎石是发光的）
   vec2 q = gl_PointCoord - 0.5;
   float r = length(q) * 2.0;
-  float halo = exp(-r * r * 9.0) * 0.55 * (1.0-lightMode);
+  float halo = exp(-r * r * 9.0) * mix(0.55, 0.22, lightMode);
   float c = cos(vAngle), s = sin(vAngle);
   vec2 p = vec2(c * q.x - s * q.y, s * q.x + c * q.y) * 2.0 + 0.5;
   vec4 t = vec4(0.0);
@@ -115,7 +141,7 @@ void main() {
   if (a < 0.003) discard;
   vec3 rgb = vColor * (t.rgb * t.a * 1.6 + halo * (1.0 - t.a));
   gl_FragColor = lightMode > .5
-    ? vec4(vColor*(.7+.3*t.r),a)
+    ? vec4(mix(vColor * (.55 + .75 * t.r), vColor, halo * (1.0 - t.a)), a)
     : vec4(rgb * vAlpha * fade, a);
 }`;
 
@@ -132,7 +158,7 @@ export function createNearArt(renderer) {
     base: { value: tex("saturn-near-base.jpg") }, flick: { value: tex("saturn-near-flick.jpg") },
     matte: { value: tex("saturn-near-matte.png") },
     data: { value: tex("saturn-near-data.png", true) },
-    lightMode: { value: 0 },
+    lightMode: { value: 0 }, sky: { value: null },
     res: { value: new THREE.Vector2(1, 1) }, aspect: { value: ART.aspect }, fade: { value: 0 }, flow: { value: 0 },
     xf: { value: new THREE.Vector3(1, 0, 1) }, xfT: { value: new THREE.Vector2(0, 0) },
   };
@@ -261,13 +287,13 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
           spinA: (Math.random() - 0.5) * 0.8, off: 0 };
       }
     },
-    render({ time, spin, fade, focus, light = false, xf = { s: 1, tx: 0, ty: 0 } }) {
+    render({ time, spin, fade, focus, light = false, sky = null, xf = { s: 1, tx: 0, ty: 0 } }) {
       const ratio = renderer.getPixelRatio(), W = innerWidth, H = innerHeight;
       ringU.res.value.set(W * ratio, H * ratio);
       ringU.xf.value.set(xf.s, 0, W); ringU.xfT.value.set(xf.tx, xf.ty);
       rockGroupXf = xf;
       ringU.fade.value = fade;
-      ringU.lightMode.value = light ? 1 : 0;
+      ringU.lightMode.value = light ? 1 : 0; ringU.sky.value = sky;
       ringU.flow.value = spin * SPIN_SCALE * 15; // 外圈的明暗段沿环流动
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
       rockMat.uniforms.ratio.value = ratio; rockMat.uniforms.fade.value = fade;
@@ -280,7 +306,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
         dust.forEach((s, i) => {
           const vis = place(a, i, s, W, H, spinPath);
           col.copy(white).lerp(gold, s.warm);
-          if (light) col.setRGB(.34 + .10*s.warm, .28 + .06*s.warm, .19);
+          if (light) col.setRGB(1, .96 - .04*s.warm, .88 - .12*s.warm); // 浅色：亮的奶白、暖金碎石
           a.pcolor.setXYZ(i, col.r * (light ? 1 : 1.5), col.g * (light ? 1 : 1.5), col.b * (light ? 1 : 1.5));
           const near = s.depth; // 远小近大
           a.psize.setX(i, s.core * near / 0.55 * 2 * Math.max(0.3, rockGroupXf.s)); // 石头占点的中间一半，外面是光晕
@@ -294,7 +320,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
             const vis = place(g, i, r.art, W, H, spinPath);
             r.sx = r.art.sx; r.sy = r.art.sy; r.sHidden = r.art.sHidden;
             col.set(r.color);
-            if (light) col.convertLinearToSRGB().multiplyScalar(.55);
+            if (light) col.convertLinearToSRGB().multiplyScalar(.85);
             g.pcolor.setXYZ(i, col.r * (light ? 1 : 1.5), col.g * (light ? 1 : 1.5), col.b * (light ? 1 : 1.5));
             const near = 0.25 + 0.75 * r.art.depth; // GAP 也远小近大，但远处不会小到点不着
             g.psize.setX(i, (2.6 + 0.8 * r.stab) * r.vary * near * (r.fade > 0.5 && focus >= 0 ? 1.2 : 1) / 0.55 * 2);

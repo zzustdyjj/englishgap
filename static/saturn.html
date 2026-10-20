@@ -51,7 +51,7 @@ html.embedded body { background: transparent; } /* 在 App 里：背景透明，
 html, body { height: 100%; margin: 0; overscroll-behavior: none; }
 body { background: radial-gradient(ellipse at 50% 45%, #1a1220, var(--bg) 70%); color: var(--fg); font: 15px/1.5 var(--font-ui);
        overflow: hidden; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-html[data-theme="light"] body { background:var(--bg); }
+html[data-theme="light"] body { background:linear-gradient(#b7bccb, #d3d0d0 42%, #ddcfc1); } /* 3D 画出来前的底，和场景里的天一致 */
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .top { position: fixed; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: flex-start; z-index: 3;
        pointer-events: none; }
@@ -184,6 +184,6 @@ html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6
 <div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
 <script src="/static/interaction.js"></script>
 <script src="/static/account-transport.js"></script>
-<script type="module" src="/static/saturn.js?v=20261020-light1"></script>
+<script type="module" src="/static/saturn.js?v=20261021-day1"></script>
 </body>
 </html>
