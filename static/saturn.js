@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot8";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-clouds3";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -107,9 +107,9 @@ const nebulae = [];
 }
 
 // ---------- 土星 ----------
-// 表面：scripts/saturn_lab/make_bands.py 生成的展开图（层级分明、互相交错起伏的纬度带，北极六边形）；近景也查同一张
+// 表面：scripts/saturn_lab/make_bands.py 生成的展开图（层级分明、互相交错起伏的纬度带，北极六边形）；远近景共享同一套云层结构
 function bandsTexture() {
-  const t = new THREE.TextureLoader().load("/static/saturn-bands.jpg?v=20261020-bands2");
+  const t = new THREE.TextureLoader().load("/static/saturn-bands.jpg?v=20261020-clouds3");
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
@@ -141,7 +141,7 @@ function softEdge(mat, width = 0.5) {
   return mat;
 }
 const planet = new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 48),
-  softEdge(new THREE.MeshStandardMaterial({ map: bandsTexture(), roughness: 0.9 }), 0.25)); // 真实土星的纬度带（和近景同一张图）
+  softEdge(new THREE.MeshStandardMaterial({ map: bandsTexture(), roughness: 0.9 }), 0.25)); // 真实土星的纬度带（与近景同一套云层）
 // 自转轴和环面垂直（北极朝着环面的法线），绕自己的轴慢慢转
 const planetAxis = new THREE.Group();
 planetAxis.rotation.set(0.22, 0, -0.12); // 和环一样的倾斜
