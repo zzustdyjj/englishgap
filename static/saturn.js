@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-clouds5";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-light1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -25,11 +25,7 @@ if (embedded) syncInsets();
 const tell = (msg) => (embedded ? window.parent.postMessage(msg, location.origin) : null);
 // 浅色主题时底下是浅色的雾：光丝、光点不能用“加亮”叠加（会被底色吃掉），改成正常叠加、颜色压深一点
 function lightTheme() {
-  try {
-    const root = (embedded ? parent.document : document).documentElement;
-    const t = root.dataset.theme;
-    return t === "light" || (t === "system" && matchMedia("(prefers-color-scheme: light)").matches);
-  } catch { return false; }
+  return document.documentElement.dataset.theme === "light";
 }
 const CATEGORIES = [ // 环从内到外：每个类别一道环带。颜色取自土星壁纸的环：金 → 橙 → 玫红 → 紫 → 蓝 → 青
   ["单词", "#f6c77a"], ["表达", "#f0955a"], ["语法", "#e0607a"], ["发音", "#b65cc0"], ["听力", "#6f86e6"], ["语用", "#3fbfb2"],
@@ -51,7 +47,8 @@ function resize() {
 addEventListener("resize", resize);
 resize();
 
-scene.add(new THREE.AmbientLight(0xffe8dc, 0.35));
+const ambient = new THREE.AmbientLight(0xffe8dc, 0.35);
+scene.add(ambient);
 const light = new THREE.DirectionalLight(0xffd9b8, 2.2); // 远处的太阳，从左上方照过来
 light.position.set(-6, 3, 4);
 scene.add(light);
@@ -131,16 +128,33 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261020-light1");
+artLightMap.colorSpace = THREE.NoColorSpace;
+const planetArt = {
+  artLight: { value: artLightMap }, artBlend: { value: 0 }, artDaylight: { value: 0 },
+  artXf: { value: new THREE.Vector3(1, 0, 0) }, artScreen: { value: new THREE.Vector3(1, 1, 1) },
+};
 function softEdge(mat, width = 0.5) {
   mat.transparent = true;
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, planetArt);
+    sh.fragmentShader = `uniform sampler2D artLight;
+      uniform float artBlend, artDaylight; uniform vec3 artXf, artScreen;\n` + sh.fragmentShader;
     sh.fragmentShader = sh.fragmentShader.replace("#include <dithering_fragment>", `#include <dithering_fragment>
       float facingSoft = abs(dot(normalize(normal), normalize(vViewPosition)));
-      gl_FragColor.a *= smoothstep(0.0, ${width.toFixed(2)}, facingSoft);`);
+      gl_FragColor.a *= smoothstep(0.0, mix(${width.toFixed(2)},.035,artBlend), facingSoft);
+      vec2 artP = vec2(gl_FragCoord.x/artScreen.z,artScreen.y-gl_FragCoord.y/artScreen.z);
+      artP = (artP-artXf.yz)/(artXf.x*artScreen.x);
+      if (artBlend > 0.0 && artP.x >= 0.0 && artP.x <= 1.0 && artP.y >= 0.0 && artP.y <= 2.1704) {
+        vec3 sideLight = texture2D(artLight,vec2(artP.x,1.0-artP.y/2.1704)).rgb*2.0;
+        sideLight = mix(sideLight,max(sideLight,vec3(.58)),artDaylight);
+        vec3 surfaceColor = sRGBTransferOETF(vec4(diffuseColor.rgb,1.0)).rgb;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb,sideLight*surfaceColor,artBlend);
+      }`);
   };
   return mat;
 }
-const planet = new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 48),
+const planet = new THREE.Mesh(new THREE.SphereGeometry(0.62, 96, 64),
   softEdge(new THREE.MeshStandardMaterial({ map: bandsTexture(), roughness: 0.9 }), 0.25)); // 真实土星的纬度带（与近景同一套云层）
 // 自转轴和环面垂直（北极朝着环面的法线），绕自己的轴慢慢转
 const planetAxis = new THREE.Group();
@@ -423,8 +437,8 @@ view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 // 再把整幅画面往右上挪（ox、oy：屏幕宽高的比例），星球就只在左边露出一大块。
 // 方位角不固定：沿用切换那一刻全景镜头所在的方向，过渡时镜头只往里推、略微压低、慢慢歪过去，不绕着星球转
 // 对照壁纸调的：镜头差不多悬在环的外沿上方往回看星球，脚下这段环很宽、铺满下半屏，环斜着从右上方扫到左下方，挡在星球下半边前面
-const NEAR = { dist: 2.1, elev: 0.35, roll: 0.4, ox: 0.6, oy: 0 };
-// 近景那张图里星球的圆（屏幕宽为单位，y 向下）和环的朝向：镜头飞到最后要和它重合，淡入时星球“原地”换成图
+const NEAR = { dist: 2.1, elev: Math.asin(.12 / Math.hypot(.68,.73,.12)), roll: 0.4, ox: 0.6, oy: 0 };
+// 近景星环遮罩里的星球圆（屏幕宽为单位，y 向下）和轴向，作为同一颗 3D 球的镜头终点。
 const ART_PLANET = { cx: -0.5088, cy: 1.4279, r: 1.2143 };
 const ART_POLE = Math.atan2(-0.73, -0.68); // 图里环面法线在屏幕上指向左上（y 向下）
 const PLANET_R = 0.62;
@@ -443,7 +457,7 @@ function nearEnd(az) {
       tmpCam.up.set(0, 1, 0).applyQuaternion(ringQuat).applyAxisAngle(fwd, roll);
       tmpCam.lookAt(0, 0, 0); tmpCam.updateMatrixWorld();
       const c = tmpA.set(0, 0, 0).project(tmpCam), n = tmpB.set(0, 0.3, 0).applyQuaternion(ringQuat).project(tmpCam);
-      return Math.atan2(-(n.y - c.y) / H * W, n.x - c.x); // 屏幕上 y 向下
+      return Math.atan2(-(n.y - c.y) * H, (n.x - c.x) * W); // NDC → actual screen aspect
     };
     let best = 0, err = 9;
     for (let r = -Math.PI; r < Math.PI; r += 0.02) {
@@ -483,7 +497,7 @@ function placeCamera() {
   const W = innerWidth, H = innerHeight;
   camera.setViewOffset(W, H, end.ox * m, (end.oy - view.lift * H * 0.18) * m, W, H);
 }
-// 近景图跟着 3D 星球走：算出星球此刻在屏幕上的圆，把图缩放、平移到图里的星球和它重合（飞近时图从星球身上“长”出来）
+// 星环层跟随 3D 星球投影缩放和平移，使遮罩圆始终对齐球体。
 const xfV = new THREE.Vector3(), XF = { s: 1, tx: 0, ty: 0 };
 function planetToArt() {
   const W = innerWidth, H = innerHeight, f = (H / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -776,13 +790,19 @@ async function load() {
 
 // ---------- 动画：只在看得见时渲染 ----------
 let running = !embedded, last = performance.now(), loadTimer = 0;
-// 近景的“画”（见 saturn-art.js）：镜头飞近到后半程，慢慢盖过 3D 的场景；完全盖住以后就不画 3D 了
+// 近景星环随镜头推近浮现；3D 星球始终保留，沿用同一纹理坐标与自转时钟。
 const art = createNearArt(renderer);
 let artFade = 0;
 function frame(now) {
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const k = reduce ? 0.2 : 1;
+  const daylight = lightTheme();
+  ambient.intensity = daylight ? .65 : .35;
+  light.intensity = daylight ? 1.8 : 2.2;
+  haze.visible = !daylight;
+  haze.material.opacity = 1 - THREE.MathUtils.smoothstep(near.m, .3, .6);
+  if (dust) dust.material.color.set(daylight ? 0x877458 : 0xf2d6bd);
   for (const n of nebulae) { // 星云很慢地漂移、呼吸
     const d = n.userData;
     n.position.set(d.base.x + Math.sin(t * 0.03 + d.phase) * 3, d.base.y + Math.cos(t * 0.025 + d.phase) * 2, d.base.z);
@@ -839,11 +859,18 @@ function frame(now) {
   if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   placeLight();
+  const artXf = planetToArt();
+  planetArt.artBlend.value = THREE.MathUtils.smoothstep(near.m, .45, .95);
+  planetArt.artDaylight.value = daylight ? 1 : 0;
+  planetArt.artXf.value.set(artXf.s, artXf.tx, artXf.ty);
+  planetArt.artScreen.value.set(innerWidth, innerHeight, renderer.getPixelRatio());
   artFade = Math.min(1, Math.max(0, (near.m - 0.35) / 0.55)); // 近景图贴着星球、从半路慢慢淡入 // 3D 的环淡出以后、星球快和图重合时淡入
-  if (artFade < 1) renderer.render(scene, camera);
+  // One globe, one orientation and one rotation clock in both views. Only the
+  // ring layer is composited on top, so no second planet can cross-fade through.
+  renderer.render(scene, camera);
   if (artFade > 0) {
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
-    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: false, xf: planetToArt() });
+    art.render({ time: t, spin: near.spin, fade: artFade, focus, light: daylight, xf: artXf });
   }
   if (running) requestAnimationFrame(frame);
 }

@@ -1,5 +1,6 @@
-// 近景：星球和细线星环是离线画好的图（scripts/saturn_lab/render_lines.py），拆成三张：
-//   saturn-near-base.jpg   除外圈“会闪的线”以外的一切（星球、夜空、内圈连续的亮线）
+// 近景：细线星环是离线画好的图（scripts/saturn_lab/render_lines.py），拆成三张；
+// 星球始终由 saturn.js 的同一颗 3D 球绘制，这一层只合成星环与遮挡。
+//   saturn-near-base.jpg   夜空、内圈连续的亮线，不含星球
 //   saturn-near-flick.jpg  外圈会时隐时现的那部分线（全亮时的亮度 × 2）
 //   saturn-near-data.png   每个像素：沿环的时间坐标 tau（R、G 16 位，近处疏、远处密：同样的流动，近处快、远处慢）、
 //                          它属于哪根线（B，1–255；0 = 不闪）
@@ -10,19 +11,32 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-clouds5";
+const V = "v=20261020-light1";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
 const RING_FRAG = `
 precision highp float;
-uniform sampler2D base, flick, data, planet, geo, bands; uniform float turn; uniform vec2 res, xfT; uniform float aspect, fade, flow; uniform vec3 xf; // xf.x 缩放、xf.z 屏幕 CSS 宽；xfT 平移（CSS 像素）
+uniform sampler2D base, flick, data, matte; uniform float lightMode; uniform vec2 res, xfT; uniform float aspect, fade, flow; uniform vec3 xf;
 float fh(float x) { return fract(sin(x) * 43758.5453); }
+// The SAME 3D sphere remains underneath throughout the flight. Punch out its
+// visible area; the foreground ring still masks its lower limb.
+float sphereWindow(vec2 p) {
+  float disc = 1.0 - smoothstep(1.2133, 1.2153, length(p - vec2(-0.5088, 1.4279)));
+  float edge = mix(1.454,1.367,clamp((p.x+.1)/.1,0.0,1.0));
+  edge = mix(edge,1.226,clamp(p.x/.15,0.0,1.0));
+  edge = mix(edge,1.085,clamp((p.x-.15)/.15,0.0,1.0));
+  edge = mix(edge,.933,clamp((p.x-.3)/.15,0.0,1.0));
+  edge = mix(edge,.825,clamp((p.x-.45)/.1,0.0,1.0));
+  edge = mix(edge,.781,clamp((p.x-.55)/.07,0.0,1.0));
+  return disc * (1.0 - smoothstep(edge-.006,edge+.006,p.y));
+}
 void main() {
   float px = res.x / xf.z; // 每个 CSS 像素多少设备像素（xf.z 里存着屏幕 CSS 宽）
   vec2 cssP = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / px;
   vec2 q = (cssP - xfT) / (xf.x * xf.z);
+  float coverage = 1.0 - sphereWindow(q);
   vec2 uv = vec2(q.x, q.y / aspect);
   // 图缩小跟着星球时（xf.x < 1），边上要处理，不能露出矩形的硬边；落定（xf.x = 1）以后都不起作用：
   //  · 缩得比较小：图内部四边大范围化开
@@ -35,23 +49,17 @@ void main() {
   bool outR = uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0;
   float a = fade * mix(1.0, edgeBig, big);
   if (uv.x < 0.0) { a *= exp(uv.x / 0.08); uv.x = -uv.x; }   // 左边：镜像延伸，慢慢淡出
-  vec3 skyc = vec3(0.03, 0.04, 0.05);
+  vec3 skyc = mix(vec3(0.03, 0.04, 0.05), vec3(238.0,233.0,224.0)/255.0, lightMode);
   if (outR) {
     float cover = smoothstep(0.75, 0.95, s1); // 快铺满时，图外那一窄条填夜空色（盖住后面的 3D）
     if (cover * fade < 0.002) discard;
-    gl_FragColor = vec4(skyc, fade * cover);
+    gl_FragColor = vec4(skyc, fade * cover * coverage);
     return;
   }
   if (a < 0.002) discard;
   vec2 st = vec2(uv.x, 1.0 - uv.y);
+  if (q.x >= 0.0) coverage = 1.0-texture2D(matte,st).r;
   vec3 col = texture2D(base, st).rgb;
-  // 星球：光照明暗那一层 × 表面纹理（按这个像素的经纬度查，经度随时间平移——球在自转）
-  vec3 pl = texture2D(planet, st).rgb;
-  if (pl.r + pl.g + pl.b > 0.002) {
-    vec4 g = texture2D(geo, st);
-    float lat = (g.r * 255.0 * 256.0 + g.g * 255.0) / 65535.0, lon = (g.b * 255.0 * 256.0 + g.a * 255.0) / 65535.0;
-    col += pl * 2.0 * texture2D(bands, vec2(fract(lon + turn), lat)).rgb;
-  }
   vec4 d = texture2D(data, st);
   float lid = floor(d.b * 255.0 + 0.5);
   if (lid > 0.5) {
@@ -63,8 +71,21 @@ void main() {
     float dash = smoothstep(thr - 0.12, thr + 0.12, mix(n0, n1, f));
     col += texture2D(flick, st).rgb * 0.5 * (0.25 + 0.75 * dash);
   }
-  col = mix(skyc, col, s1 < 0.9999 ? edgeSmall : 1.0);
-  gl_FragColor = vec4(col, a);
+  if (lightMode > .5) {
+    // Remove the baked night sky, then render the same lines as colored matter
+    // over a warm daylight backdrop. No image inversion or bright additive ink.
+    vec3 rawSky = vec3(.012,.019,.026) + clamp(1.0-q.y/1.3,0.0,1.0)*vec3(.018,.024,.030);
+    vec3 nightSky = (1.0-exp(-rawSky*1.08))/(1.0-exp(-1.08));
+    vec3 energy = max(col-nightSky*coverage,vec3(0.0));
+    float strength = max(energy.r,max(energy.g,energy.b));
+    vec3 hue = energy/max(strength,.001);
+    vec3 ink = vec3(.10) + hue*.45;
+    col = mix(skyc,ink,1.0-exp(-strength*2.2));
+  } else {
+    col /= max(coverage,.001);
+  }
+  col = mix(skyc,col,s1 < .9999 ? edgeSmall : 1.0);
+  gl_FragColor = vec4(col,a*coverage);
 }`;
 
 const ROCK_VERT = `
@@ -76,13 +97,13 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 const ROCK_FRAG = `
-uniform sampler2D atlas; uniform float fade;
+uniform sampler2D atlas; uniform float fade, lightMode;
 varying vec3 vColor; varying float vAlpha, vSprite, vAngle;
 void main() {
   // 点的中间一半是石头本身，外面是一圈柔和的光晕（壁纸里的碎石是发光的）
   vec2 q = gl_PointCoord - 0.5;
   float r = length(q) * 2.0;
-  float halo = exp(-r * r * 9.0) * 0.55;
+  float halo = exp(-r * r * 9.0) * 0.55 * (1.0-lightMode);
   float c = cos(vAngle), s = sin(vAngle);
   vec2 p = vec2(c * q.x - s * q.y, s * q.x + c * q.y) * 2.0 + 0.5;
   vec4 t = vec4(0.0);
@@ -93,7 +114,9 @@ void main() {
   float a = (t.a + halo * (1.0 - t.a)) * vAlpha * fade;
   if (a < 0.003) discard;
   vec3 rgb = vColor * (t.rgb * t.a * 1.6 + halo * (1.0 - t.a));
-  gl_FragColor = vec4(rgb * vAlpha * fade, a); // 加亮叠在环上
+  gl_FragColor = lightMode > .5
+    ? vec4(vColor*(.7+.3*t.r),a)
+    : vec4(rgb * vAlpha * fade, a);
 }`;
 
 export function createNearArt(renderer) {
@@ -107,11 +130,9 @@ export function createNearArt(renderer) {
   };
   const ringU = {
     base: { value: tex("saturn-near-base.jpg") }, flick: { value: tex("saturn-near-flick.jpg") },
+    matte: { value: tex("saturn-near-matte.png") },
     data: { value: tex("saturn-near-data.png", true) },
-    planet: { value: tex("saturn-near-planet.jpg") }, geo: { value: tex("saturn-near-geo.png", true) },
-    bands: { value: (() => { const t = loader.load("/static/saturn-bands-near.jpg?v=20261020-clouds5"); t.colorSpace = THREE.NoColorSpace;
-      t.wrapS = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; return t; })() },
-    turn: { value: 0 },
+    lightMode: { value: 0 },
     res: { value: new THREE.Vector2(1, 1) }, aspect: { value: ART.aspect }, fade: { value: 0 }, flow: { value: 0 },
     xf: { value: new THREE.Vector3(1, 0, 1) }, xfT: { value: new THREE.Vector2(0, 0) },
   };
@@ -178,7 +199,7 @@ export function createNearArt(renderer) {
   let rockGroupXf = { s: 1, tx: 0, ty: 0 };
   const atlas = tex("saturn-rocks.png");
   const rockMat = new THREE.ShaderMaterial({
-    uniforms: { atlas: { value: atlas }, ratio: { value: 1 }, fade: { value: 0 } },
+    uniforms: { atlas: { value: atlas }, ratio: { value: 1 }, fade: { value: 0 }, lightMode: { value: 0 } },
     vertexShader: ROCK_VERT, fragmentShader: ROCK_FRAG,
     transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, // 加亮
@@ -240,23 +261,27 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
           spinA: (Math.random() - 0.5) * 0.8, off: 0 };
       }
     },
-    render({ time, spin, fade, focus, xf = { s: 1, tx: 0, ty: 0 } }) {
+    render({ time, spin, fade, focus, light = false, xf = { s: 1, tx: 0, ty: 0 } }) {
       const ratio = renderer.getPixelRatio(), W = innerWidth, H = innerHeight;
       ringU.res.value.set(W * ratio, H * ratio);
       ringU.xf.value.set(xf.s, 0, W); ringU.xfT.value.set(xf.tx, xf.ty);
       rockGroupXf = xf;
       ringU.fade.value = fade;
+      ringU.lightMode.value = light ? 1 : 0;
       ringU.flow.value = spin * SPIN_SCALE * 15; // 外圈的明暗段沿环流动
-      ringU.turn.value = time * 0.006; // 星球自转：表面纹理沿经度慢慢流动（约 3 分钟转一圈）
       rockCam.right = W; rockCam.bottom = -H; rockCam.updateProjectionMatrix();
       rockMat.uniforms.ratio.value = ratio; rockMat.uniforms.fade.value = fade;
+      rockMat.uniforms.lightMode.value = light ? 1 : 0;
+      const blending = light ? THREE.NormalBlending : THREE.CustomBlending;
+      if (rockMat.blending !== blending) { rockMat.blending = blending; rockMat.needsUpdate = true; }
       const spinPath = spin * SPIN_SCALE / 6.2831853;
       if (paths && tauTab && lineU) {
         const a = dustPts.geometry.attributes, dim = focus >= 0 ? 0.35 : 1;
         dust.forEach((s, i) => {
           const vis = place(a, i, s, W, H, spinPath);
           col.copy(white).lerp(gold, s.warm);
-          a.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
+          if (light) col.setRGB(.34 + .10*s.warm, .28 + .06*s.warm, .19);
+          a.pcolor.setXYZ(i, col.r * (light ? 1 : 1.5), col.g * (light ? 1 : 1.5), col.b * (light ? 1 : 1.5));
           const near = s.depth; // 远小近大
           a.psize.setX(i, s.core * near / 0.55 * 2 * Math.max(0.3, rockGroupXf.s)); // 石头占点的中间一半，外面是光晕
           a.palpha.setX(i, vis * dim * (s.tw ? 0.55 + 0.45 * Math.sin(time * s.tw + s.ph) : 0.9));
@@ -269,7 +294,8 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
             const vis = place(g, i, r.art, W, H, spinPath);
             r.sx = r.art.sx; r.sy = r.art.sy; r.sHidden = r.art.sHidden;
             col.set(r.color);
-            g.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
+            if (light) col.convertLinearToSRGB().multiplyScalar(.55);
+            g.pcolor.setXYZ(i, col.r * (light ? 1 : 1.5), col.g * (light ? 1 : 1.5), col.b * (light ? 1 : 1.5));
             const near = 0.25 + 0.75 * r.art.depth; // GAP 也远小近大，但远处不会小到点不着
             g.psize.setX(i, (2.6 + 0.8 * r.stab) * r.vary * near * (r.fade > 0.5 && focus >= 0 ? 1.2 : 1) / 0.55 * 2);
             g.palpha.setX(i, vis * (0.1 + 0.9 * r.fade));

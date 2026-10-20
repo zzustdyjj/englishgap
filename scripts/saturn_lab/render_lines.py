@@ -239,6 +239,7 @@ Image.fromarray(np.round(A0*255).astype(np.uint8)).save(ROOT/"static/saturn-near
 ALB_MEAN=np.array([.774,.734,.641])
 tone=lambda x:(1-np.exp(-np.clip(x,0,None)*1.08))/(1-np.exp(-1.08))
 vis=(inside*(1-cover))[...,None]
+Image.fromarray(np.round(vis[...,0]*255).astype(np.uint8)).save(ROOT/"static/saturn-near-matte.png",optimize=True)
 PL=tone(planet_lit*vis)/ALB_MEAN
 Image.fromarray(np.round(np.clip(PL*.5,0,1)*255).astype(np.uint8)).save(ROOT/"static/saturn-near-planet.jpg",quality=95,subsampling=0)
 # 经纬度：R、G = 纬度（16 位，0 = 南极 … 1 = 北极），B、A = 经度（16 位，0..1）
