@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot6";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot7";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -107,6 +107,13 @@ const nebulae = [];
 }
 
 // ---------- 土星 ----------
+// 表面：scripts/saturn_lab/make_bands.py 生成的展开图（层级分明、互相交错起伏的纬度带，北极六边形）；近景也查同一张
+function bandsTexture() {
+  const t = new THREE.TextureLoader().load("/static/saturn-bands.jpg?v=20261020-bands1");
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
 function stripeTexture(colors) {
   const c = Object.assign(document.createElement("canvas"), { width: 64, height: 256 });
   const x = c.getContext("2d");
@@ -134,13 +141,17 @@ function softEdge(mat, width = 0.5) {
   return mat;
 }
 const planet = new THREE.Mesh(new THREE.SphereGeometry(0.62, 48, 48),
-  softEdge(new THREE.MeshStandardMaterial({ map: stripeTexture(["#f0d3a4", "#e6c08e", "#f4dfba", "#d9b07c", "#9fb0b3", "#b7c1bd"]), roughness: 0.9 }))); // 金色区带间夹着青灰色风带（和近景一致）
-scene.add(planet);
+  softEdge(new THREE.MeshStandardMaterial({ map: bandsTexture(), roughness: 0.9 }), 0.25)); // 真实土星的纬度带（和近景同一张图）
+// 自转轴和环面垂直（北极朝着环面的法线），绕自己的轴慢慢转
+const planetAxis = new THREE.Group();
+planetAxis.rotation.set(0.22, 0, -0.12); // 和环一样的倾斜
+planetAxis.add(planet);
+scene.add(planetAxis);
 // Write the sphere depth in the opaque pass, independently of transparent sorting.
 // The visible sphere keeps its soft edge; front ring fragments pass depth, rear ones fail.
 const planetDepth = new THREE.Mesh(planet.geometry, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true }));
 planetDepth.renderOrder = -2;
-scene.add(planetDepth);
+planetAxis.add(planetDepth);
 const haze = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture("rgba(242, 201, 154, .35)", "rgba(242, 201, 154, .08)"),
   transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
 haze.scale.set(2.1, 2.1, 1);
@@ -506,7 +517,7 @@ function setView(mode, animate = true) {
   const ratio = Math.min(devicePixelRatio || 1, near.target ? 3 : 1.5); // 静态近景贴图按设备像素显示；全景保留原性能上限
   if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); resize(); }
   if (!animate) near.m = near.target;
-  if (near.target && !near.bands) buildNearRing();
+  // （3D 的近景光丝不再用：过渡只留一套环）
   document.body.dataset.view = mode;
   try { localStorage.setItem("saturnView", mode); } catch {}
 }
@@ -783,7 +794,6 @@ function frame(now) {
   // 两种看法之间：约 1.4 秒飞过去
   if (near.m !== near.target) {
     near.m = near.target > near.m ? Math.min(1, near.m + dt / (reduce ? 0.3 : 1.4)) : Math.max(0, near.m - dt / (reduce ? 0.3 : 1.4));
-    if (near.m > 0 && !near.bands) buildNearRing();
   }
   if (near.bands) {
     // 飞近途中浮现，后半程又淡出：等近景的图（带它自己的环）淡入时，3D 这边只剩星球，两套环不会叠在一起
@@ -802,7 +812,7 @@ function frame(now) {
     }
   }
   if (near.glow) {
-    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8) * (1 - Math.min(1, Math.max(0, (near.m - 0.4) / 0.4)));
+    near.glow.material.uniforms.opacity.value = 0; // 过渡里只留一套环：近景的环从星球身上长出来，3D 的近景光丝、光点不再出现
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }

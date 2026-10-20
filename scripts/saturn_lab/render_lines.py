@@ -175,35 +175,14 @@ coeff=np.array([[-7.97557,-6.67615,-.88369],[5.64364,4.71229,.06875],[-6.19954,-
 planet=np.zeros((H,W,3),np.float32)
 for basis,c in zip([np.ones_like(nx),nx,ny,nz,nx*ny,nx*nz,ny*nz],coeff):planet+=basis[...,None]*c
 planet=np.clip(planet,0,1)
-# 真实土星的表面：和赤道平行的浅色区、深色带，带的边缘有一点波动，带里有沿经度拉长的细纹。
-# 赤道方向按环的倾斜定（环面法线在屏幕上指向左上，北极略朝向镜头）；明暗只差几个百分点，保持柔和
+# 表面的纬度带不画在这里：手机上按每个像素的经纬度去查 saturn-bands.jpg，并随时间沿经度平移（看得出在自转）。
+# 这里只留光照明暗（planet 是“平均颜色”的星球），另外算出经纬度存成数据图。
+# 自转轴：环面法线在屏幕上指向左上，北极略朝向镜头
 pole=np.array([-.68,-.73,.12]); pole/=np.linalg.norm(pole)
-lat=nx*pole[0]+ny*pole[1]+nz*pole[2]                      # -1..1
+sl=np.clip(nx*pole[0]+ny*pole[1]+nz*pole[2],-1,1)
+lat=np.arcsin(sl)
 east=np.cross(pole,[0,0,1.]); east/=np.linalg.norm(east); north2=np.cross(pole,east)
 lon=np.arctan2(nx*north2[0]+ny*north2[1]+nz*north2[2],nx*east[0]+ny*east[1]+nz*east[2])
-br=np.random.default_rng(11)
-warp=ndimage.map_coordinates(br.random((24,48)).astype(np.float32),[(lat+1)*11.5,(lon+np.pi)/(2*np.pi)*47],order=3,mode="wrap")
-latw=lat+.018*(warp-.5)                                    # 带的边缘轻微起伏
-prof=np.zeros_like(latw)
-for f,a,ph in [(5.5,.045,br.uniform(0,6.3)),(9,.035,br.uniform(0,6.3)),(14,.025,br.uniform(0,6.3)),(23,.014,br.uniform(0,6.3)),(37,.008,br.uniform(0,6.3))]:
-    prof+=a*np.sin(latw*f+ph)
-fine=ndimage.map_coordinates(br.random((64,24)).astype(np.float32),[(latw+1)*31.5,(lon+np.pi)/(2*np.pi)*23],order=3,mode="wrap")
-prof+=.018*(fine-.5)
-eq=np.exp(-(lat/.12)**2)*.035                              # 赤道带略亮
-band=1+1.7*prof+eq
-tint=np.stack([np.ones_like(prof),1+1.0*prof,1+2.2*prof],2)  # 暗带偏褐，亮区偏米白
-polar=1-.18*np.clip((np.abs(lat)-.75)/.25,0,1)               # 两极略暗、偏灰
-# 青灰色的风带（像木星那样一眼看得出）：几条宽窄不一的带，边缘随经度起伏，带里有细纹
-grey=np.zeros_like(lat)
-for c0,w0,k in [(-.38,.07,.85),(-.16,.035,.6),(.12,.05,.75),(.33,.03,.55),(.52,.06,.7)]:
-    edge_w=.012*(ndimage.map_coordinates(br.random((8,32)).astype(np.float32),[np.full_like(lat,3.5),(lon+np.pi)/(2*np.pi)*31],order=3,mode="wrap")-.5)
-    d=np.abs(latw+edge_w-c0)/w0
-    grey=np.maximum(grey,k*np.clip(1.25-d,0,1)**1.5)
-grey*=.85+.3*fine
-planet=planet*band[...,None]*tint*polar[...,None]
-lumP=planet.mean(2,keepdims=True)
-greyc=lumP*np.array([.78,.92,1.0])*1.02                         # 同样明暗，换成青灰
-planet=np.clip(planet*(1-.75*grey[...,None])+greyc*(.75*grey[...,None]),0,1)
 diff=np.clip(nx*.72-ny*.66,0,1)
 rim=np.exp(-np.maximum(0,1-rad)*W*pr/1.5)*smooth(.15,.85,diff)*inside
 planet+=rim[...,None]*np.array([.20,.17,.10])
@@ -249,12 +228,24 @@ def compose(I):
     img=img/(1-np.exp(-1.08))
     img=np.clip(img,0,1)
     return img
+planet_lit=planet.copy()
+planet[:]=0                    # 底图里不放星球（星球单独一层，手机上乘表面纹理）
 A0=compose(I_base)
 A1=compose(I_full)
 B=np.clip(A1-A0,0,1)  # 外圈会闪那部分线的亮度（全亮时）
 # 静态预览 = 手机上 t=0 的样子：A0 + B ×（.25 + .75 × dash）
-img=np.clip(A0+B*(.25+.75*dash)[...,None],0,1)
 Image.fromarray(np.round(A0*255).astype(np.uint8)).save(ROOT/"static/saturn-near-base.jpg",quality=96,subsampling=0)
+# 星球这一层：光照明暗 × 可见程度（被前面的环挡住的部分去掉），除以表面纹理的平均颜色——手机上乘回纹理，平均下来还是原来的颜色
+ALB_MEAN=np.array([.774,.734,.641])
+tone=lambda x:(1-np.exp(-np.clip(x,0,None)*1.08))/(1-np.exp(-1.08))
+vis=(inside*(1-cover))[...,None]
+PL=tone(planet_lit*vis)/ALB_MEAN
+Image.fromarray(np.round(np.clip(PL*.5,0,1)*255).astype(np.uint8)).save(ROOT/"static/saturn-near-planet.jpg",quality=95,subsampling=0)
+# 经纬度：R、G = 纬度（16 位，0 = 南极 … 1 = 北极），B、A = 经度（16 位，0..1）
+la=np.clip(lat/np.pi+.5,0,1)*65535; lo=np.clip(lon/(2*np.pi)+.5,0,1)*65535
+geo=np.stack([la//256,la%256,lo//256,lo%256],2).astype(np.uint8)
+Image.fromarray(geo,"RGBA").save(ROOT/"static/saturn-near-geo.png",optimize=True)
+img=np.clip(A0+B*(.25+.75*dash)[...,None]+np.clip(PL*.5,0,1)*2*ALB_MEAN,0,1)  # 静态预览：纹理取平均色
 Image.fromarray(np.round(np.clip(B*2,0,1)*255).astype(np.uint8)).save(ROOT/"static/saturn-near-flick.jpg",quality=94,subsampling=0)
 # 数据图：R、G = 沿环的时间坐标 tau（16 位），B = 线的编号，A = 暂不用
 ph=np.clip(tau_of(phi),0,1)*65535  # 存 tau（不是 phi）：手机上流动按它走，近快远慢
