@@ -150,7 +150,7 @@ def fhash(x): return np.mod(np.sin(x)*43758.5453,1.0)
 # 沿环的“时间坐标” tau：近处（前面、下方）流得快，绕到土星后面的远处流得慢（约三分之一）。
 # v(phi)：phi 从后上方（约 -140°）经右肩（约 20°）到前下方（约 110°）递增
 PHI_GRID=np.linspace(-np.pi,np.pi,4097)
-V_PHI=.3+.7*smooth(-.6,1.2,PHI_GRID)
+V_PHI=.15+.85*smooth(-1.6,1.9,PHI_GRID)**1.3  # 远处约为近处的 0.15；从右肩起一路加速到左下
 TAU_GRID=np.concatenate([[0],np.cumsum((1/V_PHI[1:]+1/V_PHI[:-1])/2*np.diff(PHI_GRID))]); TAU_GRID/=TAU_GRID[-1]
 def tau_of(phi_): return np.interp(phi_,PHI_GRID,TAU_GRID)
 def dash_at(phi_,lid,t=0.):

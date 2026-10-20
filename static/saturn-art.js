@@ -10,7 +10,7 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-rot3";
+const V = "v=20261020-rot4";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
@@ -101,7 +101,10 @@ export function createNearArt(renderer) {
   });
   const scatter = (t) => 0.014 * Math.min(1, Math.max(0, (t - 0.5) / 0.4)) ** 1.5; // 离线最多多远（环坐标）
   // 每一圈的“时间表”：沿路走过的屏幕距离 ÷ 这里的速度。速度近处快（前面那段、越往左下越快）、远处慢（星球后面那段约三分之一）
-  const vAt = (t) => 0.3 + 0.7 * Math.min(1, Math.max(0, (t - 0.4) / 0.45)) ** 1.2;
+  // 远处约为近处的 0.15（近处快 6–7 倍），从后面那段中途就开始加速，经右肩一路快到左下
+  const vAt = (t) => 0.15 + 0.85 * Math.min(1, Math.max(0, (t - 0.2) / 0.75)) ** 1.3;
+  // 远近的大小：后面那段越靠后越小（最远约 0.35），右肩一带正常，前面那段越往左下越大
+  const depthSize = (t) => t < 0.5 ? 0.35 + 0.65 * Math.min(1, Math.max(0, (t - 0.1) / 0.4)) ** 1.2 : 1 + 0.35 * Math.min(1, (t - 0.5) / 0.45);
   fetch(`/static/saturn-ring-paths.bin?${V}`).then((r) => r.arrayBuffer()).then((b) => {
     paths = new Float32Array(b);
     tauTab = new Float32Array(PATH.nu * PATH.nt);
@@ -188,6 +191,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
     if (t < 0.5) vis = Math.min(1, Math.max(0, (Math.hypot(x - pcx, y - pcy) - pr) * W / 3)); // 后面那段：被土星挡住
     attr.position.setXYZ(i, x * W, -y * W, 0);
     s.sx = x * W; s.sy = y * W; s.sHidden = vis < 0.5 || x < 0 || x > 1 || y * W < 0 || y * W > H;
+    s.depth = depthSize(t);
     return vis;
   }
   return {
@@ -215,7 +219,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
           const vis = place(a, i, s, W, H, spinPath);
           col.copy(white).lerp(gold, s.warm);
           a.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
-          const near = 0.75 + 0.5 * Math.min(1, Math.max(0, s.sy / H)); // 越往下越近、越大
+          const near = s.depth; // 远小近大
           a.psize.setX(i, s.core * near / 0.55 * 2); // 石头占点的中间一半，外面是光晕
           a.palpha.setX(i, vis * dim * (s.tw ? 0.55 + 0.45 * Math.sin(time * s.tw + s.ph) : 0.9));
           a.sprite.setX(i, s.sprite); a.angle.setX(i, s.angle + time * s.spinA * 0.3);
@@ -228,7 +232,7 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
             r.sx = r.art.sx; r.sy = r.art.sy; r.sHidden = r.art.sHidden;
             col.set(r.color);
             g.pcolor.setXYZ(i, col.r * 1.5, col.g * 1.5, col.b * 1.5);
-            const near = 0.8 + 0.4 * Math.min(1, Math.max(0, r.sy / H));
+            const near = 0.25 + 0.75 * r.art.depth; // GAP 也远小近大，但远处不会小到点不着
             g.psize.setX(i, (2.6 + 0.8 * r.stab) * r.vary * near * (r.fade > 0.5 && focus >= 0 ? 1.2 : 1) / 0.55 * 2);
             g.palpha.setX(i, vis * (0.1 + 0.9 * r.fade));
             g.sprite.setX(i, r.art.sprite); g.angle.setX(i, r.art.angle + time * r.art.spinA * 0.3);
