@@ -245,6 +245,11 @@ class AccountMiddleware:
             if message['type'] == 'http.response.start':
                 message['headers'].extend([(b'x-frame-options', b'SAMEORIGIN'),
                     (b'x-content-type-options', b'nosniff'), (b'referrer-policy', b'no-referrer')])
+                # Account mode bypasses the legacy middleware's cache headers.
+                # Revalidate public assets too, including conditional 304 replies.
+                if scope['path'].startswith('/static/'):
+                    message['headers'] = [(k,v) for k,v in message['headers'] if k.lower() != b'cache-control']
+                    message['headers'].append((b'cache-control', b'no-cache'))
             await downstream_send(message)
 
         send = safe_send

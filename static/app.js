@@ -1466,7 +1466,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html", title: "GAP 库：土星" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261020-cachefix", title: "GAP 库：土星" });
   $("#saturn-layer").append(saturnFrame);
 }
 function saturnShow() {
