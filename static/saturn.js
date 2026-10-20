@@ -646,7 +646,8 @@ canvas.addEventListener("pointermove", (e) => {
     pointer.moved = true;
     // 往右横拖，而且起手在星空里（或左边那一条）：翻回 Iris；按在土星或环上：拖着转它
     const sideways = tx > 0 && Math.abs(tx) > Math.abs(ty);
-    pointer.axis = embedded && sideways && (pointer.sx < EDGE() || !pointer.onSaturn) ? "nav" : "rotate";
+    // 近景里环铺满全屏：只有从左边那三成起手往右划才是回 Iris，其余都是转环
+    pointer.axis = embedded && sideways && (pointer.sx < EDGE() || (near.target !== 1 && !pointer.onSaturn)) ? "nav" : "rotate";
     if (pointer.axis === "nav") tell({ type: "saturn:drag-start", x: pointer.ssx, y: pointer.ssy });
   }
   if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.screenX, y: e.screenY }); // 屏幕坐标：这一层自己在跟着挪
