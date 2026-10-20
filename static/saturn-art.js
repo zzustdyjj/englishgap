@@ -10,7 +10,7 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261020-rot4";
+const V = "v=20261020-rot5";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）

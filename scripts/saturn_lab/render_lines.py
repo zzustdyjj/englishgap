@@ -175,6 +175,25 @@ coeff=np.array([[-7.97557,-6.67615,-.88369],[5.64364,4.71229,.06875],[-6.19954,-
 planet=np.zeros((H,W,3),np.float32)
 for basis,c in zip([np.ones_like(nx),nx,ny,nz,nx*ny,nx*nz,ny*nz],coeff):planet+=basis[...,None]*c
 planet=np.clip(planet,0,1)
+# 真实土星的表面：和赤道平行的浅色区、深色带，带的边缘有一点波动，带里有沿经度拉长的细纹。
+# 赤道方向按环的倾斜定（环面法线在屏幕上指向左上，北极略朝向镜头）；明暗只差几个百分点，保持柔和
+pole=np.array([-.68,-.73,.12]); pole/=np.linalg.norm(pole)
+lat=nx*pole[0]+ny*pole[1]+nz*pole[2]                      # -1..1
+east=np.cross(pole,[0,0,1.]); east/=np.linalg.norm(east); north2=np.cross(pole,east)
+lon=np.arctan2(nx*north2[0]+ny*north2[1]+nz*north2[2],nx*east[0]+ny*east[1]+nz*east[2])
+br=np.random.default_rng(11)
+warp=ndimage.map_coordinates(br.random((24,48)).astype(np.float32),[(lat+1)*11.5,(lon+np.pi)/(2*np.pi)*47],order=3,mode="wrap")
+latw=lat+.018*(warp-.5)                                    # 带的边缘轻微起伏
+prof=np.zeros_like(latw)
+for f,a,ph in [(5.5,.045,br.uniform(0,6.3)),(9,.035,br.uniform(0,6.3)),(14,.025,br.uniform(0,6.3)),(23,.014,br.uniform(0,6.3)),(37,.008,br.uniform(0,6.3))]:
+    prof+=a*np.sin(latw*f+ph)
+fine=ndimage.map_coordinates(br.random((64,24)).astype(np.float32),[(latw+1)*31.5,(lon+np.pi)/(2*np.pi)*23],order=3,mode="wrap")
+prof+=.018*(fine-.5)
+eq=np.exp(-(lat/.12)**2)*.035                              # 赤道带略亮
+band=1+1.7*prof+eq
+tint=np.stack([np.ones_like(prof),1+1.0*prof,1+2.2*prof],2)  # 暗带偏褐，亮区偏米白
+polar=1-.18*np.clip((np.abs(lat)-.75)/.25,0,1)               # 两极略暗、偏灰
+planet=np.clip(planet*band[...,None]*tint*polar[...,None],0,1)
 diff=np.clip(nx*.72-ny*.66,0,1)
 rim=np.exp(-np.maximum(0,1-rad)*W*pr/1.5)*smooth(.15,.85,diff)*inside
 planet+=rim[...,None]*np.array([.20,.17,.10])

@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot4";
+import { createNearArt, ART } from "/static/saturn-art.js?v=20261020-rot5";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -413,6 +413,37 @@ view.dist = baseDist() + 2.5; // 进来时从远处缓缓推近
 // 方位角不固定：沿用切换那一刻全景镜头所在的方向，过渡时镜头只往里推、略微压低、慢慢歪过去，不绕着星球转
 // 对照壁纸调的：镜头差不多悬在环的外沿上方往回看星球，脚下这段环很宽、铺满下半屏，环斜着从右上方扫到左下方，挡在星球下半边前面
 const NEAR = { dist: 2.1, elev: 0.35, roll: 0.4, ox: 0.6, oy: 0 };
+// 近景那张图里星球的圆（屏幕宽为单位，y 向下）和环的朝向：镜头飞到最后要和它重合，淡入时星球“原地”换成图
+const ART_PLANET = { cx: -0.5088, cy: 1.4279, r: 1.2143 };
+const ART_POLE = Math.atan2(-0.73, -0.68); // 图里环面法线在屏幕上指向左上（y 向下）
+const PLANET_R = 0.62;
+let nearRoll = 0, nearRollAz = null;
+const tmpCam = new THREE.PerspectiveCamera(50, 1, 0.05, 500), tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3();
+// 最后那个镜头：距离让星球在屏幕上和图里一样大；歪的角度让环面法线和图里一样指向左上
+function nearEnd(az) {
+  const W = innerWidth, H = innerHeight, f = (H / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const rPx = ART_PLANET.r * W;
+  const dist = PLANET_R * Math.sqrt(1 + (f / rPx) ** 2);
+  if (nearRollAz !== az) {
+    const angleAt = (roll) => {
+      tmpCam.aspect = W / H; tmpCam.updateProjectionMatrix();
+      tmpCam.position.set(Math.sin(az) * Math.cos(NEAR.elev), Math.sin(NEAR.elev), Math.cos(az) * Math.cos(NEAR.elev)).multiplyScalar(dist).applyQuaternion(ringQuat);
+      const fwd = tmpA.copy(tmpCam.position).negate().normalize();
+      tmpCam.up.set(0, 1, 0).applyQuaternion(ringQuat).applyAxisAngle(fwd, roll);
+      tmpCam.lookAt(0, 0, 0); tmpCam.updateMatrixWorld();
+      const c = tmpA.set(0, 0, 0).project(tmpCam), n = tmpB.set(0, 0.3, 0).applyQuaternion(ringQuat).project(tmpCam);
+      return Math.atan2(-(n.y - c.y) / H * W, n.x - c.x); // 屏幕上 y 向下
+    };
+    let best = 0, err = 9;
+    for (let r = -Math.PI; r < Math.PI; r += 0.02) {
+      const d = Math.abs(Math.atan2(Math.sin(angleAt(r) - ART_POLE), Math.cos(angleAt(r) - ART_POLE)));
+      if (d < err) { err = d; best = r; }
+    }
+    nearRoll = best; nearRollAz = az;
+  }
+  // 星球中心在画面中央；把取景窗口挪开，让它落到图里的位置
+  return { dist, roll: nearRoll, ox: W / 2 - ART_PLANET.cx * W, oy: H / 2 - ART_PLANET.cy * W };
+}
 const upWorld = new THREE.Vector3(0, 1, 0), ringNormal = new THREE.Vector3(), lookPt = new THREE.Vector3(), tmpUp = new THREE.Vector3();
 const ringQuat = new THREE.Quaternion(), ringQuatInv = new THREE.Quaternion();
 const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
@@ -429,21 +460,22 @@ function placeCamera() {
   ringQuatInv.copy(ringQuat).invert();
   const m = easeInOut(near.m), f = fullInRing();
   if (m <= 0) near.az = f.az; // 在全景里时一直记着方向，切过去就从这个方向推近
-  const az = near.az, el = lerp(f.el, NEAR.elev, m), dist = lerp(f.dist, NEAR.dist, m);
+  const end = m > 0 ? nearEnd(near.az) : null;
+  const az = near.az, el = lerp(f.el, NEAR.elev, m), dist = lerp(f.dist, end ? end.dist : NEAR.dist, m);
   camera.position.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(dist).applyQuaternion(ringQuat);
   lookPt.set(0, lerp(-0.05 - view.lift, 0, m), 0);
   ringNormal.set(0, 1, 0).applyQuaternion(ringQuat);
   const fwd = tmpV.copy(lookPt).sub(camera.position).normalize();
-  camera.up.lerpVectors(upWorld, ringNormal, m).normalize().applyAxisAngle(fwd, NEAR.roll * m);
+  camera.up.lerpVectors(upWorld, ringNormal, m).normalize().applyAxisAngle(fwd, (end ? end.roll : 0) * m);
   camera.lookAt(lookPt);
   if (m <= 0) { if (camera.view?.enabled) camera.clearViewOffset(); return; }
   const W = innerWidth, H = innerHeight;
-  camera.setViewOffset(W, H, NEAR.ox * W * m, (NEAR.oy * H - view.lift * H * 0.18) * m, W, H);
+  camera.setViewOffset(W, H, end.ox * m, (end.oy - view.lift * H * 0.18) * m, W, H);
 }
-// 太阳跟着镜头走（从镜头的左上方照过来）：不管从哪个方向看，星球都是亮面朝着你、边上一道暗
+// 太阳跟着镜头走，从镜头的右上方照过来——和近景那张图一样（右上亮、左下暗），过渡时明暗面不会翻过去
 const lightDir = new THREE.Vector3();
 function placeLight() {
-  lightDir.set(-0.95, 0.5, 0.12).applyQuaternion(camera.quaternion).multiplyScalar(8);
+  lightDir.set(0.68, 0.62, 0.4).applyQuaternion(camera.quaternion).multiplyScalar(8);
   light.position.copy(lightDir);
 }
 
@@ -620,9 +652,9 @@ canvas.addEventListener("pointermove", (e) => {
   if (pointer.axis === "nav") tell({ type: "saturn:drag", x: e.screenX, y: e.screenY }); // 屏幕坐标：这一层自己在跟着挪
   if (pointer.axis === "rotate" && near.target === 1) {
     const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
-    const d = (dx - dy * 0.6) * 0.004; // 环是斜的：顺着环的方向拖（往右或往上）都算往前转
+    const d = (dx - dy * 0.6) * 0.0016; // 环是斜的：顺着环的方向拖（往右或往上）都算往前转；转得慢，显得稳
     near.spinT += d;
-    near.vel = near.vel * 0.6 + (d / dtp) * 0.4;
+    near.vel = Math.max(-0.35, Math.min(0.35, near.vel * 0.6 + (d / dtp) * 0.4)); // 甩得再快也有上限
     pointer.t = now;
   } else if (pointer.axis === "rotate") {
     const dx = e.clientX - pointer.x, dy = e.clientY - pointer.y, now = performance.now(), dtp = Math.max(8, now - pointer.t) / 1000;
@@ -741,7 +773,8 @@ function frame(now) {
     if (near.m > 0 && !near.bands) buildNearRing();
   }
   if (near.bands) {
-    const show = Math.max(0, (near.m - 0.25) / 0.75); // 镜头快到了再浮现
+    // 飞近途中浮现，后半程又淡出：等近景的图（带它自己的环）淡入时，3D 这边只剩星球，两套环不会叠在一起
+    const show = Math.min(1, Math.max(0, (near.m - 0.2) / 0.25)) * (1 - Math.min(1, Math.max(0, (near.m - 0.55) / 0.2)));
     for (const b of near.bands) {
       // 图例选了一类：只有那一道亮着；日历选了一天：光丝都暗下去，只剩那天的光点
       const want = focusConv != null ? 0.12 : !focusCat || focusCat === b.cat ? 1 : 0.1;
@@ -755,16 +788,16 @@ function frame(now) {
     }
   }
   if (near.glow) {
-    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8);
+    near.glow.material.uniforms.opacity.value = Math.max(0, (near.m - 0.2) / 0.8) * (1 - Math.min(1, Math.max(0, (near.m - 0.55) / 0.2)));
     near.glow.visible = near.m > 0;
     near.glow.material.uniforms.scale.value = renderer.getPixelRatio();
   }
-  if (dust) { dust.material.opacity = 0.32 * (1 - near.m); dust.visible = near.m < 1; }
-  if (rocks) rocks.visible = near.m < 1;
+  if (dust) { dust.material.opacity = 0.32 * Math.max(0, 1 - near.m / 0.75); dust.visible = near.m < 0.75; }
+  if (rocks) rocks.visible = near.m < 0.75;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
-  if (!pointer.down && Math.abs(near.vel) > 0.01) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 2.6); }
+  if (!pointer.down && Math.abs(near.vel) > 0.005) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 3.2); }
   if (!pointer.down && near.m > 0.5) near.spinT += dt * 0.02 * k;
-  near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 6));
+  near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 3)); // 跟手但不发飘
   spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);
   if (near.m > 0) view.velX = view.velY = 0;
@@ -782,7 +815,7 @@ function frame(now) {
   if (!pointer.down && near.target === 0 && near.m === 0) view.yawT += dt * 0.025 * k; // 没人碰时，镜头自己很慢地绕着转
   placeCamera();
   placeLight();
-  artFade = Math.min(1, Math.max(0, (near.m - 0.55) / 0.45));
+  artFade = Math.min(1, Math.max(0, (near.m - 0.76) / 0.24)); // 3D 的环淡出以后、星球快和图重合时淡入
   if (artFade < 1) renderer.render(scene, camera);
   if (artFade > 0) {
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
