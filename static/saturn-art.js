@@ -11,11 +11,17 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261021-dbg1";
+const V = "v=20261021-dbg2";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
-// 近景流速（调试面板可改）：drift 没人碰时的自转、floor 远处速度（前景为 1）、pow 加速陡度、t0 从哪开始加速、dash 外圈闪烁段流速
-export const FLOW_DEFAULT = { drift: 0.07, floor: 0.05, pow: 2.0, t0: 0.25, dash: 20 };
+// 近景流速（调试面板可改），默认按真实物理估的：
+//   drift 没人碰时的自转快慢（用户定 0.025）
+//   floor 远处（土星后面那段）的屏幕速度，前景为 1：镜头离近处的环约 0.9、离远处约 3.3，透视下约 1/4
+//   pow、t0 从右肩往前景加速的陡度和起点：屏幕速度 ∝ 1/距离，从右肩（t≈0.47）起越近越快
+//   dip 右肩（环的“耳朵”，ansa）减速：那里石头几乎正对着镜头跑，镜头只比环面高约 7°，横向分量只剩一小部分
+//   kepler 内外圈差速：开普勒，角速度 ∝ r^-1.5（1 = 真实；0 = 整道环一起转）
+//   dash 外圈闪烁段流速：约等于石头的速度（亮段是成团的物质，跟着一起走）
+export const FLOW_DEFAULT = { drift: 0.025, floor: 0.25, pow: 1.5, t0: 0.45, dip: 0.6, kepler: 1, dash: 16 };
 const FLOW = { ...FLOW_DEFAULT };
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
@@ -187,7 +193,7 @@ export function createNearArt(renderer) {
   // 只有前面的 0.07；绕过右肩才开始加速，越往左下越快。t < 0.08 是星球后面、屏幕外看不见的那段：让它走快些，
   // 不然石头都慢吞吞地堆在看不见的地方，前景反而稀了
   const vAt = (t) => Math.max(FLOW.floor + (1 - FLOW.floor) * Math.min(1, Math.max(0, (t - FLOW.t0) / (0.95 - FLOW.t0))) ** FLOW.pow,
-    0.4 * (1 - t / 0.08));
+    0.4 * (1 - t / 0.08)) * (1 - FLOW.dip * Math.exp(-(((t - 0.47) / 0.08) ** 2)));
   // 远近的大小：后面那段越靠后越小（最远约 0.35），右肩一带正常，前面那段越往左下越大
   const depthSize = (t) => t < 0.5 ? 0.35 + 0.65 * Math.min(1, Math.max(0, (t - 0.1) / 0.4)) ** 1.2 : 1 + 0.35 * Math.min(1, (t - 0.5) / 0.45);
   function buildTau() { // 流速参数改了（调试面板）就重算一遍：65 × 512，很快
@@ -267,9 +273,9 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
   const dustPts = cloud(dust.length);
   let gapPts = null, gaps = [];
   const pos = [0, 0], col = new THREE.Color(), white = new THREE.Color(1, 0.9, 0.72), gold = new THREE.Color(1, 0.7, 0.34);
-  // 整道环同一个角速度：不再内圈快、外圈慢——近景里外圈恰好是离镜头最近的前景，按开普勒那样会让最近的反而最慢。
-  // 同样转一圈，外圈在屏幕上的路更长，自然走得更快：近快远慢交给透视
-  const speed = () => 0.8;
+  // 内外圈差速：u 0–1.06 对应环半径 0.8–1.46；kepler = 1 时角速度 ∝ r^-1.5（内圈约是外圈的 2.4 倍），0 时整道环一起转。
+  // 同样转一圈，外圈在屏幕上的路更长，透视本身就让前景走得快
+  const speed = (u) => 0.8 * Math.pow((0.8 + 0.62 * Math.max(0, u)) / 1.13, -1.5 * FLOW.kepler);
   const [pcx, pcy, pr] = PLANET;
   // 逆时针：从左下方（屏幕外）出现，沿前面那段往右上，绕过右肩，沿后面那段往左，最后消失在土星后面（左上，屏幕外）。
   // s.t 是这颗石头在“时间坐标”上的位置，随转动减小；返回可见度 0–1（经过土星边缘时渐隐，不会一下没了）

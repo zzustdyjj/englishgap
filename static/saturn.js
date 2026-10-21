@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART, EDGE_GLSL, FLOW_DEFAULT } from "/static/saturn-art.js?v=20261021-dbg1";
+import { createNearArt, ART, EDGE_GLSL, FLOW_DEFAULT } from "/static/saturn-art.js?v=20261021-dbg2";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -167,9 +167,9 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
-const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-dbg1");
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-dbg2");
 artLightMap.colorSpace = THREE.NoColorSpace;
-const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-dbg1"); // 近景里星球露出来的部分（被前环挡住的是 0）
+const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-dbg2"); // 近景里星球露出来的部分（被前环挡住的是 0）
 artMatte.colorSpace = THREE.NoColorSpace;
 const planetArt = {
   artLight: { value: artLightMap }, artMatte: { value: artMatte }, artBlend: { value: 0 }, artRing: { value: 0 }, artDaylight: { value: 0 },
@@ -850,10 +850,10 @@ let running = !embedded, last = performance.now(), loadTimer = 0;
 // 近景星环随镜头推近浮现；3D 星球始终保留，沿用同一纹理坐标与自转时钟。
 const art = createNearArt(renderer);
 // ---------- 近景流速调试面板（临时）：小眼睛菜单 → 流速调试 ----------
-const FLOW_UI = [["drift", "整体转速", 0, 0.3, 0.005], ["floor", "远处速度", 0.01, 0.6, 0.01], ["pow", "加速陡度", 0.5, 4, 0.1],
-  ["t0", "加速起点", 0, 0.6, 0.01], ["dash", "闪烁流速", 0, 60, 1]];
+const FLOW_UI = [["drift", "整体转速", 0, 0.15, 0.005], ["floor", "远处速度", 0.01, 0.6, 0.01], ["pow", "加速陡度", 0.5, 4, 0.1],
+  ["t0", "加速起点", 0, 0.6, 0.01], ["dip", "右肩减速", 0, 0.9, 0.05], ["kepler", "内外差速", 0, 1.5, 0.05], ["dash", "闪烁流速", 0, 60, 1]];
 const flow = { ...FLOW_DEFAULT };
-try { Object.assign(flow, JSON.parse(localStorage.getItem("saturnFlow") || "{}")); } catch {}
+try { Object.assign(flow, JSON.parse(localStorage.getItem("saturnFlow2") || "{}")); } catch {}
 art.setFlow(flow);
 function flowPanel() {
   let el = $("#flow-dbg");
@@ -865,7 +865,7 @@ function flowPanel() {
     + `<div class="row"><code></code><button type="button" data-act="reset">恢复默认</button><button type="button" data-act="close">收起</button></div>`;
   document.body.append(el);
   const show = () => {
-    for (const [k] of FLOW_UI) el.querySelector(`[data-v="${k}"]`).textContent = (+flow[k]).toFixed(k === "dash" ? 0 : 3);
+    for (const [k] of FLOW_UI) el.querySelector(`[data-v="${k}"]`).textContent = (+flow[k]).toFixed(k === "dash" ? 0 : k === "drift" ? 3 : 2);
     el.querySelector("code").textContent = FLOW_UI.map(([k]) => `${k}=${+(+flow[k]).toFixed(3)}`).join(" ");
   };
   el.addEventListener("input", (e) => {
@@ -873,7 +873,7 @@ function flowPanel() {
     if (!k) return;
     flow[k] = +e.target.value;
     art.setFlow(flow); show();
-    try { localStorage.setItem("saturnFlow", JSON.stringify(flow)); } catch {}
+    try { localStorage.setItem("saturnFlow2", JSON.stringify(flow)); } catch {}
   });
   el.addEventListener("click", (e) => {
     const act = e.target.dataset.act;
@@ -882,7 +882,7 @@ function flowPanel() {
       Object.assign(flow, FLOW_DEFAULT); art.setFlow(flow);
       for (const i of el.querySelectorAll("input")) i.value = flow[i.dataset.k];
       show();
-      try { localStorage.removeItem("saturnFlow"); } catch {}
+      try { localStorage.removeItem("saturnFlow2"); } catch {}
     }
   });
   show();
@@ -941,7 +941,7 @@ function frame(now) {
   if (rocks) rocks.visible = near.m < 0.75;
   // 近景：环面里自己慢慢转，手指拖着转、松手带惯性
   if (!pointer.down && Math.abs(near.vel) > 0.005) { near.spinT += near.vel * dt; near.vel *= Math.exp(-dt * 3.2); }
-  if (!pointer.down && near.m > 0.5) near.spinT += dt * flow.drift * k; // 没人碰时的自转（默认 0.07：前景的碎石两三秒就横穿屏幕，远处在爬）
+  if (!pointer.down && near.m > 0.5) near.spinT += dt * flow.drift * k; // 没人碰时的自转（默认 0.025，见 saturn-art.js 的 FLOW_DEFAULT）
   near.spin += (near.spinT - near.spin) * (1 - Math.exp(-dt * 3)); // 跟手但不发飘
   spinGroup.rotation.y = near.spin;
   updateRocks(t * k, dt * k);
