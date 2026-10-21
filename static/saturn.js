@@ -6,7 +6,7 @@
 // 手指按在土星或环上：左右拖动转它，上下拖动换俯仰。按在旁边的星空里往右拖（或从屏幕左边那一条往右拖）：翻回 Iris，
 // 交给父页面跟手。点石头看那条 GAP。
 import * as THREE from "/static/vendor/three.module.min.js";
-import { createNearArt, ART, EDGE_GLSL, FLOW } from "/static/saturn-art.js?v=20261021-flow2";
+import { createNearArt, ART, EDGE_GLSL, FLOW } from "/static/saturn-art.js?v=20261021-dust1";
 
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -167,9 +167,9 @@ function stripeTexture(colors) {
   return t;
 }
 // 星球的边缘不是硬线：越靠近轮廓越透明，像隔着一层薄雾
-const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-flow2");
+const artLightMap = new THREE.TextureLoader().load("/static/saturn-near-planet.jpg?v=20261021-dust1");
 artLightMap.colorSpace = THREE.NoColorSpace;
-const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-flow2"); // 近景里星球露出来的部分（被前环挡住的是 0）
+const artMatte = new THREE.TextureLoader().load("/static/saturn-near-matte.png?v=20261021-dust1"); // 近景里星球露出来的部分（被前环挡住的是 0）
 artMatte.colorSpace = THREE.NoColorSpace;
 const planetArt = {
   artLight: { value: artLightMap }, artMatte: { value: artMatte }, artBlend: { value: 0 }, artRing: { value: 0 }, artDaylight: { value: 0 },
@@ -237,7 +237,8 @@ ringGroup.rotation.set(0.22, 0, -0.12);
 scene.add(ringGroup);
 const spinGroup = new THREE.Group(); // 环面里的转动：近景里手指拖着转的就是它（环面的角度不变）
 ringGroup.add(spinGroup);
-let rocks = null, dust = null, rockData = [], signature = "";
+// signature 从 null 开始：新账号一个 GAP 都没有时签名是 ""，也要建一次环（细尘跟着环一起建），不然全景空空的
+let rocks = null, dust = null, rockData = [], signature = null;
 const RING_IN = 0.8, BAND = 0.11, RING_OUT = RING_IN + BAND * 6; // 6 道类别环带，从内到外连在一起
 
 function buildRing(gaps) {
