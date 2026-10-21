@@ -73,11 +73,19 @@ with sync_playwright() as pw:
         rows = J("[...document.querySelectorAll('#settings .set-row .set-label')].map(e => e.textContent)")
         print("   rows:", rows)
         check("没有 null/false 文字", "null" not in J("document.querySelector('#settings').innerText") and "false" not in J("document.querySelector('#settings').innerText"))
-        # 主题选择
-        pg.get_by_text("主题", exact=True).click(); pg.wait_for_timeout(600)
-        pg.screenshot(path=str(OUT / f"set_theme_{theme}.png"))
-        pg.locator("#app-sheet .set-row", has_text="跟随系统").click(); pg.wait_for_timeout(600)
-        check("主题选择后列表更新", J("[...document.querySelectorAll('#settings .set-value')].map(e=>e.textContent)")[0] == "跟随系统")
+        check("设置里不再有主题一行", "主题" not in rows)
+        # 主题：功能栏左下角的太阳 / 月亮
+        pg.click("#menu-btn"); pg.wait_for_timeout(700)
+        check("功能栏打开", J("document.body.classList.contains('drawer-open')"))
+        was = J("document.documentElement.dataset.theme")
+        pg.click("#theme-toggle"); pg.wait_for_timeout(700)
+        pg.screenshot(path=str(OUT / f"drawer_theme_{theme}.png"))
+        now = J("document.documentElement.dataset.theme")
+        check("太阳/月亮切换主题", now != was and now in ("light", "dark") and J("localStorage.getItem('theme')") == now)
+        check("图标跟着主题", J("document.querySelector('#theme-toggle').classList.contains('is-light')") == (now == "light"))
+        pg.click("#theme-toggle"); pg.wait_for_timeout(700)
+        check("再点换回来", J("document.documentElement.dataset.theme") == was)
+        J("showPage('settings')"); pg.wait_for_timeout(800)
         # 字幕开关
         sw = pg.locator(".set-row[role=switch]").first
         before = sw.get_attribute("aria-checked"); sw.click(); pg.wait_for_timeout(200)

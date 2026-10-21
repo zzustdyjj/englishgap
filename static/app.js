@@ -2000,7 +2000,6 @@ function hfStop() {
 
 // ---------- 主题：深色 / 浅色 / 跟随系统 ----------
 
-const THEMES = [["dark", "深色"], ["light", "浅色"], ["system", "跟随系统"]];
 // Iris 醒来的样子：雾里亮起一盏光（默认），或者雾凝成一团
 const IRIS_STYLES = [["lamp", "雾中的光"], ["ball", "凝成一团"]];
 const irisStyle = () => { try { return localStorage.getItem("irisStyle") || "lamp"; } catch { return "lamp"; } };
@@ -2013,7 +2012,18 @@ function applyTheme(choice = themeChoice()) {
   Iris.setTheme(light); // 意识流也换成对应的一套颜色
   $('meta[name="theme-color"]').content = light ? "#f6f2ee" : "#0e0c12";
   irisPlugin()?.barStyle?.({ dark: !light }).catch(() => {}); // App 里状态栏图标跟着换黑白
+  const tt = $("#theme-toggle");
+  tt.classList.toggle("is-light", light);
+  tt.setAttribute("aria-label", light ? "切换到深色" : "切换到浅色");
 }
+// 功能栏左下角的太阳 / 月亮：一下在深浅之间换（以前“跟随系统”的，从眼下看到的那套换到另一套）。整页淡入淡出地换，不是一闪
+$("#theme-toggle").addEventListener("click", () => {
+  haptic("tick");
+  const next = $("#theme-toggle").classList.contains("is-light") ? "dark" : "light";
+  const go = () => setTheme(next);
+  if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(go);
+  else go();
+});
 systemLight.addEventListener("change", () => themeChoice() === "system" && applyTheme());
 
 function setTheme(choice) {
@@ -3508,8 +3518,7 @@ function renderSettingsList() {
           setUI.edge = { ...setUI.edge, enabled: on };
         } catch (err) { toast(err.message, 4000); return false; }
       })),
-    setGroup("外观",
-      setRow({ label: "主题", value: THEMES.find(([k]) => k === themeChoice())?.[1], onclick: pickTheme }),
+    setGroup("外观", // 深浅主题在功能栏左下角（太阳 / 月亮）
       setRow({ label: "Iris 醒来的样子", value: IRIS_STYLES.find(([k]) => k === irisStyle())?.[1], onclick: pickIrisStyle })),
     h("p", { id: "app-version", class: "muted app-version" }, appVersionText()));
 }
@@ -3527,7 +3536,6 @@ function pickFrom(title, options, current, apply) {
     } }, h("span", { class: "set-text" }, h("span", { class: "set-label" }, name), sub && h("span", { class: "set-sub" }, sub)),
       h("span", { class: "set-check", "aria-hidden": "true" })))));
 }
-const pickTheme = () => pickFrom("主题", THEMES, themeChoice(), setTheme);
 const pickIrisStyle = () => pickFrom("Iris 醒来的样子", IRIS_STYLE_INFO, irisStyle(), (key) => {
   try { localStorage.setItem("irisStyle", key); } catch {}
   Iris.setStyle(key);

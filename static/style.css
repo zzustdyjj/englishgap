@@ -775,11 +775,20 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .dh-more { align-self: flex-start; border: 0; background: transparent; padding: 8px 10px; font-size: 12px; color: var(--iris-c2); }
 .dh-empty { padding: 8px 10px; font-size: 12px; color: var(--iris-muted); }
 /* 左下角的齿轮：设置 */
-.drawer-foot { padding: 8px 14px calc(12px + var(--sab)); display: flex; }
+.drawer-foot { padding: 8px 14px calc(12px + var(--sab)); display: flex; flex-direction: row; align-items: center; gap: 4px; }
 .nav-gear { width: 44px; height: 44px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center;
             background: transparent; color: var(--iris-muted); }
 .nav-gear svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .nav-gear:active, .nav-gear.active { color: var(--iris-fg); background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }
+/* 齿轮旁边：深浅主题一键切换。浅色时是太阳，深色时是月亮；换的时候旧的转着缩下去，新的转着长出来 */
+.theme-toggle { position: relative; }
+.theme-toggle svg { position: absolute; inset: 0; margin: auto; transition: transform .45s cubic-bezier(.3,1.4,.5,1), opacity .25s; }
+.theme-toggle .tt-moon { stroke-width: 1.6; }
+.theme-toggle .tt-sun { opacity: 0; transform: rotate(-90deg) scale(.4); }
+.theme-toggle.is-light .tt-sun { opacity: 1; transform: none; }
+.theme-toggle.is-light .tt-moon { opacity: 0; transform: rotate(90deg) scale(.4); }
+@media (prefers-reduced-motion: reduce) { .theme-toggle svg { transition: none; } }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .32s; }
 
 /* 历史对话这一行点了不跳页，按下时不左右挪（别的行按下会往右挪一点，点完功能栏就收了看不出来） */
 #nav-history:active { transform: none; }
