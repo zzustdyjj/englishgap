@@ -11,18 +11,17 @@
 import * as THREE from "/static/vendor/three.module.min.js";
 
 export const ART = { aspect: 2.1704, edges: [0, 0.2, 0.55, 0.66, 0.78, 0.9, 1.06] };
-const V = "v=20261021-dbg2";
+const V = "v=20261021-flow2";
 const PLANET = [-0.5088, 1.4279, 1.2143]; // 星球的圆（屏幕宽为单位，y 向下）
 const PATH = { u0: -0.1, du: 0.025, nu: 65, nt: 512 }; // saturn-ring-paths.bin 的排布
-// 近景流速（调试面板可改），默认按真实物理估的：
-//   drift 没人碰时的自转快慢（用户定 0.025）
+// 近景流速（用户在手机上调过定下的；除 drift、dash 外按真实物理估）：
+//   drift 没人碰时的自转快慢（用户定）
 //   floor 远处（土星后面那段）的屏幕速度，前景为 1：镜头离近处的环约 0.9、离远处约 3.3，透视下约 1/4
 //   pow、t0 从右肩往前景加速的陡度和起点：屏幕速度 ∝ 1/距离，从右肩（t≈0.47）起越近越快
 //   dip 右肩（环的“耳朵”，ansa）减速：那里石头几乎正对着镜头跑，镜头只比环面高约 7°，横向分量只剩一小部分
 //   kepler 内外圈差速：开普勒，角速度 ∝ r^-1.5（1 = 真实；0 = 整道环一起转）
-//   dash 外圈闪烁段流速：约等于石头的速度（亮段是成团的物质，跟着一起走）
-export const FLOW_DEFAULT = { drift: 0.025, floor: 0.25, pow: 1.5, t0: 0.45, dip: 0.6, kepler: 1, dash: 16 };
-const FLOW = { ...FLOW_DEFAULT };
+//   dash 外圈闪烁段流速：物理上约 16（亮段跟石头同速），用户定得稍快
+export const FLOW = { drift: 0.03, floor: 0.25, pow: 1.5, t0: 0.45, dip: 0.6, kepler: 1, dash: 20 };
 const SPIN_SCALE = 2.5; // 环转一弧度，画里走多远（让慢慢的自转也看得出）
 
 const ART_ASPECT = ART.aspect.toFixed(4);
@@ -196,7 +195,7 @@ export function createNearArt(renderer) {
     0.4 * (1 - t / 0.08)) * (1 - FLOW.dip * Math.exp(-(((t - 0.47) / 0.08) ** 2)));
   // 远近的大小：后面那段越靠后越小（最远约 0.35），右肩一带正常，前面那段越往左下越大
   const depthSize = (t) => t < 0.5 ? 0.35 + 0.65 * Math.min(1, Math.max(0, (t - 0.1) / 0.4)) ** 1.2 : 1 + 0.35 * Math.min(1, (t - 0.5) / 0.45);
-  function buildTau() { // 流速参数改了（调试面板）就重算一遍：65 × 512，很快
+  function buildTau() {
     if (!paths) return;
     tauTab = tauTab || new Float32Array(PATH.nu * PATH.nt);
     for (let iu = 0; iu < PATH.nu; iu++) {
@@ -294,7 +293,6 @@ const DUST_HIST = [[-0.1, 0.2, 290], [0.2, 0.3, 419], [0.3, 0.5, 1170], [0.5, 0.
     return vis;
   }
   return {
-    setFlow(v) { Object.assign(FLOW, v); buildTau(); },
     // GAP：每个一颗彩色碎石，落在自己类别那道带上（edges 里每类的范围）
     setGaps(list) {
       gaps = list;
