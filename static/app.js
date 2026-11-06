@@ -21,14 +21,7 @@ function h(tag, attrs = {}, ...children) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
-  if (res.status === 401) {
-    location.href = "/login";
-    throw new Error("请先登录");
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `请求失败（${res.status}）`);
-  return data;
+  return window.SaturnTransport.request(path, options);
 }
 const jsonBody = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -3264,20 +3257,7 @@ async function readAloud(text, btn) {
 const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 160;
 
 async function readEvents(res, onEvent) {
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n\n")) >= 0) {
-      const chunk = buf.slice(0, i);
-      buf = buf.slice(i + 2);
-      if (chunk.startsWith("data: ")) onEvent(JSON.parse(chunk.slice(6)));
-    }
-  }
+  return window.SaturnTransport.readEvents(res, onEvent);
 }
 
 function setSending(on) {
@@ -3316,7 +3296,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
   if (!check) form.append("check", "false");
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
-  let reply = "";
+  let reply = "", completed = false, reportedError = false;
   try {
     const res = await fetch(`/api/conversations/${convId}/messages/stream`, { method: "POST", body: form });
     if (res.status === 401) return (location.href = "/login");
@@ -3342,9 +3322,10 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         heard.textContent = ev.text || "（没识别出文字，AI 照样听了原声）";
         heard.className = ev.text ? "" : "muted";
       } else if (ev.type === "done") {
+        completed = true;
         aiEl.replaceWith(buildMessage(ev.message));
         captionAi(ev.message.text, ev.message.markers);
-        if (spoken) readAloud(ev.message.text); // 说话转文字问的：回答读出来；打字问的不出声
+        if (spoken && !reportedError) readAloud(ev.message.text); // 完整的语音提问回复才自动读；中断时保留文字
         if (ev.message.markers?.length) { // 打字时 Iris 也能放原声：算新的一轮，免得被当成已打断的
           const turn = ++speech.turn;
           ev.message.markers.forEach((mk) => handleMarker(mk, turn));
@@ -3353,24 +3334,28 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         setTopbar();
       } else if (ev.type === "error") {
         if (!reply) throw new Error(ev.detail);
-        toast(`回答中断了：${ev.detail}`, 5000); // 已生成的部分会保存
+        // 服务端会继续发迟到的转写、纠错和保存结果，业务错误不能提前取消收尾。
+        if (!reportedError) toast(`回答中断了：${ev.detail}`, 5000);
+        reportedError = true;
       }
     });
+    if (!completed && !reportedError) throw new Error("回答中断了，请重试；已生成的文字已保留");
     if (first) {
       refreshTitleLater(convId);
       loadConversations();
     }
   } catch (err) {
-    aiEl.remove();
     if (!reply && isNoSpeech(err)) {
+      aiEl.remove();
       userEl.remove(); // 没人说话：这条语音不留，重说就行
       $("#vs-ai")?.closest(".vs-turn")?.remove();
     } else if (!reply) {
+      aiEl.remove();
       heard?.remove();
       markFailed(userEl, text, image, audio, check);
       failTurn(err, () => { userEl.remove(); sendText(text, image, audio, { check, spoken }); });
     }
-    if (currentPage !== "home" || reply) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
+    if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
   } finally {
     setSending(false);
   }
