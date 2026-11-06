@@ -21,8 +21,20 @@ final class AudioRoute {
     private static AudioFocusRequest focus;
     private static Integer previousMode;
     private static final AudioManager.OnAudioFocusChangeListener focusChange = change -> {
-        if(change==AudioManager.AUDIOFOCUS_LOSS || change==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)IrisPlugin.emit("pause");
+        // 系统临时抢占不能等同于用户点静音；焦点回来后网页恢复原来的播放位置。
+        String action = focusAction(change);
+        if (previousMode != null && action != null) IrisPlugin.emit(action);
     };
+
+    static String focusAction(int change) {
+        switch (change) {
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: return "focus_transient";
+            case AudioManager.AUDIOFOCUS_GAIN: return "focus_gain";
+            case AudioManager.AUDIOFOCUS_LOSS: return "focus_loss";
+            default: return null;
+        }
+    }
 
     private AudioRoute() {}
 

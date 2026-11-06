@@ -1141,26 +1141,38 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
     def run_reply():
         parts, buf, count, extra = [], "", 0, False
 
-        def emit(found):
+        def emit_text(s):
             nonlocal count, extra
+            s = s.strip()
+            if not extra and (m := markers.EXTRA.search(s)):
+                head, s, extra = s[:m.start()].strip(), s[m.start():].strip(), True
+                if head:
+                    out.put(("sentence", count, head))
+                    to_speak.put((count, head))
+                    count += 1
+            if not s:
+                return
+            if extra:
+                out.put(("extra", s))
+                return
+            out.put(("sentence", count, s))
+            to_speak.put((count, s))
+            count += 1
+
+        def emit(found):
             for s in found:
-                for mk in markers.parse(s):  # 暗号不读出来，单独告诉前端
-                    out.put(("marker", mk))
-                s = markers.strip(s)
-                if not extra and (m := markers.EXTRA.search(s)):  # 到了“拓展：”：前面照读，后面只显示
-                    head, s, extra = s[:m.start()].strip(), s[m.start():].strip(), True
-                    if head:
-                        out.put(("sentence", count, head))
-                        to_speak.put((count, head))
-                        count += 1
-                if not s:
-                    continue
-                if extra:
-                    out.put(("extra", s))
-                    continue
-                out.put(("sentence", count, s))
-                to_speak.put((count, s))
-                count += 1
+                start = 0
+                for match in markers.PATTERN.finditer(s):
+                    emit_text(s[start:match.start()])
+                    mk = markers.parse(match.group())[0]
+                    # 播放动作排进合成流水线，前端才能按“引导语 → 原声 → 后续说明”播放。
+                    # 界面标记仍立即发出；无服务端 TTS 时 sentence 和 marker 本来就在同一条队列。
+                    if use_tts and mk["kind"] in ("play", "clip", "resume", "close_listen"):
+                        to_speak.put({**mk, "ordered": True})
+                    else:
+                        out.put(("marker", mk))
+                    start = match.end()
+                emit_text(s[start:])
 
         try:
             for delta in llm.stream(history, config.VOICE_MODEL):
@@ -1178,17 +1190,30 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
 
     def run_tts():
         pcm = bytearray()
+        failed = False
         while (item := to_speak.get()) is not None:
-            index, sentence = item
             if stop.is_set():
                 continue
+            if isinstance(item, dict):
+                out.put(("marker", item))
+                continue
+            index, sentence = item
             try:
+                received = False
                 for chunk in tts.stream_pcm(sentence):
+                    received = received or bool(chunk)
                     pcm.extend(chunk)
                     out.put(("pcm", index, chunk))
-            except tts.TTSError:
+                if not received and tts.speakable(sentence):
+                    raise tts.TTSError("语音合成没有返回声音")
+            except Exception as exc:
+                # 只记索引和异常类别，不把用户句子或供应商响应中的秘密写进日志。
+                import logging
+                logging.getLogger(__name__).warning("TTS sentence failed: index=%d type=%s", index, type(exc).__name__)
+                failed = True
                 out.put(("audio_fail", index, sentence))
-        out.put(("tts_done", bytes(pcm)))
+        # 残缺音频不能保存成“完整回复”，否则之后点重播还是缺句。
+        out.put(("tts_done", b"" if failed else bytes(pcm)))
 
     _pool.submit(run_reply)
     if use_tts:

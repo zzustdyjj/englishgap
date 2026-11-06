@@ -381,6 +381,30 @@ def test_voice_reply_markers_are_not_spoken(monkeypatch):
         assert db.get(Message, done["assistant"]["id"]).text.startswith(f"[复习:{gid}]")
 
 
+def test_voice_play_marker_follows_previous_pcm_and_precedes_next(monkeypatch):
+    from app import tts
+    monkeypatch.setattr(tts, "enabled", lambda: True)
+    monkeypatch.setattr(tts, "stream_pcm", lambda text: iter([b"\x01\x00"]))
+    monkeypatch.setattr(llm, "stream", lambda *args: iter(["Listen first. [播放:7] Tell me what you heard."]))
+    cid = _fresh_today()
+    ev = _events(client.post(f"/api/conversations/{cid}/voice/stream", files={"audio": ("a.wav", WAV, "audio/wav")}))
+    audio = [e["type"] for e in ev if e["type"] == "pcm" or e.get("kind") == "play"]
+    assert audio == ["pcm", "marker", "pcm"]
+    assert next(e for e in ev if e.get("kind") == "play")["ordered"] is True
+
+
+def test_voice_empty_tts_is_reported_and_later_sentence_survives(monkeypatch):
+    from app import tts
+    monkeypatch.setattr(tts, "enabled", lambda: True)
+    monkeypatch.setattr(tts, "stream_pcm", lambda text: iter([] if "First" in text else [b"\x01\x00"]))
+    monkeypatch.setattr(llm, "stream", lambda *args: iter(["First sentence. Second sentence."]))
+    cid = _fresh_today()
+    ev = _events(client.post(f"/api/conversations/{cid}/voice/stream", files={"audio": ("a.wav", WAV, "audio/wav")}))
+    assert any(e["type"] == "audio_fail" and e["index"] == 0 for e in ev)
+    assert any(e["type"] == "pcm" and e["index"] == 1 for e in ev)
+    assert any(e["type"] == "done" for e in ev)
+
+
 def test_drill_answers_are_judged_when_organizing():
     gid = _due_gap("hit the road")
     cid = _fresh_today()
