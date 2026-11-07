@@ -1260,6 +1260,7 @@ function unmuteMic() {
 }
 
 function sleepIris() {
+  clearEdgeFeedback();
   voiceIntent++;
   if (edgeRequest) {
     const transaction=edgeRequest;edgeRequest=null;transaction.cancelled=true;
@@ -1826,9 +1827,13 @@ document.addEventListener("visibilitychange", async () => {
   if (document.hidden) return void (hiddenAt = Date.now());
   const away = hiddenAt ? Date.now() - hiddenAt : 0;
   hiddenAt = 0;
+  // A foreground screenshot handoff must survive returning from another app.
+  if (edgeRequest?.preparing) return;
+  const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
+  if (edgePending?.pending) return;
   // 部署了新版：没在说话、没在打字时直接刷新（刷新后今天的对话照样铺回来）
   const v = await api("/api/version").catch(() => null);
-  if (v && build && v.build !== build && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
+  if (v && build && v.build !== build && !hc.refs.length && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
     return location.reload();
   if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
 });
@@ -2173,14 +2178,42 @@ async function takeEdgeQuestion() {
   if (!question?.id) return;
   if (question.id <= cancelledEdgeId) return;
   const transaction = {id:question.id, cancelled:false, previous:hc.refs.slice(), ref:null,
-    hadCall:question.hadCall, wasMuted:question.wasMuted, intent:null};
+    hadCall:question.hadCall, wasMuted:question.wasMuted, intent:null, foreground:question.foreground===true, preparing:true};
   edgeRequest = transaction;
   await EdgeVoice.ask({image: question.image,
     active: () => !transaction.cancelled,
-    rollback: () => rollbackEdgeAttachment(transaction),
+    rollback: () => { if(!transaction.foreground || transaction.cancelled) rollbackEdgeAttachment(transaction); },
     attach: async image => { transaction.ref=base64ToFile(image);hc.refs.splice(0,hc.refs.length,transaction.ref);renderRefs(); },
-    wake: async () => { showPage("home");closeComposer();transaction.intent=voiceIntent+1;return await wakeIris(); },
-    ready: (success, error) => plugin.edgeReady({id: question.id, success, error: error || ""})});
+    wake: async () => {
+      showPage("home");closeComposer();stopPlayback();transaction.intent=voiceIntent+1;
+      showEdgeFeedback(transaction,"截图已挂好 · 正在开启麦克风…");
+      const work=wakeIris();voiceVisual();return await work;
+    },
+    ready: async (success, error) => {
+      transaction.preparing=false;
+      if(!transaction.cancelled && edgeRequest===transaction)showEdgeFeedback(transaction,success ? "截图已挂好 · 直接说哪里不会" : error || "麦克风没能开启，截图已保留",!success);
+      await plugin.edgeReady({id: question.id, success, error: error || ""});
+    }});
+}
+
+function clearEdgeFeedback(){ $("#edge-feedback")?.remove(); }
+function showEdgeFeedback(transaction,text,retry=false) {
+  if(!transaction.foreground || (edgeRequest && edgeRequest!==transaction))return;
+  let box=$("#edge-feedback");
+  if(!box){box=h("div",{id:"edge-feedback",class:"edge-feedback",role:"status"});$("#hc-refs").before(box);}
+  box.replaceChildren(h("span",{},text));
+  if(retry)box.append(h("button",{type:"button",onclick:()=>retryEdgeQuestion(transaction)},"重新开麦"));
+}
+async function retryEdgeQuestion(transaction) {
+  if(!hc.refs.includes(transaction.ref))return $("#edge-feedback")?.remove();
+  if(transaction.preparing)return;
+  transaction.cancelled=false;transaction.preparing=true;edgeRequest=transaction;
+  transaction.intent=voiceIntent+1;stopPlayback();closeComposer();
+  showEdgeFeedback(transaction,"截图已保留 · 正在开启麦克风…");
+  const work=wakeIris();voiceVisual();const ok=await work;
+  if(transaction.cancelled || edgeRequest!==transaction || transaction.intent!==voiceIntent)return;
+  transaction.preparing=false;
+  showEdgeFeedback(transaction,ok ? "截图已挂好 · 直接说哪里不会" : "麦克风没能开启，截图已保留",!ok);
 }
 
 let edgeRequest = null, cancelledEdgeId = 0;
@@ -2188,21 +2221,24 @@ function rollbackEdgeAttachment(transaction) {
   const index=hc.refs.indexOf(transaction.ref);
   if(index>=0){hc.refs.splice(index,1,...transaction.previous);renderRefs();}
 }
-function cancelEdgeQuestion(id) {
+function cancelEdgeQuestion(id, error = null) {
   cancelledEdgeId=Math.max(cancelledEdgeId,id);
   const transaction=edgeRequest;
   if(!transaction || transaction.id!==id)return;
-  transaction.cancelled=true;rollbackEdgeAttachment(transaction);
+  transaction.cancelled=true;transaction.preparing=false;
+  const keepImage=!!error && transaction.foreground && hc.refs.includes(transaction.ref);
+  if(!keepImage)rollbackEdgeAttachment(transaction);
   if(transaction.intent!==voiceIntent)return; // A newer user action owns the call now.
   if(transaction.hadCall && hf.on && state.awake){voiceIntent++;hf.muted=transaction.wasMuted;voiceVisual();}
-  else sleepIris();
+  else {if(keepImage)edgeRequest=null;sleepIris();}
+  if(keepImage)showEdgeFeedback(transaction,error,true);
 }
 
 async function listenToEdge() {
   const plugin = irisPlugin();
   if (!nativeEdgeSupported) return;
   await plugin.addListener("edge", takeEdgeQuestion);
-  await plugin.addListener("edgeCancel", ({id}) => cancelEdgeQuestion(id));
+  await plugin.addListener("edgeCancel", ({id,error}) => cancelEdgeQuestion(id,error));
   await plugin.edgeListening();
   takeEdgeQuestion();
   askForOverlay();
@@ -2264,6 +2300,7 @@ function addRefs(files) {
   renderRefs();
 }
 function renderRefs() {
+  if(!hc.refs.length)clearEdgeFeedback();
   $("#hc-refs").replaceChildren(...hc.refs.map((f, i) => h("div", { class: "hc-ref" },
     h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
     h("button", { type: "button", "aria-label": "去掉这张", onclick: () => { hc.refs.splice(i, 1); renderRefs(); } }, "×"))));
@@ -2453,7 +2490,7 @@ async function askForOverlay() {
   } catch {
     return;
   }
-  const go = await chooseDialog("开启屏幕边缘条？\n\n回到桌面或其他软件，向内滑动边缘条，就能截图问 Iris 或直接聊天。待命时不收音，截图成功后才自动开麦。\n\n请在系统页面允许“显示在其他应用上层”。",
+  const go = await chooseDialog("开启屏幕边缘条？\n\n回到桌面或其他软件，向内滑动边缘条点“截图问”，截取画面后会自动打开 App 并开启收音。待命时不收音，截图成功后才自动开麦。\n\n请在系统页面允许“显示在其他应用上层”。",
     [{ label: "去开启", value: true, class: "primary" }, { label: "以后再说", value: null }]);
   if (go) plugin.requestOverlay().catch(() => {});
 }

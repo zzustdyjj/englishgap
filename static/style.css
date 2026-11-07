@@ -893,3 +893,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .notice { background: var(--accent-soft); color: var(--iris-fg); border: 1px solid var(--accent-line); border-radius: 14px; padding: 10px 12px; }
 .sheet-scrim { background: var(--scrim); }
 .bubble-quote { margin-right: 36px; }
+
+/* Screenshot handoff status stays visible beside the attached preview. */
+.edge-feedback{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;font-size:12px;color:var(--muted);}
+.edge-feedback button{flex-shrink:0;font-size:12px;padding:6px 10px;}
