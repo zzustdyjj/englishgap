@@ -965,6 +965,7 @@ async function sendVoice(wav) {
   if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
   let reply = "";
   let failed = false;
+  let completed = false;
   try {
     const res = await fetch(`/api/conversations/${convId}/voice/stream`, { method: "POST", body: form });
     if (res.status === 401) return (location.href = "/login");
@@ -973,14 +974,18 @@ async function sendVoice(wav) {
       throw new Error(data.detail || `请求失败（${res.status}）`);
     }
     await readEvents(res, (ev) => {
-      // 被插话接管后，旧流仍可保存最终历史，但不能再动当前字幕或播放状态。
-      if (!current() && ev.type !== "done") return;
+      // 输入识别和失败必须收尾到各自气泡；只有当前轮可以播放或改变当前字幕。
+      if (ev.type === "error") throw new Error(ev.detail);
+      if (!current() && !["done", "transcript"].includes(ev.type)) return;
       if (ev.type === "transcript") {
         heard.textContent = ev.text;
         heard.className = "";
-        caption("you", thumbsOf(refs), h("span", {}, ev.text));
-        youRaw(ev.text);
-        Iris.say(ev.text); // 你说的词像墨滴一样落进去
+        const line = homeTurn?.querySelector('.vs-line.you');
+        if (line) {
+          line.replaceChildren(...[thumbsOf(refs), h("span", {}, ev.text)].filter(Boolean));
+          line.dataset.raw = ev.text;
+        }
+        if (current()) Iris.say(ev.text); // 你说的词像墨滴一样落进去
       } else if (ev.type === "correction") {
         heard.replaceChildren(...renderCorrected(ev.text, ev.correction));
         caption("you", thumbsOf(refs), h("span", {}, ...renderCorrected(ev.text, ev.correction)));
@@ -1003,6 +1008,7 @@ async function sendVoice(wav) {
       } else if (ev.type === "audio_fail") {
         toast("有一句语音没合成出来，可以点“显示文字”看", 4000);
       } else if (ev.type === "done") {
+        completed = true;
         userEl.replaceWith(buildMessage(ev.user));
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: true }));
         finishCaptionTurn(homeTurn, ev.assistant, ev.user);
@@ -1010,24 +1016,28 @@ async function sendVoice(wav) {
         throw new Error(ev.detail);
       }
     });
+    if (!completed) throw new Error("语音连接中断，回答没有完整接收");
     if (first && current()) {
       refreshTitleLater(convId);
       loadConversations();
     }
   } catch (err) {
-    if (!current()) return;
     failed = true;
     aiEl.remove();
     if (!reply && isNoSpeech(err)) { // 没人说话：这条语音不留，重说就行；截图放回去
-      caption("you");
-      $("#vs-ai")?.closest(".vs-turn")?.remove();
+      homeTurn?.remove();
       userEl.remove();
-      if (refs.length) { hc.refs.unshift(...refs); renderRefs(); }
+      if (refs.length && state.convId === convId) { hc.refs.unshift(...refs); renderRefs(); }
     } else if (!reply) {
       markVoiceFailed(userEl, heard, wav);
-      if (!$("#vs-you")?.dataset.raw) caption("you", thumbsOf(refs), h("span", { class: "muted" }, "（一段语音）"));
-      failTurn(err, () => { userEl.remove(); if (refs.length) hc.refs.unshift(...refs); sendVoice(wav); });
-    } else toast(err instanceof TypeError ? "网络断了，回答没说完" : `回答中断了：${err.message}`, 5000);
+      const line = homeTurn?.querySelector('.vs-line.you');
+      if (line && !line.dataset.raw) line.replaceChildren(...[thumbsOf(refs), h("span", { class: "muted" }, "（一段语音）")].filter(Boolean));
+      failTurn(err, () => { userEl.remove(); if (refs.length) hc.refs.unshift(...refs); sendVoice(wav); }, homeTurn?.querySelector('.vs-line.ai') || null);
+    } else {
+      const line = homeTurn?.querySelector('.vs-line.ai');
+      if (line) captionAi(reply, [], {pending:false, target:line});
+      if (current()) toast(err instanceof TypeError ? "网络断了，回答没说完" : `回答中断了：${err.message}`, 5000);
+    }
   } finally {
     if (turn === speech.turn) {
       setVoiceBusy(false);
@@ -1777,8 +1787,7 @@ function finishCaptionTurn(turn, assistant, user = null) {
 }
 const youRaw = (text) => { if ($("#vs-you")) $("#vs-you").dataset.raw = text || ""; };
 // 这一轮没回上来：Iris 那边的气泡里放“重试”，点了把这一轮撤掉、原样再发一次（不用再说一遍）
-function failTurn(err, retry) {
-  const ai = $("#vs-ai");
+function failTurn(err, retry, ai = $("#vs-ai")) {
   if (!ai) return;
   const turn = ai.closest(".vs-turn");
   ai.closest(".vs-reply")?.classList.add("failed");
