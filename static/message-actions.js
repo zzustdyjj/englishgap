@@ -1,16 +1,15 @@
 /* Menus stay beside the selected message; no transforms on the message itself. */
 (() => {
-  let overlay = null, anchor = null;
+  let overlay = null;
   function close() {
     if (!overlay) return false;
     overlay.remove(); overlay = null;
-    anchor?.classList.remove('message-selected'); anchor = null;
     return true;
   }
   function open(target, actions) {
     close();
-    anchor = target;
-    anchor.classList.add('message-selected');
+    const selected = window.getSelection();
+    if (selected?.rangeCount && selected.getRangeAt(0).intersectsNode(target)) selected.removeAllRanges();
     overlay = document.createElement('div');
     overlay.className = 'message-menu-layer';
     const menu = document.createElement('div');
@@ -34,7 +33,7 @@
     const bottom = top + (view?.height || innerHeight) - 16;
     menu.style.maxWidth = `${right-left}px`;
     menu.style.maxHeight = `${bottom-top}px`;
-    const r = anchor.getBoundingClientRect(), size = menu.getBoundingClientRect();
+    const r = target.getBoundingClientRect(), size = menu.getBoundingClientRect();
     const y = r.top-size.height-8 >= top ? r.top-size.height-8 : r.bottom+8;
     menu.style.left = `${Math.max(left, Math.min(r.left, right-size.width))}px`;
     menu.style.top = `${Math.max(top, Math.min(y, bottom-size.height))}px`;
