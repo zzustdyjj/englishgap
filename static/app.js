@@ -1005,8 +1005,7 @@ async function sendVoice(wav) {
       } else if (ev.type === "done") {
         userEl.replaceWith(buildMessage(ev.user));
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: true }));
-        if (homeTurn) { bindCaptionMessage(homeTurn, ev.user); bindCaptionMessage(homeTurn, ev.assistant); }
-        if (turn === speech.turn && turn > speech.muted) captionAi(ev.assistant.text, ev.assistant.markers, { pending: false });
+        finishCaptionTurn(homeTurn, ev.assistant, ev.user);
       } else if (ev.type === "error") {
         throw new Error(ev.detail);
       }
@@ -1110,8 +1109,7 @@ async function startDiscussion(gapId = null) {
         toast("有一句语音没合成出来，可以点“显示文字”看", 4000);
       } else if (ev.type === "done") {
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: voiceMode }));
-        if (homeTurn) bindCaptionMessage(homeTurn, ev.assistant);
-        if (voiceMode && turn === speech.turn && turn > speech.muted) captionAi(ev.assistant.text, ev.assistant.markers, { pending: false });
+        if (voiceMode) finishCaptionTurn(homeTurn, ev.assistant);
         loadConversations(); // AI 开了口，这段对话就算数了
       } else if (ev.type === "error") {
         throw new Error(ev.detail);
@@ -1741,16 +1739,41 @@ function caption(who, ...nodes) {
   $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== ""));
   if (stick) box.scrollTop = box.scrollHeight;
 }
-function captionAi(reply, markers = [], { pending = state.sending } = {}) {
-  state.lastReply = reply;
-  state.lastMarkers = markers;
+function captionAi(reply, markers = [], { pending = state.sending, target = null } = {}) {
+  if (!target || target === $("#vs-ai")) {
+    state.lastReply = reply;
+    state.lastMarkers = markers;
+  }
   const display = replyDisplayText(reply, markers);
-  const card = !!display && (state.cardTurn || state.turnGap || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip" || mk.kind === "play"));
-  $("#vs-card")?.classList.toggle("card", card);
-  caption("ai", ...(display ? [h("div", { class: "md" }, ...renderReply(display))]
+  const card = !!display && ((target ? target.closest('.vs-turn')?.querySelector('.vs-thumb') : state.cardTurn || state.turnGap)
+    || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip" || mk.kind === "play"));
+  (target ? target.closest('.vs-reply') : $("#vs-card"))?.classList.toggle("card", card);
+  const nodes = [...(display ? [h("div", { class: "md" }, ...renderReply(display))]
     : pending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : []),
-    ...(card ? [clipRow(markers)] : []));
-  if ($("#vs-ai")) $("#vs-ai").dataset.raw = reply || "";
+    ...(card ? [clipRow(markers)] : [])];
+  if (target) target.replaceChildren(...nodes);
+  else caption("ai", ...nodes);
+  const line = target || $("#vs-ai");
+  if (line) line.dataset.raw = reply || "";
+}
+// 完成事件总是更新它自己的气泡；打断只停止播放，不能让保存好的回复永远转圈。
+function finishCaptionTurn(turn, assistant, user = null) {
+  if (!turn?.isConnected) return;
+  if (user) {
+    const line = turn.querySelector('.vs-line.you');
+    const urls = user.image_urls?.length ? user.image_urls : user.image_url ? [user.image_url] : [];
+    if (line) {
+      line.replaceChildren(...[
+        urls.length ? h('div', {class:'vs-thumbs'}, ...urls.map(src=>h('img',{class:'vs-thumb',src,alt:'截图'}))) : null,
+        user.text ? h('span', {}, ...renderCorrected(user.text, user.correction)) : null,
+      ].filter(Boolean));
+      line.dataset.raw = user.text || '';
+    }
+    bindCaptionMessage(turn, user);
+  }
+  bindCaptionMessage(turn, assistant);
+  const line = turn.querySelector('.vs-line.ai');
+  if (line) captionAi(assistant.text, assistant.markers || [], {pending:false, target:line});
 }
 const youRaw = (text) => { if ($("#vs-you")) $("#vs-you").dataset.raw = text || ""; };
 // 这一轮没回上来：Iris 那边的气泡里放“重试”，点了把这一轮撤掉、原样再发一次（不用再说一遍）
@@ -2464,9 +2487,15 @@ function hfFrame(data) {
   }
   if ((hf.state === "listening" || hf.state === "waiting") && !Listen.playing()) {
     if (rms > threshold) {
-      if (hf.state === "waiting") stopPlayback(); // 新一句接管等待中的旧回复。
-      hfCapture(ms);
+      if (hf.state === "waiting") {
+        hf.loud += ms;
+        if (hf.loud >= 400) {
+          stopPlayback();
+          hfCapture(hf.loud); // preroll 保留确认前的开口；短噪音不废掉正在生成的回复。
+        }
+      } else hfCapture(ms);
     } else {
+      hf.loud = 0;
       hf.floor = hf.floor * 0.95 + rms * 0.05; // 跟踪环境噪音
     }
   } else if (hf.state === "capturing") {

@@ -35,10 +35,19 @@ test('打断用的前 300ms 属于同一句话，500ms 短句不被丢弃',()=>{
 });
 test('等待模型期间的新一句话也能立即开始收音',()=>{
   const x=setup('waiting');x.frame(100,.08);
-  assert.equal(x.c.hf.state,'capturing');assert.equal(x.stops(),1);
+  assert.equal(x.c.hf.state,'waiting');assert.equal(x.stops(),0);
   for(let i=0;i<5;i++)x.frame(100,.08);
   for(let i=0;i<12;i++)x.frame(100,0);
   assert.equal(x.sent.length,1);
+  assert.ok(Math.abs(x.sent[0][0]-.08)<1e-6,'等待确认时仍保留开口录音');
+});
+test('等待回答时短噪音不打断，也不把间隔噪音累加成插话',()=>{
+  const x=setup('waiting');
+  for(let burst=0;burst<5;burst++) {
+    x.frame(100,.1);x.frame(100,0);
+  }
+  assert.equal(x.stops(),0);assert.equal(x.sent.length,0);
+  assert.equal(x.c.hf.state,'waiting');
 });
 test('时长按 PCM 样本计算，后台成批到达的帧也不会丢句',()=>{
   const x=setup();
