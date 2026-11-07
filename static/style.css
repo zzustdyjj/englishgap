@@ -855,9 +855,24 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 /* 资料：新建资料是单独一层 */
 #mat-form-view .mat-new { margin-top: 4px; }
 
-/* 长按气泡：按住时轻轻缩一下；菜单上方引用这句话 */
-.vs-line.you, .vs-reply { -webkit-touch-callout: none; transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
-.vs-line.you.pressing, .vs-reply.pressing { transform: scale(.97); }
+/* 长按只做轻微高亮，不缩放消息。菜单就近放置，随主题配色。 */
+.vs-line.you, .vs-reply, .msg { -webkit-touch-callout: none; }
+.message-selected { outline: 1px solid var(--iris-line); outline-offset: 5px; border-radius: 8px; }
+.message-menu-layer { position: fixed; inset: 0; z-index: 1000; }
+.message-menu { position: absolute; min-width: 164px; padding: 5px; overflow: auto; border-radius: 14px;
+  background: var(--card); color: var(--text); border: 1px solid var(--border); box-shadow: 0 8px 30px #0003; }
+.message-menu button { display: block; width: 100%; min-height: 42px; padding: 9px 15px; border: 0;
+  border-radius: 9px; background: none; color: inherit; text-align: left; font-size: 14px; }
+.message-menu button:hover, .message-menu button:focus-visible { background: var(--bg); }
+.message-menu button:focus { outline: none; }
+.message-menu button:focus-visible { outline: 1px solid var(--iris-line); outline-offset: -3px; }
+.message-menu button.danger { color: var(--danger, #c65a52); }
+.message-menu button:disabled { opacity: .45; }
+.trash-entry { padding: 16px; margin: 10px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.trash-entry p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; }
+.trash-entry img { max-width: 76px; max-height: 76px; border-radius: 6px; margin: 4px; }
+.trash-entry audio { width: 100%; height: 36px; }
+.trash-entry .trash-meta { font-size: 12px; color: var(--muted); }
 .bubble-quote { margin: 0 4px 14px; padding-left: 12px; border-left: 2px solid var(--accent-line); color: var(--iris-muted);
   font-size: 14px; line-height: 1.55; }
 /* 没回上来：气泡里直接重试 */

@@ -1,6 +1,6 @@
 """数据模型。
 
-原始对话（Conversation / Message）永远保留。
+原始对话保留；用户移入垃圾箱的消息可在七天内恢复。
 从对话中提炼出三层：语言单元 Unit（判重主键）→ GAP（具体问题、复习卡片）→ 遭遇 Encounter（一次发生）。
 """
 
@@ -35,7 +35,8 @@ class Conversation(Base):
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
 
     messages: Mapped[list["Message"]] = relationship(
-        back_populates="conversation", order_by="Message.id", cascade="all, delete-orphan"
+        back_populates="conversation", order_by="Message.id", cascade="all, delete-orphan",
+        primaryjoin="and_(Conversation.id == Message.conversation_id, Message.deleted_at.is_(None))"
     )
 
 
@@ -60,6 +61,7 @@ class Message(Base):
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"))
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | material（附上了一份资料，text 为当时的标题）
     text: Mapped[str] = mapped_column(Text, default="")
+    deleted_at: Mapped[datetime | None] = mapped_column(default=None)
     image_path: Mapped[str | None] = mapped_column(String(300))  # 相对 UPLOAD_DIR；一次发了几张截图时是第一张
     more_images: Mapped[list | None] = mapped_column(JSON)  # 同一条消息里的第 2、3 张截图（相对 UPLOAD_DIR）
     audio_path: Mapped[str | None] = mapped_column(String(300))  # 用户录音或 AI 语音，相对 UPLOAD_DIR

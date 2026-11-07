@@ -122,10 +122,15 @@ def compact(conv_id: int):
             return
         talk = [m for m in visible_messages(conv) if m.role in ("user", "assistant")]
         older = talk[:-KEEP_RECENT]
+        source_ids = [m.id for m in conv.messages]
         prompt = (f"## 之前的摘要\n{conv.summary or '（没有）'}\n\n## 接下来的对话\n{_transcript(older, 30000)}")
         try:
             summary = llm.complete([{"role": "system", "content": SUMMARY_SYSTEM}, {"role": "user", "content": prompt}])
         except llm.LLMError:
             return  # 下一轮再试；没压缩只是上下文长一点
-        conv.summary, conv.summary_upto = summary.strip()[:4000], older[-1].id
+        upto = older[-1].id
+        db.expire_all()
+        if [m.id for m in conv.messages][:len(source_ids)] != source_ids:
+            return  # 模型生成摘要期间有人移入/恢复消息，不能把旧内容重新写回来。
+        conv.summary, conv.summary_upto = summary.strip()[:4000], upto
         db.commit()

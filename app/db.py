@@ -27,6 +27,7 @@ class Base(DeclarativeBase):
 
 # 已有数据库升级时需要补上的列：(表, 列, 类型)
 _ADDED_COLUMNS = [
+    ("messages", "deleted_at", "DATETIME"),
     ("messages", "audio_path", "VARCHAR(300)"),
     ("occurrences", "audio_path", "VARCHAR(300)"),
     ("gaps", "step", "INTEGER NOT NULL DEFAULT 0"),

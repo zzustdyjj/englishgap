@@ -15,6 +15,7 @@ from . import clips, config, correct, llm, schedule, taxonomy, weave, markers
 from .grammar_points import GRAMMAR_PREFIX, normalize_point
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, Unit, UnitAlias
 from .prompts import EXTRACT_REVIEW_RULES, EXTRACT_SYSTEM, OCR_SYSTEM
+from .message_lock import recording
 
 UNIT_TYPES = {"word", "chunk", "expression", "grammar", "pronunciation"}
 GAP_TYPES = {"看不懂", "不会用", "说错写错", "听不出", "分不清"}
@@ -578,6 +579,7 @@ def _uncovered(cands: list[dict], items: list, skipped: list) -> list[str]:
     return [c["text"] for c in cands if c["category"] not in ("语法", "发音") and c["text"].lower() not in seen]
 
 
+@recording
 def record(db: Session, conv: Conversation, limit: int | None = None) -> list[dict]:
     """记录还没整理的消息。limit：只做前面这么多条（分段整理，见 organize / record_all）。"""
     pending = _unrecorded(conv)
