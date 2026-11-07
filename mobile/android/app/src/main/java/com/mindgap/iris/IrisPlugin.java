@@ -46,7 +46,9 @@ public class IrisPlugin extends Plugin {
 
     @PluginMethod public void edgeListening(PluginCall call){edgeListening=true;call.resolve();}
     static void edgeArrived(){if(instance!=null)instance.notifyListeners("edge",new JSObject(),true);}
-    static void cancelEdge(int id){if(instance!=null){JSObject data=new JSObject();data.put("id",id);instance.notifyListeners("edgeCancel",data,true);}}
+    static void cancelEdge(int id){cancelEdge(id,null);}
+    static void cancelEdge(int id,String error){if(instance!=null){JSObject data=new JSObject();data.put("id",id);if(error!=null)data.put("error",error);instance.notifyListeners("edgeCancel",data,true);}}
+    @PluginMethod public void edgePending(PluginCall call){JSObject result=new JSObject();result.put("pending",CaptureActivity.active());call.resolve(result);}
     @PluginMethod public void takeEdge(PluginCall call){JSObject value=EdgeInbox.take();call.resolve(value==null?new JSObject():value);}
     @PluginMethod public void edgeReady(PluginCall call){
         int id=call.getInt("id",0);boolean success=call.getBoolean("success",false);String error=call.getString("error");

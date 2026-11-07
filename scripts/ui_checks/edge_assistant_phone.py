@@ -69,15 +69,16 @@ with sync_playwright() as p:
       ensureConversation=()=>new Promise(r=>window.__releaseEnsure=r);
     }''')
     adb('shell','input','keyevent','3'); time.sleep(.4)
-    action(1)
+    action(0); consent('开始')
     page.wait_for_function('typeof window.__releaseEnsure==="function"', polling=100)
-    adb('shell','input','keyevent','4'); time.sleep(.4)
+    page.evaluate('sleepIris()'); time.sleep(.4)
     page.evaluate('''() => { window.__releaseEnsure(); ensureConversation=window.__realEnsure; }''')
     time.sleep(.4)
     assert page.evaluate('!state.awake && !hf.on')
     no_microphone_service()
     print('PASS pending wake cancellation', flush=True)
 
+    adb('shell','input','keyevent','3'); time.sleep(.4)
     action(0); consent('取消'); time.sleep(.4)
     assert page.evaluate('!state.awake && !hf.on && hc.refs.length===0')
     no_microphone_service()
@@ -94,14 +95,16 @@ with sync_playwright() as p:
     before=page.evaluate('window.__frames');time.sleep(2)
     assert page.evaluate('window.__frames')-before >= 15
     print('PASS screenshot attached, 16k PCM continues after capture host closes, projection stopped', flush=True)
-    action(3);time.sleep(.5)
+    assert any('mResumedActivity' in line and 'com.mindgap.iris.MainActivity' in line for line in adb('shell','dumpsys','activity','activities').splitlines()), 'Screenshot must foreground Saturn'
+    adb('shell','input','keyevent','3');time.sleep(.4)
+    action(2);time.sleep(.5)
     assert page.evaluate('!hf.on && !state.awake')
     no_microphone_service()
     print('PASS native End returns to standby', flush=True)
 
     # An old capture must not tear down a newer, manually started call.
     page.evaluate('''() => {let first=true; ensureConversation=()=>first?(first=false,new Promise(r=>window.__releaseOld=r)):window.__realEnsure();}''')
-    action(1)
+    action(0); consent('开始')
     page.wait_for_function('typeof window.__releaseOld==="function"', polling=100)
     adb('shell','am','start','-n','com.saturn.english/com.mindgap.iris.MainActivity')
     assert page.evaluate('''async () => {sleepIris();return await wakeIris();}''') is True

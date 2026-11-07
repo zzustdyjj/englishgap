@@ -21,7 +21,7 @@ assert.equal(samples[0],0);assert.equal(samples[1],.5);assert.equal(samples[2],-
  function between(start,end){return app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));}
  let finishConversation, micStarts=0;
  const oldRef={name:'manual-draft.jpg'};
- Object.assign(c,{EdgeVoice:flow,File,voiceIntent:0,state:{awake:false},hf:{on:false,muted:false},hc:{refs:[oldRef]},
+ Object.assign(c,{$:()=>null,EdgeVoice:flow,File,voiceIntent:0,state:{awake:false},hf:{on:false,muted:false},hc:{refs:[oldRef]},
   irisPlugin:()=>({takeEdge:async()=>({id:7,image:'YWJj',hadCall:false,wasMuted:false}),edgeReady:async()=>{}}),
   base64ToFile:()=>({name:'captured.jpg'}),renderRefs(){},showPage(){},closeComposer(){},unlockAudio(){},stopPlayback(){},voiceVisual(){},toast(){},
   ensureConversation:()=>new Promise(r=>finishConversation=r),hfStart:async()=>{micStarts++;c.hf.on=true;},hfStop:()=>{c.hf.on=false;}});

@@ -59,8 +59,7 @@ final class BubbleManager {
         add(c,"截图问",0xFFE9CAA4,()->CaptureActivity.launch(c,true));
         if(menuCall){
             add(c,"paused".equals(state)?"继续收音":"静音",0xFFF4E6D7,()->{IrisPlugin.emit("paused".equals(state)?"resume":"pause");collapse();});
-        }else add(c,"直接聊",0xFFF4E6D7,()->CaptureActivity.launch(c,false));
-        add(c,"回到 App",0xFFF4E6D7,()->{collapse();c.startActivity(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));});
+        }
         if(menuCall)add(c,"结束通话",0xFFE7AFA5,()->{IrisPlugin.emit("end");c.stopService(new Intent(c,IrisService.class));setState("sleep");collapse();});
         TextView hide=new TextView(c);hide.setText("隐藏边缘条");hide.setTextColor(0xFFAD959C);hide.setTextSize(11);hide.setGravity(Gravity.CENTER);hide.setPadding(0,dp(c,12),0,dp(c,4));hide.setOnClickListener(v->EdgeService.enable(c,false));panel.addView(hide);
     }

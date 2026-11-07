@@ -66,6 +66,11 @@ public class CaptureActivity extends Activity {
     private String image;
     private void prepare(String value){
         image=value;warming=!hadCall;
+        // Capture the source first, then foreground the conversation before waiting for WebView/mic.
+        if(screenshot){
+            try{startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));}
+            catch(RuntimeException e){fail("没能打开对话，请打开 Saturn 后重试");return;}
+        }
         if(warming&&!NativeMicrophone.running()&&IrisPlugin.recordSession<0)IrisService.captureOwner=request;
         main.postDelayed(timeout,15000);
         try{ContextCompat.startForegroundService(this,new Intent(this,IrisService.class).setAction("prepare"));}
@@ -86,7 +91,7 @@ public class CaptureActivity extends Activity {
         fail(message,true);
     }
     private void fail(String message,boolean restorePreviousCall){
-        if(finished)return;finished=true;main.removeCallbacks(timeout);EdgeInbox.clear();IrisPlugin.cancelEdge(request);
+        if(finished)return;finished=true;main.removeCallbacks(timeout);EdgeInbox.clear();IrisPlugin.cancelEdge(request,message);
         stopService(new Intent(this,ScreenCaptureService.class));
         if(warming&&IrisService.captureOwner==request)stopService(new Intent(this,IrisService.class));
         if(restorePreviousCall&&hadCall&&!wasMuted&&NativeMicrophone.running()&&IrisPlugin.recordSession==originalSession)IrisPlugin.emit("resume");
