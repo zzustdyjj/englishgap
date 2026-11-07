@@ -1013,6 +1013,7 @@ function renderVoicePending(reply) {
 
 async function sendVoice(wav) {
   const turn = ++speech.turn;
+  const current = () => turn === speech.turn && turn > speech.muted;
   const first = !$("#messages .msg");
   setVoiceBusy(true);
   hfSetState("waiting");
@@ -1053,6 +1054,8 @@ async function sendVoice(wav) {
       throw new Error(data.detail || `请求失败（${res.status}）`);
     }
     await readEvents(res, (ev) => {
+      // 被插话接管后，旧流仍可保存最终历史，但不能再动当前字幕或播放状态。
+      if (!current() && ev.type !== "done") return;
       if (ev.type === "transcript") {
         heard.textContent = ev.text;
         heard.className = "";
@@ -1089,12 +1092,13 @@ async function sendVoice(wav) {
         throw new Error(ev.detail);
       }
     });
-    if (!completed) throw new Error("语音连接中断，回答没有完整接收");
-    if (first) {
+    if (!completed && current()) throw new Error("语音连接中断，回答没有完整接收");
+    if (first && current()) {
       refreshTitleLater(convId);
       loadConversations();
     }
   } catch (err) {
+    if (!current()) return;
     failed = true;
     aiEl.remove();
     if (!reply && isNoSpeech(err)) { // 没人说话：这条语音不留，重说就行；截图放回去
@@ -1108,15 +1112,15 @@ async function sendVoice(wav) {
       failTurn(err, () => { userEl.remove(); if (refs.length) hc.refs.unshift(...refs); sendVoice(wav); });
     } else toast(err instanceof TypeError ? "网络断了，回答没说完" : `回答中断了：${err.message}`, 5000);
   } finally {
-    setVoiceBusy(false);
     if (turn === speech.turn) {
+      setVoiceBusy(false);
       pcm.streaming = false;
       checkIdle();
     }
   }
-  if (!failed) await playbackIdle();
+  if (!failed && current()) await playbackIdle();
   // 用户已经在说下一句（插话）时不要打断录音
-  if (hf.on && turn === speech.turn && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+  if (hf.on && current() && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
 }
 
 // ---------- 陪我聊：AI 先开口 ----------
@@ -1138,6 +1142,7 @@ async function startDiscussion(gapId = null) {
   const convId = state.convId;
   const voiceMode = state.mode === "voice";
   const turn = ++speech.turn;
+  const current = () => turn === speech.turn && turn > speech.muted;
   if (voiceMode) {
     newTurn();
     captionAi("");
@@ -1163,6 +1168,7 @@ async function startDiscussion(gapId = null) {
       throw new Error(data.detail || `请求失败（${res.status}）`);
     }
     await readEvents(res, (ev) => {
+      if (!current() && ev.type !== "done") return;
       if (ev.type === "delta") {
         reply += ev.text;
         aiEl.replaceChildren(h("div", { class: "md" }, ...renderReply(reply)));
@@ -1193,23 +1199,24 @@ async function startDiscussion(gapId = null) {
         throw new Error(ev.detail);
       }
     });
-    if (!completed) throw new Error("语音连接中断，回答没有完整接收");
+    if (!completed && current()) throw new Error("语音连接中断，回答没有完整接收");
   } catch (err) {
+    if (!current()) return;
     failed = true;
     aiEl.remove();
     toast(`AI 没能开口：${err instanceof TypeError ? "网络连接失败" : err.message}。可以直接先说一句`, 5000);
   } finally {
     if (voiceMode) {
-      setVoiceBusy(false);
       if (turn === speech.turn) {
+        setVoiceBusy(false);
         pcm.streaming = false;
         checkIdle();
       }
     }
   }
-  if (voiceMode && !failed) {
+  if (voiceMode && !failed && current()) {
     await playbackIdle();
-    if (hf.on && turn === speech.turn && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+    if (hf.on && current() && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
   }
 }
 
@@ -2004,7 +2011,7 @@ const thumbsOf = (files) => (files.length
 // Iris 回复里的暗号：[确认结束?]（你说先这样、晚安）说完话就睡；[复习:编号] 浮出卡片；[播放:编号] 播放原音
 function handleMarker(ev, turn) {
   if (turn <= speech.muted) return;
-  if (ev.kind === "confirm_end") playbackIdle().then(() => turn === speech.turn && sleepIris());
+  if (ev.kind === "confirm_end") playbackIdle().then(() => turn === speech.turn && turn > speech.muted && sleepIris());
   else if (ev.kind === "play") playGapAudio(ev.gap_id, turn, ev.ordered);
   // 精听：放资料原声的一段（说完话再放）；[继续] 从停下的地方接着放
   else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate, ordered: ev.ordered }, turn);
@@ -2077,7 +2084,7 @@ function openGapDetail(unit) {
 
 // 麦克风一直开着，按音量判断：开口 → 录，停顿约 1 秒 → 自动发送；AI 说话时开口会打断它
 const SILENCE_MS = 1000;
-const hf = { on: false, state: "off", floor: 0.01, preroll: [], chunks: [], speechStart: 0, voiceAt: 0, loud: 0 };
+const hf = { on: false, state: "off", floor: 0.01, preroll: [], chunks: [], voicedMs: 0, quietMs: 0, captureMs: 0, loud: 0 };
 // 免按键的状态显示在全屏语音界面中间（voiceVisual）；麦克风按钮在开着时显示 ■，点一下结束
 function hfUpdateButton() {
   voiceVisual();
@@ -2092,6 +2099,7 @@ function hfSetState(s) {
 function hfListen() {
   hf.preroll = [];
   hf.chunks = [];
+  hf.loud = hf.voicedMs = hf.quietMs = hf.captureMs = 0;
   hfSetState("listening");
 }
 
@@ -2513,45 +2521,53 @@ function keepAliveInApp(on) {
 
 const rmsOf = (data) => Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
 
+function hfCapture(voicedMs) {
+  hf.chunks = [...hf.preroll];
+  hf.voicedMs = voicedMs; // 触发插话的声音也属于这一句，不从“确认打断”时重新计时。
+  hf.quietMs = hf.loud = 0;
+  hf.captureMs = hf.chunks.reduce((n, c) => n + c.length, 0) / hf.rate * 1000;
+  hfSetState("capturing");
+}
+
 function hfFrame(data) {
   if (hc.viaHf) return hc.chunks.push(data); // 输入框里的 🎙 正在借用麦克风：说的话转成文字，不当成对 Iris 说
   if (!hf.on || hf.muted || hf.focusPaused) return;
   const rms = rmsOf(data);
-  const now = Date.now();
+  // 按音频长度计时，避免锁屏时桥接回调成批到达，把一整句话误判成短噪音。
+  const ms = data.length / hf.rate * 1000;
   const threshold = Math.max(0.012, hf.floor * 3);
-  if (hf.state === "listening" || hf.state === "speaking") {
+  if (hf.state === "listening" || hf.state === "speaking" || hf.state === "waiting") {
     hf.preroll.push(data); // 保留开口前一小段，免得第一个音被切掉
-    if (hf.preroll.length > 5) hf.preroll.shift();
+    let samples = hf.preroll.reduce((n, c) => n + c.length, 0);
+    while (hf.preroll.length > 1 && samples > hf.rate * 0.5) samples -= hf.preroll.shift().length;
   }
-  if (hf.state === "listening" && !Listen.playing()) {
+  if ((hf.state === "listening" || hf.state === "waiting") && !Listen.playing()) {
     if (rms > threshold) {
-      hf.chunks = [...hf.preroll];
-      hf.speechStart = hf.voiceAt = now;
-      hfSetState("capturing");
+      if (hf.state === "waiting") stopPlayback(); // 新一句接管等待中的旧回复。
+      hfCapture(ms);
     } else {
       hf.floor = hf.floor * 0.95 + rms * 0.05; // 跟踪环境噪音
     }
   } else if (hf.state === "capturing") {
     hf.chunks.push(data);
     Iris.level(Math.min(1, rms * 14));
-    if (rms > threshold) hf.voiceAt = now;
-    if (now - hf.voiceAt > SILENCE_MS || now - hf.speechStart > 60000) hfFinish();
-  } else if (hf.state === "speaking" || (hf.state === "listening" && Listen.playing())) {
+    hf.captureMs += ms;
+    if (rms > threshold) { hf.voicedMs += ms; hf.quietMs = 0; }
+    else hf.quietMs += ms;
+    if (hf.quietMs > SILENCE_MS || hf.captureMs > 60000) hfFinish();
+  } else if (hf.state === "speaking" || ((hf.state === "listening" || hf.state === "waiting") && Listen.playing())) {
     // 插话要求更响、持续约 0.25 秒，减少把 AI 自己的声音（或精听素材里的声音）当成插话
-    hf.loud = rms > Math.max(0.04, hf.floor * 6) ? hf.loud + 1 : 0;
-    if (hf.loud >= 3) {
-      hf.loud = 0;
+    hf.loud = rms > Math.max(0.04, hf.floor * 6) ? hf.loud + ms : 0;
+    if (hf.loud >= 240) {
       if (Listen.playing()) Listen.pause(); // 精听时开口：素材停在这里，问的就是这一句
       stopPlayback();
-      hf.chunks = [...hf.preroll];
-      hf.speechStart = hf.voiceAt = now;
-      hfSetState("capturing");
+      hfCapture(hf.loud);
     }
   }
 }
 
 function hfFinish() {
-  if (hf.voiceAt - hf.speechStart < 400) return hfListen(); // 太短，多半是杂音
+  if (hf.voicedMs < 400) return hfListen(); // 太短，多半是杂音；插话确认前的声音也计入。
   const length = hf.chunks.reduce((n, c) => n + c.length, 0);
   const samples = new Float32Array(length);
   let offset = 0;
