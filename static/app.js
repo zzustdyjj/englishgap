@@ -372,8 +372,8 @@ function buildMessage(m, { spoken = false } = {}) {
   if (spoken) {
     renderSpokenReply(m, el);
   } else if (m.role === "assistant") {
-    el.append(h("div", { class: "md" }, ...renderReply(m.text)));
-    if (!m.audio_url) {
+    el.append(h("div", { class: "md" }, ...renderReply(replyDisplayText(m.text, m.markers))));
+    if (!m.audio_url && m.text) {
       el.append(h("div", {}, h("button", { class: "speak-btn", onclick: (e) => readAloud(m.text, e.currentTarget) }, "🔊 朗读")));
     }
   } else if (m.text) {
@@ -383,19 +383,39 @@ function buildMessage(m, { spoken = false } = {}) {
   return el;
 }
 
-// 精听时放过的原声：留着按钮，可以再点着听（进度条开着才能放）
+// 指令本身也是有效回复；听力题不必带引导语，更不能拿答案填补空白。
+function replyDisplayText(text, markers = []) {
+  return text?.trim() ? text : markers.some((mk) => mk.kind === "play") ? "听完后，说说你听到了什么。" : "";
+}
+
+// 放过的原声留一个重播入口；资料片段需要打开进度条，GAP 原声独立播放。
 function clipRow(markers) {
-  const clips = (markers || []).filter((mk) => mk.kind === "clip");
+  const seen = new Set();
+  const clips = (markers || []).filter((mk) => {
+    if (mk.kind === "clip") return true;
+    if (mk.kind !== "play" || seen.has(mk.gap_id)) return false;
+    seen.add(mk.gap_id);
+    return true;
+  });
   if (!clips.length) return "";
   return h("div", { class: "clip-row" }, ...clips.map((mk) => h("button", {
     class: "speak-btn", type: "button",
-    onclick: () => {
+    onclick: async () => {
+      if (mk.kind === "play") {
+        unlockAudio();
+        stopPlayback();
+        const turn = ++speech.turn;
+        await playGapAudio(mk.gap_id, turn);
+        await playbackIdle();
+        if (hf.on && turn === speech.turn && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+        return;
+      }
       if (!Listen.audioUrl()) return toast("先打开这个视频的进度条");
       unlockAudio();
       stopPlayback();
       enqueueSpeech({ url: Listen.audioUrl(), start: mk.start, end: mk.end, rate: mk.rate }, ++speech.turn);
     },
-  }, `${mk.rate < 1 ? "🐢 慢放" : "▶ 原声"} ${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`)));
+  }, mk.kind === "play" ? "▶ 重播原声" : `${mk.rate < 1 ? "🐢 慢放" : "▶ 原声"} ${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`)));
 }
 
 // ---------- 对话：标在用户原句上的改正 ----------
@@ -979,6 +999,7 @@ async function sendVoice(wav) {
       } else if (ev.type === "done") {
         userEl.replaceWith(buildMessage(ev.user));
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: true }));
+        if (turn === speech.turn && turn > speech.muted) captionAi(ev.assistant.text, ev.assistant.markers, { pending: false });
       } else if (ev.type === "error") {
         throw new Error(ev.detail);
       }
@@ -1078,6 +1099,7 @@ async function startDiscussion(gapId = null) {
         toast("有一句语音没合成出来，可以点“显示文字”看", 4000);
       } else if (ev.type === "done") {
         aiEl.replaceWith(buildMessage(ev.assistant, { spoken: voiceMode }));
+        if (voiceMode && turn === speech.turn && turn > speech.muted) captionAi(ev.assistant.text, ev.assistant.markers, { pending: false });
         loadConversations(); // AI 开了口，这段对话就算数了
       } else if (ev.type === "error") {
         throw new Error(ev.detail);
@@ -1705,13 +1727,14 @@ function caption(who, ...nodes) {
   $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== ""));
   if (stick) box.scrollTop = box.scrollHeight;
 }
-function captionAi(reply, markers = []) {
+function captionAi(reply, markers = [], { pending = state.sending } = {}) {
   state.lastReply = reply;
   state.lastMarkers = markers;
-  const card = !!reply && (state.cardTurn || state.turnGap || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip"));
+  const display = replyDisplayText(reply, markers);
+  const card = !!display && (state.cardTurn || state.turnGap || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip" || mk.kind === "play"));
   $("#vs-card")?.classList.toggle("card", card);
-  caption("ai", ...(reply ? [h("div", { class: "md" }, ...renderReply(reply))]
-    : state.sending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : []),
+  caption("ai", ...(display ? [h("div", { class: "md" }, ...renderReply(display))]
+    : pending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : []),
     ...(card ? [clipRow(markers)] : []));
   if ($("#vs-ai")) $("#vs-ai").dataset.raw = reply || "";
 }
@@ -2433,6 +2456,10 @@ function hfFinish() {
 const revealed = new Set(); // 本次打开后点过“显示文字”的消息
 
 function renderSpokenReply(m, el) {
+  if (!m.text?.trim() && m.markers?.some((mk) => mk.kind === "play")) {
+    el.append(h("div", { class: "md" }, ...renderReply(replyDisplayText(m.text, m.markers))));
+    return; // 原声按钮由 buildMessage 添加，不生成朗读空文字的重播/慢速按钮。
+  }
   const textBox = h("div", { class: "md" }, ...renderReply(m.text));
   const hidden = textHidden() && !revealed.has(m.id);
   if (hidden) textBox.classList.add("hidden");
