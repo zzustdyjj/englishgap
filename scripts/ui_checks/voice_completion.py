@@ -107,7 +107,7 @@ with sync_playwright() as pw:
       readEvents=async (response,callback)=>savedReadEvents(response,event=>{
         if(event.type==='done'){
           stopPlayback();++speech.turn;state.sending=true;pcm.streaming=true;hfSetState('waiting');
-          captionAi('下一轮的回复');
+          newTurn();captionAi('下一轮的回复');
           callback({type:'sentence',text:'旧回复迟到的文字'});
         }
         callback(event);
@@ -116,8 +116,45 @@ with sync_playwright() as pw:
     result = run("voice")
     assert result["text"] == "下一轮的回复", "旧请求结束不能覆盖下一轮气泡"
     assert result["busy"] and result["mic"] == "waiting", "旧请求收尾不能撤掉新请求的等待状态"
+    assert page.locator('#vs-captions .typing').count()==0, '旧消息完成后不能遗留转圈'
     page.evaluate("() => {readEvents=window.savedReadEvents;}")
     print("PASS 历史重绘不自动播放、不重复按钮，迟到的结束事件不覆盖新一轮")
+
+    # Waiting noise must not discard the response; intentional interruption still settles its own bubble.
+    response = events('The saved answer.', [])
+    for scenario in ('noise', 'muted', 'new-turn'):
+        page.evaluate("""scenario => {
+          window.savedReadEvents=readEvents;
+          readEvents=async(res,cb)=>{
+            let injected=false;
+            return savedReadEvents(res,event=>{
+              if(!injected){
+                injected=true;
+                if(scenario==='noise'){
+                  Object.assign(hf,{muted:false,focusPaused:false,rate:16000,floor:.01});
+                  hfFrame(new Float32Array(1600).fill(.1));
+                  for(let i=0;i<15;i++)hfFrame(new Float32Array(1600));
+                } else {
+                  stopPlayback();
+                  if(scenario==='new-turn'){
+                    ++speech.turn;newTurn();captionAi('New turn pending');
+                    state.sending=true;pcm.streaming=true;hfSetState('waiting');
+                  }
+                }
+              }
+              cb(event);
+            });
+          };
+        }""",scenario)
+        result=run('voice')
+        assert page.locator('#vs-captions .typing').count()==0,(scenario,result)
+        if scenario=='new-turn':
+            assert result['text']=='New turn pending' and result['busy'],result
+            assert 'The saved answer.' in page.locator('#vs-captions .vs-turn').nth(-2).inner_text()
+        else:
+            assert result['text']=='The saved answer.' and not result['busy'],(scenario,result)
+        page.evaluate('() => {readEvents=window.savedReadEvents;}')
+        print('PASS',scenario,'已完成气泡结束等待，不重新播放、不覆盖下一轮')
     assert not errors, errors
     page.evaluate("hf.on=false;stopPlayback()")
     browser.close()
