@@ -2,7 +2,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const source=fs.readFileSync('static/app.js','utf8');
 async function run(events, {audio=null,spoken=false}={}) {
   const notices=[],elements=[],reads=[];
-  const element=()=>({remove(){this.removed=true;},append(){},replaceChildren(){},replaceWith(){}});
+  const element=()=>({dataset:{},remove(){this.removed=true;},append(){},replaceChildren(){},replaceWith(){}});
   const c={console,FormData,URL,Error,TypeError,window:{},state:{sending:false},currentPage:'chat',
     $:()=>element(),h:(_tag,_attrs,text)=>{const e=element();e.textContent=text;elements.push(e);return e;},
     setSending(on){c.state.sending=on;},ensureConversation:async()=>1,appendMessage:element,

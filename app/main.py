@@ -26,7 +26,8 @@ from .db import SessionLocal, get_db, init_db
 from .schemas import (AttachIn, ConversationIn, ConversationPatch, DeleteConversationsIn, DisputeIn, GapPatch,
                       LinkIn, MaterialPatch, MisheardIn, OpenerIn, SelfReviewIn, TTSIn, UnitMerge, UnitPatch)
 from .serializers import message_out, gap_out, attempt_out, _image_url
-from .api import memory as memory_api, templates as templates_api
+from .api import memory as memory_api, templates as templates_api, trash as trash_api
+from . import trash
 from .template_store import resolve_spec as _resolve_spec
 from .uploads import save_audio_chunks, save_images
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Unit
@@ -47,6 +48,7 @@ from . import accounts, tenant
 def _initialize_learning():
     init_db()
     with SessionLocal() as db:
+        trash.purge_expired(db)
         clips.remove_orphans(db)
         manage.remove_empty_conversations(db)
     organize.recover()
@@ -60,9 +62,11 @@ if config.ACCOUNTS_ENABLED:
 else:
     _initialize_learning()
 organize.start_nightly()
+trash.start_cleanup()
 app = FastAPI(title="Personal English Agent")
 app.include_router(memory_api.router)
 app.include_router(templates_api.router)
+app.include_router(trash_api.router)
 app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
@@ -242,12 +246,12 @@ def attach_material(conv_id: int, body: AttachIn, db: Session = Depends(get_db))
 @app.get("/api/conversations")
 def list_conversations(q: str | None = None, db: Session = Depends(get_db)):
     """对话列表。还没说过一句话的对话（只开了个头、或只附了资料）不列出来：新对话发了消息才算数。"""
-    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")))
+    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")), Message.deleted_at.is_(None))
     stmt = select(Conversation).where(Conversation.id.in_(spoken))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(Conversation.title.like(like)
-                          | Conversation.id.in_(select(Message.conversation_id).where(Message.text.like(like))))
+                          | Conversation.id.in_(select(Message.conversation_id).where(Message.text.like(like), Message.deleted_at.is_(None))))
     convs = db.scalars(stmt.order_by(Conversation.id.desc()).limit(100)).all()
     return [
         {
@@ -320,13 +324,13 @@ def _day_topic(db: Session, conv_ids: list[int]) -> str:
     if names:
         return " · ".join(names)
     first = db.scalar(select(Message.text).where(Message.conversation_id.in_(conv_ids), Message.role == "user",
-                                                 Message.text != "").order_by(Message.id).limit(1))
+                                                 Message.text != "", Message.deleted_at.is_(None)).order_by(Message.id).limit(1))
     return re.sub(r"\s+", " ", first or "").strip()[:40]
 
 
 def _days(db: Session, month: str | None = None) -> list[dict]:
     """按天汇总所有聊过的会话（包括旧版的普通对话，按创建时间归到某天）。"""
-    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")))
+    spoken = select(Message.conversation_id).where(Message.role.in_(("user", "assistant")), Message.deleted_at.is_(None))
     by_day: dict[str, list[Conversation]] = {}
     for c in db.scalars(select(Conversation).where(Conversation.id.in_(spoken)).order_by(Conversation.id)):
         d = daily.day_of(c)
@@ -1243,7 +1247,7 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
 def mark_misheard(message_id: int, body: MisheardIn, db: Session = Depends(get_db)):
     """在 AI 的语音回复上标记“没听懂”，下次点“记录”时作为听不出的强证据。"""
     msg = db.get(Message, message_id)
-    if msg is None or msg.role != "assistant":
+    if msg is None or msg.deleted_at is not None or msg.role != "assistant":
         raise HTTPException(404, "消息不存在")
     newly = body.value and not msg.misheard
     msg.misheard = body.value

@@ -35,7 +35,7 @@ class Busy(Exception):
 def pending(db) -> list[dict]:
     """还有未记录消息的对话。"""
     rows = db.execute(select(Message.conversation_id, func.count())
-                      .where(Message.record_batch_id.is_(None), Message.role != "material")
+                      .where(Message.record_batch_id.is_(None), Message.role != "material", Message.deleted_at.is_(None))
                       .group_by(Message.conversation_id)).all()
     out = []
     for conv_id, _ in rows:
