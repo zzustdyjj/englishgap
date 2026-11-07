@@ -855,9 +855,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 /* 资料：新建资料是单独一层 */
 #mat-form-view .mat-new { margin-top: 4px; }
 
-/* 长按只做轻微高亮，不缩放消息。菜单就近放置，随主题配色。 */
-.vs-line.you, .vs-reply, .msg { -webkit-touch-callout: none; }
-.message-selected { outline: 1px solid var(--iris-line); outline-offset: 5px; border-radius: 8px; }
+/* 消息长按由应用菜单接管，避免 Android 文字选择工具栏抢占手势。 */
+#vs-captions .vs-line.you, #vs-captions .vs-line.you *,
+#vs-captions .vs-reply, #vs-captions .vs-reply *,
+#messages .msg, #messages .msg *, #day-view .msg, #day-view .msg *,
+.message-menu { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .message-menu-layer { position: fixed; inset: 0; z-index: 1000; }
 .message-menu { position: absolute; min-width: 164px; padding: 5px; overflow: auto; border-radius: 14px;
   background: var(--card); color: var(--text); border: 1px solid var(--border); box-shadow: 0 8px 30px #0003; }

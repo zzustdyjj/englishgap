@@ -1884,13 +1884,19 @@ const endPress = (e) => {
 };
 for (const t of ["pointermove", "pointerup", "pointercancel"]) addEventListener(t, endPress);
 document.addEventListener("contextmenu", (e) => { if (e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
+document.addEventListener("selectstart", (e) => {
+  const target = e.target instanceof Element ? e.target : e.target.parentElement;
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+  if (target?.closest('#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg, .message-menu'))
+    e.preventDefault();
+}, true);
 
 function bubbleMenu(who, raw, anchor, line) {
   const text = who === "ai" ? stripMarkdown(splitExtra(raw)[0]).trim() : raw.trim();
   const quote = text.length > 60 ? `${text.slice(0, 60)}…` : text;
   const ask = (msg) => { if (state.sending) return toast("等 Iris 回答完再问"); sendText(msg); };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制不了，长按文字选中试试"); }
+    try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败，请重试"); }
   };
   const actions = text ? [{ label: "复制", run: copy }, ...(who === "ai" ? [
       { label: "再听一遍", run: () => readAloud(raw) },

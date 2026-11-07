@@ -50,6 +50,12 @@ with sync_playwright() as pw:
             assert transform=='none',transform
             menu=page.locator('.message-menu')
             assert menu.is_visible()
+            assert bubble.evaluate('(el)=>getComputedStyle(el).userSelect')=='none'
+            assert bubble.evaluate('(el)=>getComputedStyle(el).outlineStyle')=='none'
+            assert page.evaluate("getSelection().toString()") == ''
+            assert bubble.evaluate("el=>!el.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true}))")
+            # Only message selection is suppressed; editable composer remains native.
+            assert page.locator('#hc-input').evaluate("el=>el.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true}))")
             bounds=menu.bounding_box()
             assert bounds['x']>=8 and bounds['x']+bounds['width']<=392
             assert bounds['y']>=8 and bounds['y']+bounds['height']<=852
