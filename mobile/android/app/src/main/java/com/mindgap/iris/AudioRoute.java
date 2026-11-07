@@ -5,6 +5,8 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 /**
  * Iris 的声音从哪儿出来：一律扩声器；插了有线耳机、连了蓝牙耳机就走耳机。
