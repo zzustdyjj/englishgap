@@ -63,6 +63,16 @@ test('没有缓存音频时重播也不朗读拓展',()=>{
   c.SpeechSynthesisUtterance=function(t){this.text=t;};
   c.replayMessage({text:'正文和拓展'});assert.equal(spoken,'正文');
 });
+test('重播纳入通话播放状态，播完恢复收听，手动暂停不能被取消',async()=>{
+  const x=setup(),{c}=x;
+  const work=c.replayMessage({audio_url:'cached.wav',text:'hello'});
+  assert.equal(c.speech.playing,true);assert.equal(c.hf.state,'speaking');
+  x.player.onended();await work;
+  assert.equal(c.hf.state,'listening');assert.equal(c.hf.muted,false);
+  const paused=c.replayMessage({audio_url:'cached.wav'});
+  c.hf.muted=true;x.player.onended();await paused;
+  assert.equal(c.hf.muted,true);
+});
 test('GAP 原声排在前一句 PCM 后，后一句 PCM 等原声结束',async()=>{
   const x=setup(),{c}=x;c.speech.turn=1;c.pcm.streaming=true;x.pcm();
   let resolve;c.api=()=>new Promise(r=>resolve=r);

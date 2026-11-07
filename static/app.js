@@ -993,13 +993,13 @@ const playbackIdle = () => new Promise((resolve) => (isIdle() ? resolve() : spee
 function replayMessage(m, rate = 1) {
   unlockAudio();
   stopPlayback();
-  if (m.audio_url) {
-    player.src = m.audio_url;
-    player.defaultPlaybackRate = player.playbackRate = rate;
-    player.play().catch(() => {});
-  } else {
-    speakNow(stripMarkdown(splitExtra(m.text)[0]), rate);
-  }
+  const turn = ++speech.turn;
+  enqueueSpeech(m.audio_url ? {url:m.audio_url,rate} : {text:stripMarkdown(splitExtra(m.text)[0]),rate}, turn);
+  return playbackIdle().then(() => resumeAfterReplay(turn));
+}
+function resumeAfterReplay(turn) {
+  if (turn === speech.turn && hf.on && !hf.muted && !hf.focusPaused && !state.sending
+      && (hf.state === 'speaking' || hf.state === 'waiting')) hfListen();
 }
 
 // ---------- 语音对话：发送一轮 ----------
@@ -3310,7 +3310,7 @@ async function readAloud(text, btn) {
     if (same) return;
   }
   const plain = stripMarkdown(splitExtra(text)[0]); // 拓展段不读
-  if (state.status.tts !== "server") return speak(plain);
+  if (state.status.tts !== "server") return replayMessage({text:plain});
   stopPlayback();
   const turn = ++speech.turn;
   const r = (reading = { btn, label: btn?.textContent, turn, ctrl: new AbortController() });
@@ -3338,7 +3338,7 @@ async function readAloud(text, btn) {
     if (!completed) throw new Error("语音连接中断");
   } catch {
     // 服务端合成失败时退回设备朗读；用户自己点了停止就不读了
-    if (!got && !r.ctrl.signal.aborted && reading === r) speak(plain);
+    if (!got && !r.ctrl.signal.aborted && reading === r) enqueueSpeech({text:plain}, turn);
     else if (got && !r.ctrl.signal.aborted && reading === r && turn > speech.muted)
       toast("语音中断了，可以点重播；文字内容已保留", 5000);
   } finally {
@@ -3352,6 +3352,7 @@ async function readAloud(text, btn) {
     reading = null;
     if (btn) btn.textContent = r.label;
   }
+  resumeAfterReplay(turn);
 }
 
 // ---------- 对话：流式发送 ----------
