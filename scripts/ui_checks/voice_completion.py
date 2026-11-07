@@ -4,6 +4,7 @@ import io
 import json
 import os
 import wave
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -35,6 +36,9 @@ def events(text="", actions=markers):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="msedge", args=["--autoplay-policy=no-user-gesture-required"])
     page = browser.new_page(viewport={"width": 400, "height": 860}, has_touch=True, is_mobile=True)
+    if os.environ.get("UI_APP_JS"):
+        candidate = Path(os.environ["UI_APP_JS"]).read_text(encoding="utf-8")
+        page.route("**/static/app.js*", lambda route: route.fulfill(content_type="text/javascript", body=candidate))
     errors = []
     card_requests = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -101,12 +105,17 @@ with sync_playwright() as pw:
     page.evaluate("""() => {
       window.savedReadEvents=readEvents;
       readEvents=async (response,callback)=>savedReadEvents(response,event=>{
-        if(event.type==='done'){stopPlayback();++speech.turn;captionAi('下一轮的回复');}
+        if(event.type==='done'){
+          stopPlayback();++speech.turn;state.sending=true;pcm.streaming=true;hfSetState('waiting');
+          captionAi('下一轮的回复');
+          callback({type:'sentence',text:'旧回复迟到的文字'});
+        }
         callback(event);
       });
     }""")
     result = run("voice")
     assert result["text"] == "下一轮的回复", "旧请求结束不能覆盖下一轮气泡"
+    assert result["busy"] and result["mic"] == "waiting", "旧请求收尾不能撤掉新请求的等待状态"
     page.evaluate("() => {readEvents=window.savedReadEvents;}")
     print("PASS 历史重绘不自动播放、不重复按钮，迟到的结束事件不覆盖新一轮")
     assert not errors, errors
