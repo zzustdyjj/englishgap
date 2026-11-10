@@ -76,6 +76,7 @@ def _tables(conn) -> set[str]:
 
 def init_db():
     from . import migrate, models  # noqa: F401  注册所有表
+    from .tutor import models as tutor_models  # noqa: F401
     engine = get_engine()
 
     with engine.begin() as conn:
