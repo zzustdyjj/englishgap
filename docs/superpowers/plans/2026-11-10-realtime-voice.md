@@ -61,3 +61,14 @@ https://www.alibabacloud.com/help/en/model-studio/server-events
 - 部署尚待最终审查。手机未连接，不能视为实机验收。
 
 - 最终独立审查指出主动结束/重播时 busy 归属遗漏；已独立追踪 liveBusyTurn，主动结束清理未完成占位，旧回包不能解除新轮忙状态；补充 UI 检查通过。
+
+
+### 部署结果
+
+- 代码提交 93d1279 已通过 release.sh 部署（2026-11-10 20:45），无 push。
+- .env 启用 REALTIME_MODEL=qwen3.8-omni-flash-realtime 和工作空间专属 WS 地址；原 VOICE_MODEL 留给截图兼容链路。Nginx 增加 WebSocket Upgrade 转发。
+- 配置备份：/opt/englishgap/backups/realtime-config-20261110-204519。部署脚本另行备份应用与数据；未下载数据库。
+- 157 项 pytest 通过（1 项既有 Starlette 弃用警告）；live_voice、voice_bargein、edge_voice、voice_completion、voice_stale_input、live_voice_states 检查通过。
+- 部署代码在隔离临时库上实测两轮实时语音，含暂停/恢复与上下文更新：首 PCM 1689ms / 1618ms；纠错到达；录音保存长度 5.96s / 6.18s；无用户数据写入。
+- 公网 app.js/live-voice.js/style.css 与提交一致（换行符归一化比较），未登录 WS 握手返回 403，服务 active。
+- ADB 无设备。真实手机网络、耳机、锁屏长时间通话未验收；用户反馈的那一次录音丢失无法反推确定根因。支持超时可见提示，但不宣称所有噪声环境不会误触发。
