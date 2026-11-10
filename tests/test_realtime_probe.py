@@ -14,6 +14,7 @@ spec.loader.exec_module(probe)
 
 def test_only_official_workspace_endpoint_accepts_a_key():
     assert probe.endpoint("test-123").startswith("wss://test-123.cn-beijing.maas.aliyuncs.com/")
+    assert probe.endpoint("test-123", model="qwen3.5-omni-flash-realtime").endswith("model=qwen3.5-omni-flash-realtime")
     for url in ["wss://example.com/api-ws/v1/realtime", "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
                 "wss://key@test.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime",
                 "wss://test.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?api_key=secret"]:
@@ -34,12 +35,13 @@ def test_sample_has_speech_and_identical_audio_for_both_paths(tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["manual", "semantic_vad"])
-def test_realtime_requires_config_transcription_audio_and_done(mode):
+@pytest.mark.parametrize("model_name", [probe.MODEL, "qwen3.5-omni-flash-realtime"])
+def test_realtime_requires_config_transcription_audio_and_done(mode, model_name):
     from websockets.asyncio.server import serve
     async def run():
         received = []
         async def model(ws):
-            await ws.send(json.dumps({"type":"session.created", "session":{"model":probe.MODEL}}))
+            await ws.send(json.dumps({"type":"session.created", "session":{"model":model_name}}))
             update = json.loads(await ws.recv()); received.append(update)
             await ws.send(json.dumps({"type":"session.updated", "session":update["session"]}))
             frames = 0
@@ -56,11 +58,35 @@ def test_realtime_requires_config_transcription_audio_and_done(mode):
                     break
         async with serve(model, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            result = await probe.realtime(bytes(6400), f"ws://127.0.0.1:{port}", "test-only", mode)
+            result = await probe.realtime(bytes(6400), f"ws://127.0.0.1:{port}", "test-only", mode, model=model_name)
         assert result["audio_bytes"] == 4
+        assert result["model"] == model_name
+        assert result["transcript"] == "hello" and result["reply"] == "Hi"
         assert "transcript_ms" in result and "first_audio_ms" in result and "done_ms" in result
         assert received[0]["type"] == "session.update"
         assert any(e["type"] == "input_audio_buffer.commit" for e in received) == (mode == "manual")
+    asyncio.run(run())
+
+
+def test_realtime_rejects_more_than_one_detected_input_turn():
+    from websockets.asyncio.server import serve
+    async def run():
+        async def model(ws):
+            await ws.send(json.dumps({"type":"session.created", "session":{"model":probe.MODEL}}))
+            await ws.recv()
+            await ws.send(json.dumps({"type":"session.updated", "session":{}}))
+            for _ in range(3): await ws.recv()
+            for e in [{"type":"input_audio_buffer.speech_started", "item_id":"one"},
+                      {"type":"input_audio_buffer.speech_started", "item_id":"two"},
+                      {"type":"conversation.item.input_audio_transcription.completed", "transcript":"hello"},
+                      {"type":"response.audio.delta", "delta":"AAAAAA=="},
+                      {"type":"response.done", "response":{"status":"completed"}}]:
+                await ws.send(json.dumps(e))
+            async for _ in ws: pass
+        async with serve(model, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            with pytest.raises(RuntimeError, match="multiple turns"):
+                await probe.realtime(bytes(6400), f"ws://127.0.0.1:{port}", "test-only")
     asyncio.run(run())
 
 
@@ -88,3 +114,37 @@ def test_http_handshake_error_preserves_code_without_echoing_body():
     result = probe.error_result(error)
     assert result == {"error_type":"InvalidStatus", "http_status":403, "code":"Endpoint.AccessDenied"}
     assert "secret-key" not in json.dumps(result)
+
+
+def test_audio_family_uses_its_own_voice_and_turn_detection_contract():
+    cfg = probe.session_config("qwen-audio-3.1-realtime-flash", "smart_turn_v2")
+    assert cfg["voice"] == "longanqian_v3.1"
+    assert cfg["turn_detection"] == {"type":"smart_turn_v2"}
+    assert "input_audio_transcription" not in cfg
+
+
+def test_reply_before_input_finishes_is_not_a_successful_full_utterance():
+    from websockets.asyncio.server import serve
+    async def run():
+        async def model(ws):
+            await ws.send(json.dumps({"type":"session.created", "session":{"model":probe.MODEL}}))
+            await ws.recv()
+            await ws.send(json.dumps({"type":"session.updated", "session":{}}))
+            await ws.recv()
+            for e in [{"type":"conversation.item.input_audio_transcription.completed", "transcript":"first half"},
+                      {"type":"response.audio_transcript.delta", "delta":"early reply"},
+                      {"type":"response.audio.delta", "delta":"AAAAAA=="},
+                      {"type":"response.done", "response":{"status":"completed"}}]:
+                await ws.send(json.dumps(e))
+            async for _ in ws: pass
+        async with serve(model, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            with pytest.raises(RuntimeError, match="before input finished"):
+                await probe.realtime(bytes(9600), f"ws://127.0.0.1:{port}", "test-only")
+    asyncio.run(run())
+
+
+def test_manual_receive_deadline_accounts_for_audio_upload(monkeypatch):
+    # Compress the response timeout so a 0.2s input reproduces the >15s upload race.
+    monkeypatch.setattr(probe, "RECEIVE_TIMEOUT", .05)
+    test_realtime_requires_config_transcription_audio_and_done("manual", probe.MODEL)

@@ -22,10 +22,11 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 MODEL = "qwen3.8-omni-flash-realtime"
+RECEIVE_TIMEOUT = 15
 INSTRUCTIONS = "你是英语私教。简短自然地回答用户，只说一两句。不要输出 Markdown 或内部标签。"
 
 
-def endpoint(workspace="", region="cn-beijing", url=""):
+def endpoint(workspace="", region="cn-beijing", url="", model=MODEL):
     if url:
         parsed = urlsplit(url)
         if (parsed.scheme != "wss" or parsed.username or parsed.password
@@ -40,7 +41,7 @@ def endpoint(workspace="", region="cn-beijing", url=""):
         if region not in ("cn-beijing", "ap-southeast-1"):
             raise ValueError("不支持的模型地域")
         base = f"wss://{workspace}.{region}.maas.aliyuncs.com/api-ws/v1/realtime"
-    return base + "?" + urlencode({"model": MODEL})
+    return base + "?" + urlencode({"model": model})
 
 
 def read_audio(path):
@@ -76,6 +77,8 @@ def error_result(error):
     """Keep useful gateway evidence without printing headers or arbitrary body text."""
     from websockets.exceptions import InvalidStatus
     result = {"error_type":type(error).__name__}
+    if hasattr(error, "probe_trace"):
+        result["trace"] = error.probe_trace
     if isinstance(error, InvalidStatus):
         result["http_status"] = error.response.status_code
         try:
@@ -88,16 +91,33 @@ def error_result(error):
     return result
 
 
-async def realtime(pcm, url, key, mode="semantic_vad"):
+def session_config(model, mode):
+    audio_family = model.startswith("qwen-audio-")
+    config = {
+        "modalities": ["text", "audio"], "instructions": INSTRUCTIONS,
+        "voice": "longanqian_v3.1" if audio_family else "Tina",
+        "input_audio_format": "pcm", "output_audio_format": "pcm",
+        "turn_detection": None if mode == "manual" else {
+            "type": mode, "threshold": 0.5, "silence_duration_ms": 800},
+    }
+    if not audio_family:
+        config["input_audio_transcription"] = {"model": "qwen3-asr-flash-realtime"}
+    if mode == "smart_turn_v2":
+        config["turn_detection"] = {"type": mode}
+    return config
+
+
+async def realtime(pcm, url, key, mode="semantic_vad", model=MODEL, tail_seconds=2):
     from websockets.asyncio.client import connect
     marks, events = {}, []
     audio_bytes, completed, transcribed, speech_end = 0, False, False, None
+    transcript, reply = "", ""
     start = time.monotonic()
     async with connect(url, additional_headers={"Authorization": "Bearer " + key},
                        open_timeout=10, close_timeout=2, ping_interval=15,
                        max_size=4*1024*1024, max_queue=64) as ws:
-        async def receive():
-            event = json.loads(await asyncio.wait_for(ws.recv(), 15))
+        async def receive(timeout=RECEIVE_TIMEOUT):
+            event = json.loads(await asyncio.wait_for(ws.recv(), timeout))
             events.append({"type": event.get("type"), "ms": round((time.monotonic()-start)*1000)})
             if event.get("type") == "error":
                 # Provider messages can echo request fields: retain only the safe code.
@@ -113,30 +133,37 @@ async def realtime(pcm, url, key, mode="semantic_vad"):
             raise RuntimeError("Missing " + kind)
 
         created = await until("session.created")
-        if created.get("session", {}).get("model") != MODEL:
+        if created.get("session", {}).get("model") != model:
             raise RuntimeError("服务端返回的模型与指定模型不一致")
-        await ws.send(json.dumps({"type": "session.update", "session": {
-            "modalities": ["text", "audio"], "voice": "Tina", "instructions": INSTRUCTIONS,
-            "input_audio_format": "pcm", "output_audio_format": "pcm",
-            "input_audio_transcription": {"model": "qwen3-asr-flash-realtime"},
-            "turn_detection": None if mode == "manual" else {
-                "type": mode, "threshold": 0.5, "silence_duration_ms": 800},
-        }}))
+        await ws.send(json.dumps({"type": "session.update", "session": session_config(model, mode)}))
         updated = await until("session.updated")
         connection_ms = round((time.monotonic()-start)*1000)
 
         async def collect():
-            nonlocal audio_bytes, completed, transcribed
+            nonlocal audio_bytes, completed, transcribed, transcript, reply
+            counts = {}
             while not (completed and transcribed):
-                e = await receive(); kind = e.get("type"); now = time.monotonic()
+                # Manual input may legitimately produce no events until a 30s upload ends.
+                timeout = RECEIVE_TIMEOUT + (len(pcm)/32000 + tail_seconds if speech_end is None else 0)
+                e = await receive(timeout); kind = e.get("type"); now = time.monotonic()
+                if kind in ("input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.completed",
+                            "response.created", "response.done"):
+                    counts[kind] = counts.get(kind, 0) + 1
+                    if counts[kind] > 1:
+                        raise RuntimeError("Realtime detected multiple turns in one test utterance")
+                if kind in ("response.created", "response.text.delta", "response.audio_transcript.delta",
+                            "response.audio.delta", "response.done") and speech_end is None:
+                    raise RuntimeError("Realtime responded before input finished; possible early turn split")
                 if kind == "input_audio_buffer.speech_started": marks.setdefault("speech_started", now)
                 elif kind == "input_audio_buffer.speech_stopped": marks.setdefault("speech_stopped", now)
                 elif kind == "conversation.item.input_audio_transcription.completed":
                     marks.setdefault("transcript", now); transcribed = True
+                    transcript = e.get("transcript", "")
                 elif kind == "conversation.item.input_audio_transcription.failed":
                     raise RuntimeError("Realtime transcription failed")
                 elif kind in ("response.text.delta", "response.audio_transcript.delta") and e.get("delta"):
                     marks.setdefault("first_text", now)
+                    reply += e["delta"]
                 elif kind == "response.audio.delta" and e.get("delta"):
                     audio_bytes += len(base64.b64decode(e["delta"], validate=True)); marks.setdefault("first_audio", now)
                 elif kind == "response.done":
@@ -157,15 +184,22 @@ async def realtime(pcm, url, key, mode="semantic_vad"):
                 await ws.send(json.dumps({"type": "response.create"}))
             else:
                 # Feed actual silence for automatic endpoint detection, never manual-commit it.
-                for _ in range(20):
+                for _ in range(round(tail_seconds * 10)):
                     if reader.done(): break
                     await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(3200)).decode()}))
                     await asyncio.sleep(.1)
             await asyncio.wait_for(reader, 35)
             if not audio_bytes: raise RuntimeError("No model audio returned")
-            return {"mode": mode, "model": MODEL, "connection_ms": connection_ms,
+            return {"mode": mode, "model": model, "connection_ms": connection_ms,
+                    "transcript": transcript, "reply": reply,
                     "audio_bytes": audio_bytes, "vad": updated.get("session", {}).get("turn_detection"),
                     **summary(marks, speech_end), "events": events}
+        except Exception as error:
+            error.probe_trace = {"model":model, "events":events, "audio_bytes":audio_bytes,
+                                 "completed":completed, "transcribed":transcribed,
+                                 "transcript":transcript, "reply":reply,
+                                 **summary(marks, speech_end or start)}
+            raise
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
@@ -222,20 +256,22 @@ def main():
     parser.add_argument("--workspace", default=os.getenv("DASHSCOPE_WORKSPACE_ID", ""))
     parser.add_argument("--region", default="cn-beijing")
     parser.add_argument("--endpoint", default=os.getenv("REALTIME_API_URL", ""))
-    parser.add_argument("--mode", choices=["legacy", "manual", "semantic_vad", "server_vad", "both"], default="both")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--tail-seconds", type=int, choices=range(2,11), default=2)
+    parser.add_argument("--mode", choices=["legacy", "manual", "semantic_vad", "semantic_vad_ec", "smart_turn_v2", "server_vad", "both"], default="both")
     parser.add_argument("--trials", type=int, choices=range(1,6), default=2)
     args = parser.parse_args()
     pcm, wav = read_audio(args.audio)
     import logging
     logging.disable(logging.CRITICAL)
     modes = ["legacy", "semantic_vad"] if args.mode == "both" else [args.mode]
-    url = endpoint(args.workspace, args.region, args.endpoint) if any(m != "legacy" for m in modes) else ""
+    url = endpoint(args.workspace, args.region, args.endpoint, args.model) if any(m != "legacy" for m in modes) else ""
     key = os.getenv("REALTIME_API_KEY") or config.LLM_API_KEY
     if not key: raise ValueError("服务器缺少已有的模型 API Key")
     for trial in range(args.trials):
         for mode in modes:
             try:
-                result = legacy(wav) if mode == "legacy" else asyncio.run(realtime(pcm, url, key, mode))
+                result = legacy(wav) if mode == "legacy" else asyncio.run(realtime(pcm, url, key, mode, model=args.model, tail_seconds=args.tail_seconds))
                 result.update({"ok":True, "trial":trial+1, "input_seconds":len(pcm)/32000})
             except Exception as error:
                 result = {"ok":False, "trial":trial+1, "mode":mode, **error_result(error)}

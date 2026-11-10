@@ -7,7 +7,7 @@
 - 线上代码与本 worktree 的 app/main.py、app/correct.py、static/app.js 哈希一致；基线 4a0bccc（产品代码 942c88d）。主仓库还有未发布改动，不能直接整包发布 main。
 - 当前是本地音量分段、整句上传、转写和回答并行、文字另行合成语音。纠错需等转写完成，再请求一次模型。
 - 阿里云 2026-11-06 文档：新模型要求工作空间专属域名，支持 semantic_vad、16k PCM 输入、24k PCM 输出与输入转写。
-- 服务器只有通用 dashscope 地址，尚无工作空间 ID。已向用户询问；取得之前不能声称真实接通或切换成功。
+- 最初服务器只有通用 dashscope 地址；用户后续提供正确工作空间后，已真实接通五款实时模型。详见 docs/实时语音模型实测_2026-11-10.md。App 尚未接入。
 - 当前 ADB 无设备；用户确认使用首页通话入口，纠错存在但慢。此次录音不结束的具体手机端原因尚未确认。
 
 ## 方案
@@ -41,3 +41,10 @@
 参考：https://www.alibabacloud.com/help/en/model-studio/omni-realtime-websocket-access
 https://www.alibabacloud.com/help/en/model-studio/client-events
 https://www.alibabacloud.com/help/en/model-studio/server-events
+
+### 后续状态：模型横向对比完成
+
+- 用户追加“多换几个模型试一下”。已完成 3.8 Omni、3.5 Omni Flash/Plus、Audio 3.1 Flash/Plus 对比，正确工作空间与现有 Key 可正常调用。
+- 步骤 1–2 完成；步骤 3–6 仍未执行，不得把诊断调用称为 App 已切换或鲁棒性 bug 已修复。
+- Ruling: 先完成用户追加的多模型与噪声对比；原方案的 semantic_vad 默认配置不能原样部署。固定加噪样本中它反复不触发开始，server_vad 配置四次成功，因此接入默认模式候选改为 server_vad、threshold=0.5、silence_duration_ms=800。真实手机和持续背景噪声仍需验证。
+- 测速脚本独立审查指出提前断句与长录音等待期限问题，均补充失败测试后修正；12 项测试通过，已有成功事件轨迹审计未发现受这两项问题影响的结果。
