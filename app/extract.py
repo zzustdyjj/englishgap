@@ -369,6 +369,10 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
+        from .tutor.features import feature_enabled
+        from .tutor.evidence import allow_extracted_item
+        if feature_enabled(db, 'teaching_policy') and not allow_extracted_item(db, conv, item):
+            continue
         unit_data = dict(item.get("unit") or {})
         if unit_data.get("type") not in UNIT_TYPES and item.get("category") in taxonomy.CATEGORIES:
             unit_data["type"] = taxonomy.CATEGORY_UNIT[item["category"]]

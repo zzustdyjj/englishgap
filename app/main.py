@@ -990,18 +990,24 @@ def _opener_turn(attached: list[str]) -> dict:
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
                   live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
                   current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None,
-                  live: bool = False) -> list[dict]:
+                  live: bool = False, tutor_intent=None) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
     db = object_session(conv)
+    from .tutor.features import feature_enabled
+    from .tutor.policy import TurnIntent, teaching_policy, prompt_rules
+    tutor_on = db is not None and feature_enabled(db, 'teaching_policy')
+    policy = teaching_policy(None, tutor_intent or TurnIntent())
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
-              + (weave.rules(weave.targets(db, conv)) if db is not None else "")  # 话题自然经过时顺带复习
+              + (weave.rules(weave.targets(db, conv)) if db is not None and (not tutor_on or policy.allow_weave) else "")
               + (_drill_block(db, conv, live=live) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
+    if tutor_on:
+        system += prompt_rules(policy)
     history: list[dict] = [{"role": "system", "content": system}]
     shown = memory.visible_messages(conv)  # 太长时较早的部分只给摘要
     with_images = [m.id for m in shown if m.role == "user" and m.images]

@@ -167,6 +167,9 @@ def apply_reviews(db: Session, conv: Conversation, batch: RecordBatch, reviews: 
         msg = _find_message(quote, pending)
         if msg is None:
             continue
+        from .tutor.evidence import is_shadowed
+        if is_shadowed(db, msg.id):
+            continue
         if kind == "chat":
             if result == "pass" and _echoed(gap, msg, conv.messages):
                 continue
