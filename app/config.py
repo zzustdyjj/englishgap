@@ -27,6 +27,9 @@ LLM_EXTRA_BODY = json.loads(os.getenv("LLM_EXTRA_BODY") or "{}")
 
 # 语音对话：能听懂录音的模型（需支持 input_audio），默认与 LLM_MODEL 相同
 VOICE_MODEL = os.getenv("VOICE_MODEL") or LLM_MODEL
+REALTIME_MODEL = os.getenv("REALTIME_MODEL") or ""
+REALTIME_API_URL = os.getenv("REALTIME_API_URL") or ""
+REALTIME_API_KEY = os.getenv("REALTIME_API_KEY") or LLM_API_KEY
 
 # 把 AI 回复读出来：dashscope = 通义千问语音合成；browser = 用手机/浏览器自带的朗读（免费，音质看设备）
 TTS_PROVIDER = os.getenv("TTS_PROVIDER") or "browser"

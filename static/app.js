@@ -845,7 +845,7 @@ function pumpSpeech() {
   if (speech.playing) return;
   const item = speech.queue.shift();
   if (!item) return checkIdle();
-  if ((item.start != null || item.resume || item.closeListen) && (pcm.streaming || pcm.sources.size)) {
+  if ((item.url || item.start != null || item.resume || item.closeListen) && (pcm.streaming || pcm.sources.size)) {
     speech.queue.unshift(item); // 精听的片段、继续：等 Iris 这几句话说完
     return void setTimeout(pumpSpeech, 150);
   }
@@ -1190,7 +1190,7 @@ const listeningOn = () => hf.on && !hf.muted;
 $("#call-btn").addEventListener("click", () => {
   unlockAudio();
   haptic(state.awake ? "tick" : "confirm");
-  state.awake ? sleepIris() : wakeIris();
+  state.awake && !hf.error ? sleepIris() : wakeIris();
 });
 
 // ---------- 首页：Iris ----------
@@ -1247,6 +1247,7 @@ async function wakeIris() {
 function pauseMic() {
   if (!hf.on) return voiceVisual();
   hf.muted = true;
+  liveVoice?.pause();
   hf.chunks = [];
   if (hf.state === "capturing") hf.state = "listening";
   Iris.level(0);
@@ -1255,11 +1256,14 @@ function pauseMic() {
 
 function unmuteMic() {
   hf.muted = false;
+  hf.lastFrameAt = Date.now();
+  liveVoice?.resume();
   hfListen();
   voiceVisual();
 }
 
 function sleepIris() {
+  hf.error = "";
   clearEdgeFeedback();
   voiceIntent++;
   if (edgeRequest) {
@@ -1277,23 +1281,27 @@ function sleepIris() {
 function voiceVisual() {
   if (!voiceOpen()) return;
   const capturing = listeningOn() && hf.state === "capturing";
-  let mode, text;
+  let mode, text, voiceState="off";
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
+  else if (hf.error) { [mode, text] = ["awake", hf.error+" · 点通话键重试"]; voiceState="error"; }
   else if (!state.awake) [mode, text] = ["sleep", ""];
-  else if (capturing) [mode, text] = ["listening", "在听你说"];
+  else if (hf.connecting) { [mode,text]=["thinking","正在连接语音 · 请稍候"];voiceState="connecting"; }
+  else if (capturing) { [mode, text] = ["listening", "正在输入 · 在听你说"]; voiceState="capturing"; }
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
-  else if (speech.playing || pcm.sources.size) [mode, text] = ["speaking", "Iris 在说 · 直接开口可以打断"];
-  else if (state.sending) [mode, text] = ["thinking", "Iris 在想"];
-  else if (listeningOn()) [mode, text] = ["awake", "直接说就行 · 点这里打字"];
-  else [mode, text] = ["awake", "暂停了 · 点这里打字，点 ■ 结束"];
+  else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "正在回答 · 开口可打断"];voiceState="speaking"; }
+  else if (state.sending) { [mode, text] = ["thinking", "正在处理 · 等待回答"];voiceState="processing"; }
+  else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停 · 返回对话后继续"];voiceState="paused"; }
+  else if (listeningOn()) { [mode, text] = ["awake", "等待开口 · 可以说话"];voiceState="waiting"; }
+  else { [mode, text] = ["awake", "麦克风未开启 · 点通话键重试"];voiceState="error"; }
   Iris.setMode(mode);
   Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
   else if (mode !== "listening") Iris.level(0);
   $("#home-status").textContent = text;
+  $("#bar-live").dataset.voiceState=voiceState;
   const call = $("#call-btn");
   call.classList.toggle("live", state.awake);
-  call.setAttribute("aria-label", state.awake ? "结束通话" : "和 Iris 通话");
+  call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "结束通话" : "和 Iris 通话");
   if (typeof updateBar === "function") updateBar();
   bubbleState(!state.awake ? "sleep" : listeningOn() ? mode : "paused");
   document.body.classList.toggle("iris-awake", state.awake);
@@ -2066,27 +2074,45 @@ function hfListen() {
 
 async function hfStart() {
   const intent = voiceIntent;
+  hf.error='';hf.connecting=true;liveCompat=false;voiceVisual();
   unlockAudio();
   stopPlayback();
+  try {
+    await openLiveVoice(intent);
+    if(intent!==voiceIntent||hf.error){liveVoice?.close();hf.connecting=false;return;}
+  } catch(err){hf.connecting=false;liveVoiceError(err.message||'语音连接失败');return;}
   if (nativeMic) {
     try {
       const info = await nativeMic.start();
-      if (!info || intent !== voiceIntent) return;
+      if (!info || intent !== voiceIntent) { liveVoice?.close(); hf.connecting=false; return; }
       hf.rate = info.rate;
-    } catch (err) { if (intent === voiceIntent) toast(err.message || "麦克风没能开启", 4000); return; }
+    } catch (err) { liveVoice?.close();hf.connecting=false;if (intent === voiceIntent) liveVoiceError(err.message || "麦克风没能开启"); return; }
   } else {
-    if (!(await startRecording(hfFrame))) return;
-    if (intent !== voiceIntent) { stopRecording(false); return; }
+    if (!(await startRecording(hfFrame))) {liveVoice?.close();hf.connecting=false;return;}
+    if (intent !== voiceIntent) { liveVoice?.close(); hf.connecting=false; stopRecording(false); return; }
     hf.rate = recorder.ctx.sampleRate;
   }
   hf.on = true;
+  hf.connecting=false;hf.lastFrameAt=Date.now();
   hf.floor = 0.01;
   hfListen();
   if (!nativeMic) keepAliveInApp(true);
   askForOverlay();
 }
 
-function hfStop() {
+function hfStop(reason='通话已结束') {
+  liveVoice?.close();hf.connecting=false;
+  if(liveBusyTurn!==null){liveBusyTurn=null;setVoiceBusy(false);}
+  for(const item of liveTurns.values()) {
+    if(item.done)continue;
+    item.done=true;
+    if(!item.user){item.userEl.remove();item.aiEl.remove();item.homeTurn?.remove();}
+    else {
+      item.aiEl.replaceChildren(h('span',{class:'muted'},reason));
+      const line=item.homeTurn?.querySelector('.vs-line.ai');
+      if(line)captionAi(reason,[],{pending:false,target:line});
+    }
+  }
   hf.on = false;
   hf.muted = false;
   hf.state = "off";
@@ -2096,6 +2122,110 @@ function hfStop() {
   hfUpdateButton();
   if (!nativeMic) keepAliveInApp(false);
 }
+
+const liveTurns = new Map();
+let liveBusyTurn = null;
+let liveCompat = false;
+let liveConv = null;
+const liveVoice = window.LiveVoice?.create({event: liveVoiceEvent, error: liveVoiceError});
+
+function liveVoiceError(message) {
+  hfStop(message);
+  hf.connecting=false;hf.error=message;setVoiceBusy(false);
+  for(const item of liveTurns.values()) {
+    if(item.done)continue;
+    if(!item.user) { item.userEl.remove();item.homeTurn?.remove();item.aiEl.remove(); }
+    else {
+      item.aiEl.replaceChildren(h("span",{class:"muted"},message));
+      const line=item.homeTurn?.querySelector('.vs-line.ai');
+      if(line)captionAi(message,[],{pending:false,target:line});
+    }
+    item.done=true;
+  }
+  voiceVisual();toast(message,5000);
+}
+
+async function openLiveVoice(intent) {
+  if(!state.status.realtime||!liveVoice||hc.refs.length||liveCompat)return false;
+  const convId=await ensureConversation();
+  if(intent!==voiceIntent)return false;
+  liveConv=convId;
+  const url=new URL(`/api/conversations/${convId}/voice/live`,location.href);
+  url.protocol=location.protocol==='https:'?'wss:':'ws:';
+  if(state.status.account_id)url.searchParams.set('account',state.status.account_id);
+  return await liveVoice.start(url.href,{pos:Listen.pos(),listen:Listen.state()});
+}
+
+function liveVoiceEvent(ev) {
+  if(ev.type==='compatibility'){liveCompat=true;return;}
+  if(ev.type==='ready')return;
+  if(liveConv!==state.convId||!state.awake)return;
+  if(ev.type==='speech_start') {
+    if(Listen.playing())Listen.pause();
+    liveVoice.context({pos:Listen.pos(),listen:Listen.state()});
+    stopPlayback();
+    const turn=++speech.turn;
+    const userEl=appendMessage({role:'user',text:''});
+    const heard=h('span',{class:'muted'},'正在输入…');userEl.append(heard);
+    const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'等待你说完'));
+    $('#messages').append(aiEl);
+    newTurn();state.cardTurn=false;caption('you',h('span',{class:'muted'},'正在输入…'));captionAi('');
+    const homeTurn=$('#vs-ai')?.closest('.vs-turn');
+    liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:null,done:false});
+    if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
+    liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');scrollToBottom();return;
+  }
+  const item=liveTurns.get(ev.turn);if(!item)return;
+  const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
+  if(ev.type==='speech_stop'){
+    item.heard.textContent='正在识别…';item.aiEl.replaceChildren(h('span',{class:'muted'},'正在处理…'));
+    if(current()){liveBusyTurn=ev.turn;hfSetState('waiting');setVoiceBusy(true);pcm.streaming=state.status.tts==='server';}
+  } else if(ev.type==='transcript'||ev.type==='correction'){
+    item.user=ev.user||item.user;
+    if(item.done&&item.user){const next=buildMessage(item.user);item.userEl.replaceWith(next);item.userEl=next;}
+    else item.heard.replaceChildren(...renderCorrected(ev.text,ev.correction||ev.user?.correction));
+    const line=item.homeTurn?.querySelector('.vs-line.you');
+    if(line){line.replaceChildren(h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction)));line.dataset.raw=ev.text;}
+    if(current()&&ev.type==='transcript')Iris.say(ev.text);
+  } else if(ev.type==='done'){
+    if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
+    item.done=true;item.user=ev.user;
+    const user=buildMessage(ev.user);item.userEl.replaceWith(user);item.userEl=user;
+    item.aiEl.replaceWith(buildMessage(ev.assistant,{spoken:true}));
+    finishCaptionTurn(item.homeTurn,ev.assistant,ev.user);
+    refreshTitleLater(state.convId);
+    if(current()){
+      pcm.streaming=false;setVoiceBusy(false);checkIdle();
+      playbackIdle().then(()=>{if(current()&&hf.on&&hf.state!=='capturing')hfListen();});
+    }
+  } else if(ev.type==='discard'||ev.type==='cancelled'){
+    if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
+    item.done=true;item.aiEl.remove();
+    if(!item.user){item.userEl.remove();item.homeTurn?.remove();}
+    else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi('已打断',[],{pending:false,target:line});}
+    if(current()){pcm.streaming=false;setVoiceBusy(false);checkIdle();hfListen();}
+    if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);
+  } else if(current()){
+    if(ev.type==='sentence'||ev.type==='extra'){
+      item.reply+=(item.reply?'\n':'')+ev.text;
+      item.aiEl.replaceChildren(...renderVoicePending(item.reply));captionAi(item.reply);
+      if(ev.type==='sentence'&&state.status.tts!=='server')enqueueSpeech({text:stripMarkdown(ev.text)},item.turn);
+    }else if(ev.type==='pcm')playPcm(ev.data,ev.rate,item.turn);
+    else if(ev.type==='marker')handleMarker(ev,item.turn);
+    else if(ev.type==='audio_fail')toast('这一句语音合成失败，可点显示文字查看',4000);
+  }
+}
+
+function liveFrame(data) {
+  const samples=downsample(data,hf.rate,16000),pcm16=new Int16Array(samples.length);
+  for(let i=0;i<samples.length;i++)pcm16[i]=Math.max(-1,Math.min(1,samples[i]))*32767;
+  liveVoice.frame(pcm16.buffer);
+}
+
+setInterval(()=>{
+  if(hf.on&&!hf.muted&&!hf.focusPaused&&hf.lastFrameAt&&Date.now()-hf.lastFrameAt>8000)
+    liveVoiceError('没有收到麦克风声音');
+},1000);
 
 // ---------- 主题：深色 / 浅色 / 跟随系统 ----------
 
@@ -2520,8 +2650,28 @@ function hfCapture(voicedMs) {
 }
 
 function hfFrame(data) {
+  hf.lastFrameAt=Date.now();
   if (hc.viaHf) return hc.chunks.push(data); // 输入框里的 🎙 正在借用麦克风：说的话转成文字，不当成对 Iris 说
   if (!hf.on || hf.muted || hf.focusPaused) return;
+  if(typeof liveVoice!=='undefined'&&liveVoice?.ready) {
+    if(hc.refs.length){liveVoice.close();hfListen();}
+    else {
+      const level=rmsOf(data),ms=data.length/hf.rate*1000;
+      if(speech.playing||pcm.sources.size||Listen.playing()){
+        hf.preroll.push(data);
+        let n=hf.preroll.reduce((sum,x)=>sum+x.length,0);
+        while(hf.preroll.length>1&&n>hf.rate*.5)n-=hf.preroll.shift().length;
+        hf.loud=level>Math.max(.04,hf.floor*6)?hf.loud+ms:0;
+        if(hf.loud<240){liveFrame(new Float32Array(data.length));return;}
+        if(Listen.playing())Listen.pause();stopPlayback();
+        for(const frame of hf.preroll)liveFrame(frame);
+        hf.preroll=[];hf.loud=0;return;
+      }
+      liveFrame(data);
+      if(hf.state==='capturing')Iris.level(Math.min(1,level*14));
+      return;
+    }
+  }
   const rms = rmsOf(data);
   // 按音频长度计时，避免锁屏时桥接回调成批到达，把一整句话误判成短噪音。
   const ms = data.length / hf.rate * 1000;
@@ -2563,7 +2713,7 @@ function hfFrame(data) {
 }
 
 function hfFinish() {
-  if (hf.voicedMs < 400) return hfListen(); // 太短，多半是杂音；插话确认前的声音也计入。
+  if (hf.voicedMs < 400) { typeof toast==='function' && toast('这段声音太短或太轻，没有发送，请再说一次',3000);return hfListen(); }
   const length = hf.chunks.reduce((n, c) => n + c.length, 0);
   const samples = new Float32Array(length);
   let offset = 0;

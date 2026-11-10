@@ -168,6 +168,8 @@ def status(request: Request):
     return {
         "model": config.LLM_MODEL,
         "voice_model": config.VOICE_MODEL,
+        "realtime": bool(config.REALTIME_MODEL and config.REALTIME_API_URL),
+        "realtime_model": config.REALTIME_MODEL or None,
         "mock": llm.is_mock(),
         "tts": "server" if tts.enabled() else "browser",
         "auth": config.ACCOUNTS_ENABLED or auth.enabled(),
@@ -945,7 +947,7 @@ REVIEW_INTENT = re.compile(r"考考我|复习|测测我|quiz me|test me|review",
 MAX_DRILL = 10
 
 
-def _drill_block(db: Session, conv: Conversation) -> str:
+def _drill_block(db: Session, conv: Conversation, live: bool = False) -> str:
     """“今天可以复习的”：用户说“考考我”时 Iris 按顺序问。平时只给题目不给答案（免得聊天时说漏），
     开始复习后（Iris 上一句问了 [复习:编号]，或用户刚说了要复习）才附上答案，用来判断对错、给提示。"""
     active = db.scalars(select(Gap).join(Unit).where(Gap.status == "active", Unit.ignored.is_(False))).all()
@@ -965,7 +967,7 @@ def _drill_block(db: Session, conv: Conversation) -> str:
         category = g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type)
         label = g.label or taxonomy.guess_label(g.gap_type)
         line = f"- 编号 {g.id} [{category}·{label}] 题目：{g.recall_question or g.unit.display}"
-        if drilling:
+        if drilling or live:
             answer = re.sub(r"\s+", " ", f"{g.unit.display}；{g.answer}").strip()[:160]
             line += f" | 答案：{answer}"
             if enc and enc.attempts:
@@ -975,6 +977,8 @@ def _drill_block(db: Session, conv: Conversation) -> str:
         lines.append(line)
     note = ("现在正在专门复习：按单子顺序问下一条（问过的不要再问），答案用来判断对错和给提示，不要提前说出来。"
             if drilling else "用户说“考考我”时，从第一条开始问；答案到时候会给你。平时聊天不要提这些题。")
+    if live:
+        note = "仅在用户要求复习时按顺序出题。答案是私教的内部参考，只有用户作答后才用于判断、提示，不得提前透露。"
     return f"\n\n## 今天可以复习的（共 {len(picked)} 条）\n{note}\n" + "\n".join(lines)
 
 
@@ -985,7 +989,8 @@ def _opener_turn(attached: list[str]) -> dict:
 
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
                   live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
-                  current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None) -> list[dict]:
+                  current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None,
+                  live: bool = False) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
@@ -994,7 +999,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
               + (weave.rules(weave.targets(db, conv)) if db is not None else "")  # 话题自然经过时顺带复习
-              + (_drill_block(db, conv) if db is not None else ""))  # 用户说“考考我”时专门复习
+              + (_drill_block(db, conv, live=live) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     history: list[dict] = [{"role": "system", "content": system}]
@@ -1136,7 +1141,7 @@ def _transcribe_messages(audio_path: str) -> list[dict]:
 _tts_pool = ThreadPoolExecutor(max_workers=3)  # 逐句合成，和模型调用分开，互不占用
 
 
-def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None) -> bool:
+def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None, deltas=None) -> bool:
     """生成回复并按句切开、逐句流式合成。往 out 里放 sentence / pcm / audio_fail / reply_done / tts_done / error。
     stop 被设置后不再生成、不再合成（比如发现用户其实没说话）。返回是否在服务器上合成语音（否则前端用设备自带的朗读）。"""
     stop = stop or threading.Event()
@@ -1168,7 +1173,7 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
                 count += 1
 
         try:
-            for delta in llm.stream(history, config.VOICE_MODEL):
+            for delta in (deltas if deltas is not None else llm.stream(history, config.VOICE_MODEL)):
                 if stop.is_set():
                     break
                 parts.append(delta)
@@ -2391,3 +2396,7 @@ def export_gaps(
 
 # Outer account boundary wraps legacy HTTP middleware and complete streaming lifetimes.
 app.add_middleware(accounts.AccountMiddleware)
+
+from . import realtime_voice
+import sys
+realtime_voice.install(app, sys.modules[__name__])

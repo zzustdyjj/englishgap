@@ -897,3 +897,15 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 /* Screenshot handoff status stays visible beside the attached preview. */
 .edge-feedback{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;font-size:12px;color:var(--muted);}
 .edge-feedback button{flex-shrink:0;font-size:12px;padding:6px 10px;}
+
+/* Voice states use both words and shapes; no fast rotation. */
+#bar-live[data-voice-state] .live-dot { animation:none; box-shadow:none; border-radius:50%; width:8px; height:8px; background:currentColor; }
+#bar-live[data-voice-state="waiting"] .live-dot { background:transparent; border:1.5px solid currentColor; }
+#bar-live[data-voice-state="capturing"] .live-dot { border-radius:2px; width:3px; height:13px; box-shadow:-5px 0 currentColor,5px 0 currentColor; animation:voice-breathe 1.2s ease-in-out infinite; }
+#bar-live[data-voice-state="processing"] .live-dot { width:4px; height:4px; box-shadow:-6px 0 currentColor,6px 0 currentColor; animation:voice-breathe 1.8s ease-in-out infinite; }
+#bar-live[data-voice-state="speaking"] .live-dot { animation:voice-breathe 1.4s ease-in-out infinite; }
+#bar-live[data-voice-state="paused"] .live-dot { width:3px; height:10px; border-radius:1px; background:currentColor; box-shadow:5px 0 currentColor; }
+#bar-live[data-voice-state="connecting"] .live-dot { background:transparent; border:2px dotted currentColor; animation:voice-breathe 2s ease-in-out infinite; }
+#bar-live[data-voice-state="error"] .live-dot { width:3px; height:11px; border-radius:1px; color:var(--danger,#c66c58); }
+@keyframes voice-breathe { 0%,100% { opacity:.45 } 50% { opacity:1 } }
+@media(prefers-reduced-motion:reduce) { #bar-live[data-voice-state] .live-dot { animation:none; } }
