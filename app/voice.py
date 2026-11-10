@@ -31,11 +31,17 @@ def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
 def write_wav(pcm: bytes, rate: int, name: str | None = None) -> str:
     """把逐句合成的原始音频存成一个 WAV 文件，方便以后重播。"""
     name = name or f"{uuid.uuid4().hex}.wav"
-    with wave.open(str(config.UPLOAD_DIR / name), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(pcm)
+    path = config.UPLOAD_DIR / name
+    temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        with wave.open(str(temporary), 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(pcm)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return name
 
 

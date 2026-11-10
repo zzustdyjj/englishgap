@@ -86,6 +86,8 @@ def purge_expired(db, now=None):
     if not expired:
         return 0
     paths = {p for msg in expired for p in [*msg.images, msg.audio_path] if p}
+    from .tutor.audio import purge_message_audio
+    paths.update(purge_message_audio(db,{msg.id for msg in expired}))
     for msg in expired:
         db.delete(msg)
     db.flush()

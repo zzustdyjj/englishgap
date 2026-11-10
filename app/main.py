@@ -1004,12 +1004,16 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
-              + (weave.rules(weave.targets(db, conv)) if db is not None and (not tutor_on or policy.allow_weave) else "")
+              + (weave.rules(weave.targets(db, conv)) if db is not None and (not tutor_on or tutor_intent is None or policy.allow_weave) else "")
               + (_drill_block(db, conv, live=live) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     if tutor_on:
-        system += prompt_rules(policy)
+        if tutor_intent is None:
+            from .tutor.policy import RULES
+            system += RULES + '\n以上复习候选仅在用户自然闲聊、当前没有求助或播放要求时使用；未知意图先接话，不硬塞复习。'
+        else:
+            system += prompt_rules(policy)
     if db is not None and feature_enabled(db, 'preferences'):
         from datetime import timezone
         from .tutor.contracts import RequestContext
@@ -1159,7 +1163,7 @@ def _transcribe_messages(audio_path: str) -> list[dict]:
 _tts_pool = ThreadPoolExecutor(max_workers=3)  # 逐句合成，和模型调用分开，互不占用
 
 
-def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None, deltas=None) -> bool:
+def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None, deltas=None, on_sentence=None) -> bool:
     """生成回复并按句切开、逐句流式合成。往 out 里放 sentence / pcm / audio_fail / reply_done / tts_done / error。
     stop 被设置后不再生成、不再合成（比如发现用户其实没说话）。返回是否在服务器上合成语音（否则前端用设备自带的朗读）。"""
     stop = stop or threading.Event()
@@ -1210,12 +1214,21 @@ def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event |
             index, sentence = item
             if stop.is_set():
                 continue
+            sentence_pcm = bytearray()
             try:
                 for chunk in tts.stream_pcm(sentence):
+                    if stop.is_set():
+                        break
                     pcm.extend(chunk)
+                    sentence_pcm.extend(chunk)
                     out.put(("pcm", index, chunk))
+                if on_sentence and sentence_pcm and not stop.is_set():
+                    on_sentence(index, sentence, bytes(sentence_pcm))
             except tts.TTSError:
                 out.put(("audio_fail", index, sentence))
+            except Exception:
+                out.put(("error", "语音保存失败，请重试"))
+                stop.set()
         out.put(("tts_done", bytes(pcm)))
 
     _pool.submit(run_reply)
@@ -2433,5 +2446,7 @@ def export_gaps(
 app.add_middleware(accounts.AccountMiddleware)
 
 from . import realtime_voice
+from .api.tutor_audio import router as tutor_audio_router
+app.include_router(tutor_audio_router)
 import sys
 realtime_voice.install(app, sys.modules[__name__])

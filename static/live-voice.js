@@ -32,6 +32,8 @@
     return {start,close,get active(){return !!socket},get ready(){return ready},
       pause(){paused=true;control('pause')},resume(){paused=false;control('resume')},
       context(value){if(ready)socket.send(JSON.stringify({type:'context',...value}))},
+      playback(value){if(ready)socket.send(JSON.stringify({type:'playback',...value}))},
+      acknowledge(value){if(ready)socket.send(JSON.stringify({type:'tutor_ack',...value}))},
       frame(buffer){
         if(!ready||paused||!socket||socket.readyState!==WS.OPEN)return false;
         if(socket.bufferedAmount>256000){fail('网络跟不上语音，已暂停收音，请重试');return false;}

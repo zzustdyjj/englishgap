@@ -32,3 +32,16 @@ def test_question_has_no_weave_candidates_in_actual_history(monkeypatch):
         assert 'SHOULD_NOT_INSERT' not in history[0]['content']
         set_feature(db, 'teaching_policy', False)
         db.commit()
+
+
+def test_unclassified_realtime_context_keeps_conditional_review_candidates(monkeypatch):
+    from app import main,weave
+    from app.tutor.features import set_feature
+    cid=new_conv()
+    monkeypatch.setattr(weave,'rules',lambda targets:'CONDITIONAL_CANDIDATES')
+    with SessionLocal() as db:
+        set_feature(db,'teaching_policy',True)
+        text=main._chat_history(db.get(Conversation,cid),live=True)[0]['content']
+        assert 'CONDITIONAL_CANDIDATES' in text
+        assert '仅在用户自然闲聊' in text
+        set_feature(db,'teaching_policy',False);db.commit()

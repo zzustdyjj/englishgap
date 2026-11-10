@@ -189,6 +189,8 @@ def delete_conversations(db: Session, ids: list[int]) -> int:
     # 正常关系隐藏垃圾箱消息；整段会话的旧清理入口仍须处理所有子行。
     messages = list(db.scalars(select(Message).where(Message.conversation_id.in_([c.id for c in convs]))))
     paths = {p for m in messages for p in (*m.images, m.audio_path) if p}
+    from .tutor.audio import purge_message_audio
+    paths.update(purge_message_audio(db,{m.id for m in messages}))
     for m in messages:
         if m.deleted_at is not None:
             db.delete(m)

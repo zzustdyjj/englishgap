@@ -782,7 +782,7 @@ function pcmContext() {
   return pcm.ctx;
 }
 
-function playPcm(b64, rate, turn) {
+function playPcm(b64, rate, turn, tutorIndex = null) {
   if (turn <= speech.muted) return;
   const ctx = pcmContext();
   if (!ctx) return;
@@ -800,6 +800,11 @@ function playPcm(b64, rate, turn) {
   src.buffer = buffer;
   src.connect(pcm.analyser || ctx.destination);
   const at = Math.max(ctx.currentTime + 0.05, pcm.next);
+  if(tutorIndex!==null && liveAudioTracker){
+    const offset=liveAudioOffsets.get(tutorIndex)||0;
+    liveAudioTracker.chunk(tutorIndex,at,buffer.duration,offset);
+    liveAudioOffsets.set(tutorIndex,offset+buffer.duration*1000);
+  }
   src.start(at);
   pcm.next = at + buffer.duration;
   pcm.sources.add(src);
@@ -837,7 +842,7 @@ function speakNow(text, rate, onend) {
 
 function enqueueSpeech(item, turn) {
   if (turn <= speech.muted) return; // 这一轮已被打断，后面到的句子不再播放
-  speech.queue.push(item);
+  speech.queue.push({...item, turn});
   pumpSpeech();
 }
 
@@ -855,9 +860,10 @@ function pumpSpeech() {
   }
   speech.playing = true;
   hfSetState("speaking");
-  const next = () => {
-    if (!speech.playing) return;
+  const next = (ok = true) => {
+    if (!speech.playing || item.turn <= speech.muted || item.turn !== speech.turn) return;
     speech.playing = false;
+    item.finish?.(ok);
     pumpSpeech();
   };
   if (item.start != null) { // 一段原声：从 start 放到 end，慢放时 rate < 1
@@ -878,15 +884,27 @@ function pumpSpeech() {
     } else go();
   } else if (item.url) {
     player.src = item.url;
+    player.preservesPitch = true;
     player.defaultPlaybackRate = player.playbackRate = item.rate || 1;
-    player.onended = player.onerror = next;
-    player.play().catch(next);
+    player.ontimeupdate = item.progress ? ()=>item.progress(Math.round(player.currentTime*1000)) : null;
+    player.onended = ()=>next(true);
+    player.onerror = ()=>next(false);
+    player.play().catch(()=>next(false));
   } else {
-    speakNow(item.text, item.rate || 1, next);
+    if(item.strict){
+      if(!('speechSynthesis' in window)){next(false);return;}
+      const utterance=new SpeechSynthesisUtterance(item.text);
+      utterance.lang=/[一-鿿]/.test(item.text)?'zh-CN':'en-US';utterance.rate=item.rate||1;
+      utterance.onend=()=>next(true);utterance.onerror=()=>next(false);
+      speechSynthesis.speak(utterance);
+    }else speakNow(item.text, item.rate || 1, next);
   }
 }
 
 function stopPlayback() {
+  liveAudioTracker?.stop();
+  tutorPlayer?.cancel();
+  for(const owner of liveTurns.values())owner.planActive=false;
   speech.muted = speech.turn;
   speech.queue = [];
   speech.playing = false;
@@ -2127,7 +2145,18 @@ const liveTurns = new Map();
 let liveBusyTurn = null;
 let liveCompat = false;
 let liveConv = null;
+let liveAudioTracker = null, liveAudioSequence = 0, liveAudioEnabled = false;
+const liveAudioOffsets = new Map();
+setInterval(()=>liveAudioTracker?.poll(),150);
 const liveVoice = window.LiveVoice?.create({event: liveVoiceEvent, error: liveVoiceError});
+const tutorPlayer = window.TutorPlayer?.create({
+  stop(){stopPlayback();++speech.turn;},
+  enqueue(item){enqueueSpeech(item,speech.turn);},
+  ack(event){liveVoice.acknowledge(event);},
+  wait(){pcm.streaming=false;setVoiceBusy(false);hfListen();},
+  progress(cmd,ms){if(cmd.sentence_id)liveVoice.playback({sentence_id:cmd.sentence_id,
+    offset_ms:Math.min(ms,cmd.duration_ms||ms),sequence:++liveAudioSequence,ended:ms>=cmd.duration_ms});}
+});
 
 function liveVoiceError(message) {
   hfStop(message);
@@ -2153,18 +2182,41 @@ async function openLiveVoice(intent) {
   const url=new URL(`/api/conversations/${convId}/voice/live`,location.href);
   url.protocol=location.protocol==='https:'?'wss:':'ws:';
   if(state.status.account_id)url.searchParams.set('account',state.status.account_id);
-  return await liveVoice.start(url.href,{pos:Listen.pos(),listen:Listen.state()});
+  let deviceId;
+  try { deviceId=localStorage.getItem('tutorDeviceId'); if(!deviceId){deviceId=crypto.randomUUID();localStorage.setItem('tutorDeviceId',deviceId);} }
+  catch { deviceId=crypto.randomUUID(); }
+  liveAudioSequence=0;
+  return await liveVoice.start(url.href,{pos:Listen.pos(),listen:Listen.state(),device_id:deviceId});
 }
 
 function liveVoiceEvent(ev) {
   if(ev.type==='compatibility'){liveCompat=true;return;}
-  if(ev.type==='ready')return;
+  if(ev.type==='ready'){liveAudioEnabled=!!ev.audio_control;return;}
   if(liveConv!==state.convId||!state.awake)return;
+  if(ev.type==='tutor_step'){
+    const owner=liveTurns.get(ev.turn);
+    if(owner && (owner.turn===speech.turn || owner.planActive)){
+      tutorPlayer?.receive(ev);owner.planActive=true;owner.turn=speech.turn;
+    }
+    return;
+  }
+  if(ev.type==='tutor_state'){
+    const owner=liveTurns.get(ev.turn);
+    if(!owner||!owner.planActive||owner.turn!==speech.turn)return;
+    owner.planActive=false;
+    if(ev.status==='failed')toast(ev.detail||'这次播放没有完成，请重试',4000);
+    if(ev.status==='completed'||ev.status==='failed'){setVoiceBusy(false);hfListen();}
+    return;
+  }
   if(ev.type==='speech_start') {
+    for(const owner of liveTurns.values())owner.planActive=false;
+    liveAudioTracker?.stop();liveAudioTracker=null;liveAudioOffsets.clear();
     if(Listen.playing())Listen.pause();
     liveVoice.context({pos:Listen.pos(),listen:Listen.state()});
     stopPlayback();
     const turn=++speech.turn;
+    if(liveAudioEnabled)liveAudioTracker=window.TutorAudio.createTracker(
+      e=>liveVoice.playback({...e,sequence:++liveAudioSequence}),()=>pcm.ctx?.currentTime||0);
     const userEl=appendMessage({role:'user',text:''});
     const heard=h('span',{class:'muted'},'正在输入…');userEl.append(heard);
     const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'等待你说完'));
@@ -2210,7 +2262,12 @@ function liveVoiceEvent(ev) {
       item.reply+=(item.reply?'\n':'')+ev.text;
       item.aiEl.replaceChildren(...renderVoicePending(item.reply));captionAi(item.reply);
       if(ev.type==='sentence'&&state.status.tts!=='server')enqueueSpeech({text:stripMarkdown(ev.text)},item.turn);
-    }else if(ev.type==='pcm')playPcm(ev.data,ev.rate,item.turn);
+    }else if(ev.type==='pcm')playPcm(ev.data,ev.rate,item.turn,ev.index);
+    else if(ev.type==='sentence_audio'){
+      if(ev.playback)enqueueSpeech({url:ev.url,rate:ev.rate,progress:ms=>liveVoice.playback({sentence_id:ev.sentence_id,
+        offset_ms:Math.min(ms,ev.duration_ms),sequence:++liveAudioSequence,ended:ms>=ev.duration_ms})},item.turn);
+      else liveAudioTracker?.register(ev.index,ev.sentence_id,ev.duration_ms);
+    }
     else if(ev.type==='marker')handleMarker(ev,item.turn);
     else if(ev.type==='audio_fail')toast('这一句语音合成失败，可点显示文字查看',4000);
   }

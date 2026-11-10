@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');
+const {create}=require('../static/tutor-player.js');
+const queue=[],acks=[];let waited=0;
+const p=create({enqueue:x=>queue.push(x),ack:e=>acks.push(e),stop(){},wait(){waited++}});
+const first={plan_id:'p',revision:0,step_id:'0',kind:'replay',url:'/api/tutor/audio/a',rate:0.75};
+p.receive(first);p.receive(first);assert.equal(queue.length,1);
+assert.equal(acks.length,0);queue[0].finish(true);assert.equal(acks.length,1);
+queue[0].finish(true);assert.equal(acks.length,1);
+p.receive({...first,step_id:'1'});p.cancel();queue[1].finish(true);assert.equal(acks.length,1);
+p.receive({...first,plan_id:'new',kind:'wait'});assert.equal(waited,1);
+console.log('PASS only actual end advances; duplicate and cancelled callbacks ignored; wait stays silent');

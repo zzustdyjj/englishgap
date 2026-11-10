@@ -82,3 +82,22 @@ def resolve_preferences(db, ctx) -> EffectivePreferences:
             if value is not None:
                 values[field], provenance[field] = value, sources[field]
     return EffectivePreferences(values, provenance)
+
+
+def restore_previous(db,operation_id,scope,fields,ctx):
+    """An explicit undo is another operation, not mutation of the historical request."""
+    validate_values({field:None for field in fields})
+    key=ctx.scope_key(scope)
+    operation_id='undo:'+operation_id
+    old=db.scalar(select(PreferenceOperation).where(PreferenceOperation.operation_id==operation_id))
+    if old:
+        if (old.scope,old.scope_key,old.source_message_id,set(old.values))!=(scope,key,ctx.source_message_id,set(fields)):
+            raise ValueError('Conflicting undo retry')
+        return old.revision
+    rows=list(db.scalars(select(PreferenceOperation).where(PreferenceOperation.scope==scope,
+                       PreferenceOperation.scope_key==key).order_by(PreferenceOperation.revision.desc())))
+    values={}
+    for field in fields:
+        history=[row.values[field] for row in rows if field in row.values]
+        values[field]=history[1] if len(history)>1 else None
+    return apply_preference(db,PreferencePatch(operation_id,ctx.source_message_id,scope,values),ctx)

@@ -56,3 +56,15 @@ def test_missing_source_or_inferred_persistent_change_rejected():
             apply_preference(db, PreferencePatch(uuid.uuid4().hex, -1, 'persistent', {'pronunciation_check': True}), ctx)
         with pytest.raises(ValueError):
             apply_preference(db, PreferencePatch(uuid.uuid4().hex, ctx.source_message_id, 'persistent', {'pronunciation_check': True}, explicit=False), ctx)
+
+
+def test_restore_previous_explicit_value_is_idempotent():
+    from app.tutor.preferences import PreferencePatch,apply_preference,resolve_preferences,restore_previous
+    with SessionLocal() as db:
+        ctx=setup_context(db)
+        for rate in (0.8,1.2):
+            apply_preference(db,PreferencePatch(uuid.uuid4().hex,ctx.source_message_id,'persistent',{'speech_rate':rate}),ctx)
+        op=uuid.uuid4().hex
+        revision=restore_previous(db,op,'persistent',['speech_rate'],ctx)
+        assert resolve_preferences(db,ctx).values['speech_rate']==0.8
+        assert restore_previous(db,op,'persistent',['speech_rate'],ctx)==revision

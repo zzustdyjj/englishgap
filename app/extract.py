@@ -371,7 +371,7 @@ def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list
             continue
         from .tutor.features import feature_enabled
         from .tutor.evidence import allow_extracted_item
-        if feature_enabled(db, 'teaching_policy') and not allow_extracted_item(db, conv, item):
+        if feature_enabled(db, 'teaching_policy') and not allow_extracted_item(db, conv, item, audio_map):
             continue
         unit_data = dict(item.get("unit") or {})
         if unit_data.get("type") not in UNIT_TYPES and item.get("category") in taxonomy.CATEGORIES:

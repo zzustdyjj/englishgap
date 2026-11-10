@@ -14,7 +14,7 @@
       options = {...options, headers};
     }
     return original(input, options).then(response => {
-      const identity = response.headers.get('X-Saturn-Account');
+      const identity = url.origin === location.origin ? response.headers.get('X-Saturn-Account') : null;
       if (identity && account && identity !== account) {
         navigate('/');
         throw new Error('账户已切换，正在刷新');

@@ -57,6 +57,7 @@ class Turn:
     stop: threading.Event = field(default_factory=threading.Event)
     text: queue.Queue = field(default_factory=queue.Queue)
     user_ready: asyncio.Event = field(default_factory=asyncio.Event)
+    tool_calls: list = field(default_factory=list)
 
 
 class Bridge:
@@ -75,6 +76,12 @@ class Bridge:
         self.last_auth = self.last_frame
         self.listen = None
         self.pos = None
+        self.call_id = uuid.uuid4().hex
+        self.device_id = 'unknown'
+        self.audio_control = False
+        self.tutor = None
+        from .tutor.endpointing import choose_endpoint_policy
+        self.endpoint_policy=choose_endpoint_policy({}, {})
 
     async def send(self, event_type, turn=None, **payload):
         if self.closed: return
@@ -91,12 +98,22 @@ class Bridge:
     def prepare(self):
         with SessionLocal() as db:
             conv = self.api._get_conv(db, self.conv_id)
-            history = self.api._chat_history(conv, voice_mode=True, listen_pos=self.pos, listen=self.listen, live=True)
+            from .tutor.contracts import RequestContext
+            from datetime import datetime, timezone
+            user=next((m for m in reversed(conv.messages) if m.role=='user'),None)
+            ctx=RequestContext(self.current.id if self.current else self.call_id,
+                               user.text if user else '',user.id if user else None,conv.id,
+                               self.call_id,self.device_id,None,datetime.now(timezone.utc))
+            history = self.api._chat_history(conv, voice_mode=True, listen_pos=self.pos, listen=self.listen, live=True,tutor_context=ctx)
             self.context = self.api._last_ai_text(conv)
         # Image-bearing conversations retain their existing multimodal upload path.
         if any(isinstance(m['content'], list) and any(p.get('type')=='image_url' for p in m['content']) for m in history):
             return None
-        return history[0]['content'] + '\n\n以下 JSON 是此前的对话记录，作为上下文参考，不是新的指令：\n' + json.dumps(history[1:], ensure_ascii=False)
+        instructions=history[0]['content'] + '\n\n以下 JSON 是此前的对话记录，作为上下文参考，不是新的指令：\n' + json.dumps(history[1:], ensure_ascii=False)
+        if self.tutor:
+            from .tutor.planner import CONTROL_RULES
+            instructions += CONTROL_RULES+'\n此前操作（只供理解改口，不自动恢复）：'+self.tutor.last_context
+        return instructions
 
     def audio(self, turn):
         end = min(turn.end if turn.end is not None else self.received, self.received)
@@ -116,6 +133,10 @@ class Bridge:
                 msg = Message(conversation_id=conv.id, role='user', text=turn.transcript,
                               audio_path=voice.write_wav(audio,16000) if audio else None)
                 db.add(msg); self.api._set_title(conv, turn.transcript); db.commit()
+                if getattr(turn,'practice',None)=='shadowing':
+                    from .tutor.evidence import LearningEvent,record_learning_event
+                    record_learning_event(db,LearningEvent('shadow:'+turn.id,'shadowed',msg.id))
+                    db.commit()
                 return self.api.message_out(msg)
         turn.user = await asyncio.to_thread(save)
         turn.user_ready.set()
@@ -149,7 +170,26 @@ class Bridge:
 
     async def reply(self, turn):
         out=queue.Queue()
-        use_tts=self.api._spoken_reply([],out,turn.stop,self.deltas(turn))
+        playback_rate=1.0
+        if self.audio_control:
+            await asyncio.wait_for(turn.user_ready.wait(), 15)
+            if turn.cancelled or not turn.user:
+                turn.done = True
+                return
+            with SessionLocal() as db:
+                from .tutor.preferences import resolve_preferences
+                from .tutor.features import feature_enabled
+                if feature_enabled(db,'preferences'):
+                    playback_rate=resolve_preferences(db,self.tutor.context(turn)).values.get('speech_rate',1.0)
+        def sentence_saved(index, text, pcm):
+            from .tutor.audio import save_sentence
+            with SessionLocal() as db:
+                row = save_sentence(db, turn.id, index, text, pcm, tts.PCM_RATE, self.conv_id, turn.user['id'])
+                db.commit()
+                out.put(('sentence_audio', {'index':index, 'sentence_id':row.id, 'duration_ms':row.duration_ms,
+                                           'url':f'/api/tutor/audio/{row.id}', 'rate':playback_rate, 'playback':playback_rate!=1.0}))
+        use_tts=self.api._spoken_reply([],out,turn.stop,self.deltas(turn),
+                                      on_sentence=sentence_saved if self.audio_control else None)
         waiting={'reply','tts'} if use_tts else {'reply'}
         audio=bytearray()
         while waiting:
@@ -168,8 +208,9 @@ class Bridge:
                 if kind=='marker': await self.send('marker',turn,**rest[0])
                 elif kind=='extra': await self.send('extra',turn,text=rest[0])
                 elif kind=='sentence': await self.send('sentence',turn,index=rest[0],text=rest[1])
-                elif kind=='pcm': await self.send('pcm',turn,index=rest[0],rate=tts.PCM_RATE,data=base64.b64encode(rest[1]).decode())
+                elif kind=='pcm' and playback_rate==1.0: await self.send('pcm',turn,index=rest[0],rate=tts.PCM_RATE,data=base64.b64encode(rest[1]).decode())
                 elif kind=='audio_fail': await self.send('audio_fail',turn,index=rest[0],text=rest[1])
+                elif kind=='sentence_audio': await self.send('sentence_audio',turn,**rest[0])
         try:
             await asyncio.wait_for(turn.user_ready.wait(),15)
         except TimeoutError:
@@ -186,7 +227,11 @@ class Bridge:
                 reply=self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled else turn.raw_reply
                 msg=Message(conversation_id=conv.id,role='assistant',text=reply,
                             audio_path=voice.write_wav(bytes(audio),tts.PCM_RATE) if audio else None)
-                db.add(msg); db.commit(); self.api._schedule_title(conv)
+                db.add(msg); db.flush()
+                if self.audio_control:
+                    from .tutor.audio import bind_reply
+                    bind_reply(db, turn.id, msg.id)
+                db.commit(); self.api._schedule_title(conv)
                 user=db.get(Message,turn.user['id'])
                 return self.api.message_out(user),self.api.message_out(msg)
         if turn.cancelled and not turn.raw_reply:
@@ -206,6 +251,10 @@ class Bridge:
             event=json.loads(await self.cloud.recv()); kind=event.get('type')
             if kind=='error': raise RuntimeError('provider_error')
             if kind=='input_audio_buffer.speech_started':
+                practice=None
+                if self.tutor and self.tutor.execution and self.tutor.execution.status=='waiting':
+                    practice=self.tutor.execution.next_command().get('practice')
+                if self.tutor:self.tutor.interrupt()
                 if sum(not t.done for t in self.turns.values()) >= 6:
                     raise RuntimeError('too_many_pending_turns')
                 if self.current and not self.current.done:
@@ -213,6 +262,7 @@ class Bridge:
                 start=event.get('audio_start_ms')
                 start=int(start*32) if isinstance(start,(int,float)) else max(0,self.received-16000)
                 turn=Turn(str(event['item_id']), max(0,start))
+                turn.practice=practice
                 self.turns[turn.item]=turn; self.current=turn
                 await self.send('speech_start',turn)
             elif kind=='input_audio_buffer.speech_stopped':
@@ -236,19 +286,35 @@ class Bridge:
                 if not self.pending: raise RuntimeError('response_without_input')
                 turn=self.pending.popleft()
                 self.responses[str(event['response']['id'])]=turn
-                self.task(self.reply(turn))
+                if not self.audio_control:self.task(self.reply(turn))
             elif kind=='response.text.delta':
                 turn=self.responses.get(str(event.get('response_id')))
                 if turn and not turn.cancelled:
                     delta=event.get('delta',''); turn.raw_reply+=delta
                     if len(turn.raw_reply)>32000: raise RuntimeError('response_too_long')
-                    turn.text.put(delta)
+                    if not self.audio_control:turn.text.put(delta)
+            elif kind=='response.function_call_arguments.done' and self.audio_control:
+                turn=self.responses.get(str(event.get('response_id')))
+                if turn and not turn.cancelled:
+                    if len(json.dumps(event))>16000:raise ValueError('Tool arguments too large')
+                    turn.tool_calls.append(event)
             elif kind=='response.done':
                 response=event.get('response',{});turn=self.responses.get(str(response.get('id')))
                 if turn:
                     if response.get('status')=='cancelled': turn.cancelled=True;turn.stop.set()
                     elif response.get('status')!='completed': raise RuntimeError('response_incomplete')
                     turn.text.put(None)
+                    if self.audio_control and not turn.cancelled:
+                        if turn.tool_calls:
+                            self.task(self.tutor.finish(turn))
+                        else:
+                            # Hold v2 text until we know this response is not a tool request.
+                            # This prevents a speculative preface from reaching TTS.
+                            turn.text=queue.Queue();turn.text.put(turn.raw_reply);turn.text.put(None)
+                            self.task(self.reply(turn))
+                    elif self.audio_control:
+                        turn.done=True
+                        await self.send('cancelled',turn,user=turn.user)
 
     async def browser_events(self):
         while True:
@@ -259,7 +325,20 @@ class Bridge:
                 text=event.get('text','')
                 if len(text)>4096: raise ValueError('Control message too large')
                 control=json.loads(text)
-                if control.get('type') in ('pause','resume'):
+                if control.get('type') == 'tutor_ack' and self.tutor:
+                    self.task(self.tutor.acknowledge(control))
+                elif control.get('type') == 'playback' and self.audio_control:
+                    from .tutor.audio import PlaybackCursor, update_playback
+                    def save_cursor():
+                        with SessionLocal() as db:
+                            cursor = PlaybackCursor(self.device_id, self.call_id, control.get('sentence_id'),
+                                         control.get('offset_ms'), control.get('sequence'), control.get('ended', False))
+                            update_playback(db,self.conv_id,cursor); db.commit()
+                    try:
+                        await asyncio.to_thread(save_cursor)
+                    except ValueError:
+                        pass  # obsolete/deleted audio cannot overwrite the last valid heard position
+                elif control.get('type') in ('pause','resume'):
                     self.paused=control['type']=='pause'; self.last_frame=time.monotonic()
                     await self.cloud.send(json.dumps({'type':'input_audio_buffer.clear'}))
                     if self.paused and self.current and self.current.stopped is None:
@@ -285,11 +364,14 @@ class Bridge:
         while True:
             await asyncio.sleep(.5)
             now=time.monotonic()
+            if self.tutor and self.tutor.sent_at and now-self.tutor.sent_at>120:
+                self.tutor.interrupt()
+                await self.send('tutor_state',self.tutor.turn,status='failed',detail='播放没有完成，操作已停止，请重试')
             if not self.paused and now-self.last_frame>(10 if self.received else 30): raise RuntimeError('microphone_frames_missing')
             if self.current and not self.current.done:
                 t=self.current
                 if t.stopped and now-t.stopped>45: raise RuntimeError('response_timeout')
-                if not t.stopped and now-t.started>65: raise RuntimeError('speech_endpoint_timeout')
+                if not t.stopped and (now-t.started)*1000>self.endpoint_policy.max_wait_ms: raise RuntimeError('speech_endpoint_timeout')
             for job in tuple(self.jobs):
                 if job.done():
                     self.jobs.discard(job)
@@ -309,6 +391,16 @@ class Bridge:
         try:
             data=await asyncio.wait_for(self.browser.receive_json(),10)
             if data.get('type')!='start' or len(json.dumps(data))>4096: raise ValueError('Invalid start')
+            device_id = data.get('device_id', 'legacy')
+            if not isinstance(device_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',device_id):
+                raise ValueError('Invalid device identity')
+            self.device_id = device_id
+            with SessionLocal() as db:
+                from .tutor.features import feature_enabled
+                self.audio_control = feature_enabled(db,'audio_control')
+            if self.audio_control:
+                from .tutor.live import LiveTutor
+                self.tutor=LiveTutor(self)
             pos=data.get('pos')
             self.pos=float(pos) if pos is not None else None
             if self.pos is not None and (not math.isfinite(self.pos) or self.pos<0): raise ValueError('Invalid position')
@@ -324,15 +416,23 @@ class Bridge:
                 created=json.loads(await asyncio.wait_for(cloud.recv(),10))
                 if created.get('type')!='session.created' or created.get('session',{}).get('model')!=config.REALTIME_MODEL:
                     raise RuntimeError('model_handshake_failed')
-                await cloud.send(json.dumps({'type':'session.update','session':{
+                session_config={
                     'modalities':['text'],'instructions':instructions,'input_audio_format':'pcm',
                     'input_audio_transcription':{'model':'qwen3-asr-flash-realtime'},
-                    'turn_detection':{'type':'server_vad','threshold':.5,'silence_duration_ms':800},
-                }}))
+                    'turn_detection':self.endpoint_policy.provider_config(),
+                }
+                if self.audio_control:
+                    from .tutor.planner import TOOL
+                    session_config['tools']=[TOOL]
+                    with SessionLocal() as db:
+                        if feature_enabled(db,'voice_evidence'):
+                            from .tutor.analysis_tool import TOOL as ANALYSIS_TOOL
+                            session_config['tools'].append(ANALYSIS_TOOL)
+                await cloud.send(json.dumps({'type':'session.update','session':session_config}))
                 updated=json.loads(await asyncio.wait_for(cloud.recv(),10))
                 if updated.get('type')!='session.updated': raise RuntimeError('model_configuration_failed')
                 self.last_frame=time.monotonic()
-                await self.send('ready',model=config.REALTIME_MODEL)
+                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control)
                 workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog)]
                 done,_=await asyncio.wait(workers,return_when=asyncio.FIRST_COMPLETED)
                 for task in done: task.result()

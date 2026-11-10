@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {createTracker}=require('../static/tutor-audio.js');
+let now=0;const events=[];
+const t=createTracker(e=>events.push(e),()=>now);
+t.register(0,'first',1000);t.register(1,'second',1000);
+t.chunk(0,1,1,0);t.chunk(1,2,1,0);
+t.poll();assert.equal(events.length,0);
+now=1.4;t.poll();assert.equal(events.at(-1).sentence_id,'first');
+assert.equal(events.at(-1).offset_ms,400);
+now=2.2;t.poll();assert.equal(events.at(-1).sentence_id,'second');
+t.stop();now=4;t.poll();assert.equal(events.at(-1).offset_ms,200);
+console.log('PASS actual playback clock, not generation order; cancel freezes cursor');

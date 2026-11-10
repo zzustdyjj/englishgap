@@ -47,7 +47,7 @@ def is_shadowed(db, message_id: int) -> bool:
         LearningEvidence.source_message_id == message_id, LearningEvidence.kind == 'shadowed').limit(1)) is not None
 
 
-def allow_extracted_item(db, conv, item: dict) -> bool:
+def allow_extracted_item(db, conv, item: dict, audio_map=None) -> bool:
     if (item.get('evidence') or {}).get('kind') in {'playback_control', 'shadowing', 'hesitation'}:
         return False
     if item.get('category') != '发音' and (item.get('unit') or {}).get('type') != 'pronunciation':
@@ -58,6 +58,8 @@ def allow_extracted_item(db, conv, item: dict) -> bool:
         data = row.payload
         if data.get('origin') == 'pronunciation' and data.get('consent_scope') == 'explicit':
             audio = db.get(Message, data.get('audio_ref'))
-            if audio and audio.deleted_at is None and audio.audio_path:
+            ref=(item.get('encounter') or {}).get('audio_ref')
+            if (audio and audio.deleted_at is None and audio.audio_path
+                    and (audio_map or {}).get(ref)==audio.audio_path):
                 return True
     return False
