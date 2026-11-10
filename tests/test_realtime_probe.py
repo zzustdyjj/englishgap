@@ -77,3 +77,14 @@ def test_handshake_alone_is_never_success_and_error_does_not_echo_credentials():
                 await probe.realtime(bytes(6400), f"ws://127.0.0.1:{port}", "test-only")
         assert "invalid_value" in str(failure.value) and "secret-key" not in str(failure.value)
     asyncio.run(run())
+
+
+def test_http_handshake_error_preserves_code_without_echoing_body():
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+    from websockets.datastructures import Headers
+    error = InvalidStatus(Response(403, "Forbidden", Headers(),
+        b'{"code":"Endpoint.AccessDenied","message":"secret-key-should-not-appear"}'))
+    result = probe.error_result(error)
+    assert result == {"error_type":"InvalidStatus", "http_status":403, "code":"Endpoint.AccessDenied"}
+    assert "secret-key" not in json.dumps(result)

@@ -34,6 +34,9 @@
 - 服务器使用 first001 已有的 1.35 秒有效语音片段（去掉旧录音尾部静音），相同简短教学指令对照两次：旧链路转写 3409 / 1829ms，首字 3409 / 2501ms，首声 3409 / 3073ms，完成 3411 / 3165ms。已包含本地 1000ms 停顿，不包括手机上传和公网往返；未携带完整用户画像/历史，不能当成真实长对话延迟。
 - 测速脚本只读既有录音；未写入学习数据库，未改线上 .env，未重启生产服务。服务器诊断脚本位于 /opt/englishgap/diagnostics/realtime_probe.py。
 - 用户询问工作空间属于哪种配置：已说明是百炼模型服务配置，非 ECS 服务器配置；不需要用户提供密钥。步骤 2 仍待工作空间 ID / 专属 URL，步骤 3–6 尚未执行。
+- 后续用户提供北京地域工作空间地址：两次真实 WebSocket 握手均被 HTTP 403 / Endpoint.AccessDenied 拒绝。带 X-DashScope-WorkSpace 的定位请求返回 HTTP 400 / InvalidParameter，明确提示头里的空间与 API Key 绑定空间不匹配；OpenAI-Beta 头不解决问题。
+- 同一地址模型列表：不带凭证 401，带现有凭证 200 且包含目标模型；因此能列出模型不能证明 Realtime 调用授权通过。没有发生新的语音模型推理，不能提供新模型延迟。
+- 已请用户提供现有 Key 所属空间的 API Host，或在本地配置对应工作空间的 REALTIME_API_KEY（不在聊天发密钥）。诊断脚本支持单独 REALTIME_API_KEY，不替换现网 LLM_API_KEY；握手错误只输出状态码和错误码。线上配置仍未修改。
 
 参考：https://www.alibabacloud.com/help/en/model-studio/omni-realtime-websocket-access
 https://www.alibabacloud.com/help/en/model-studio/client-events

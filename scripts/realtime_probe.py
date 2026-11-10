@@ -72,6 +72,22 @@ def summary(events, origin):
     return {name + "_ms": round((stamp - origin)*1000) for name, stamp in events.items()}
 
 
+def error_result(error):
+    """Keep useful gateway evidence without printing headers or arbitrary body text."""
+    from websockets.exceptions import InvalidStatus
+    result = {"error_type":type(error).__name__}
+    if isinstance(error, InvalidStatus):
+        result["http_status"] = error.response.status_code
+        try:
+            body = json.loads(bytes(error.response.body))
+            code = body.get("code")
+            if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,79}", code):
+                result["code"] = code
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return result
+
+
 async def realtime(pcm, url, key, mode="semantic_vad"):
     from websockets.asyncio.client import connect
     marks, events = {}, []
@@ -200,6 +216,7 @@ def legacy(wav):
 
 
 def main():
+    from app import config  # Load the existing .env before resolving optional diagnostic settings.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audio", type=Path, required=True)
     parser.add_argument("--workspace", default=os.getenv("DASHSCOPE_WORKSPACE_ID", ""))
@@ -209,12 +226,11 @@ def main():
     parser.add_argument("--trials", type=int, choices=range(1,6), default=2)
     args = parser.parse_args()
     pcm, wav = read_audio(args.audio)
-    from app import config
     import logging
     logging.disable(logging.CRITICAL)
     modes = ["legacy", "semantic_vad"] if args.mode == "both" else [args.mode]
     url = endpoint(args.workspace, args.region, args.endpoint) if any(m != "legacy" for m in modes) else ""
-    key = config.LLM_API_KEY
+    key = os.getenv("REALTIME_API_KEY") or config.LLM_API_KEY
     if not key: raise ValueError("服务器缺少已有的模型 API Key")
     for trial in range(args.trials):
         for mode in modes:
@@ -222,7 +238,7 @@ def main():
                 result = legacy(wav) if mode == "legacy" else asyncio.run(realtime(pcm, url, key, mode))
                 result.update({"ok":True, "trial":trial+1, "input_seconds":len(pcm)/32000})
             except Exception as error:
-                result = {"ok":False, "trial":trial+1, "mode":mode, "error_type":type(error).__name__}
+                result = {"ok":False, "trial":trial+1, "mode":mode, **error_result(error)}
                 if type(error) is RuntimeError: result["detail"] = str(error)
             print(json.dumps(result, ensure_ascii=False), flush=True)
 
