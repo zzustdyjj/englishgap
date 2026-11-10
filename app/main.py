@@ -164,8 +164,10 @@ def index():
 
 
 @app.get("/api/status")
-def status(request: Request):
+def status(request: Request, db: Session = Depends(get_db)):
+    from .tutor.features import FEATURES, feature_enabled
     return {
+        "tutor_features": {name: feature_enabled(db, name) for name in sorted(FEATURES)},
         "model": config.LLM_MODEL,
         "voice_model": config.VOICE_MODEL,
         "realtime": bool(config.REALTIME_MODEL and config.REALTIME_API_URL),
@@ -990,7 +992,7 @@ def _opener_turn(attached: list[str]) -> dict:
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
                   live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
                   current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None,
-                  live: bool = False, tutor_intent=None) -> list[dict]:
+                  live: bool = False, tutor_intent=None, tutor_context=None) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
@@ -1008,6 +1010,16 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
     if tutor_on:
         system += prompt_rules(policy)
+    if db is not None and feature_enabled(db, 'preferences'):
+        from datetime import timezone
+        from .tutor.contracts import RequestContext
+        from .tutor.preferences import resolve_preferences
+        from .tutor.adaptation import build_adaptation_rules
+        user = next((m for m in reversed(conv.messages) if m.role == 'user'), None)
+        ctx = tutor_context or RequestContext(f'message:{user.id}' if user else uuid.uuid4().hex,
+                    user.text if user else '', user.id if user else None, conv.id, None, 'http', None,
+                    datetime.now(timezone.utc))
+        system += build_adaptation_rules(resolve_preferences(db, ctx))
     history: list[dict] = [{"role": "system", "content": system}]
     shown = memory.visible_messages(conv)  # 太长时较早的部分只给摘要
     with_images = [m.id for m in shown if m.role == "user" and m.images]
@@ -2376,7 +2388,7 @@ def export_preview(
 @app.get("/api/export")
 def export_gaps(
     template: str = "by_skill",
-    format: Literal["html", "pdf", "fragment", "md", "xlsx"] = "html",
+    format: Literal["html", "pdf", "print", "docx", "fragment", "md", "xlsx"] = "html",
     start: date | None = None,
     end: date | None = None,
     skill: str | None = None,
@@ -2385,18 +2397,35 @@ def export_gaps(
     db: Session = Depends(get_db),
 ):
     stem = f"gap_notes_{date.today().isoformat()}"
-    if format == "xlsx":  # Excel：每个类别一张表，列按类别定（不跟模板走）
+    from .tutor.features import feature_enabled
+    from . import exports
+    direct = feature_enabled(db, 'exports')
+    if format == 'docx' and not direct:
+        raise HTTPException(409, 'Word 导出尚未启用')
+    if format == "xlsx" and not direct:  # 旧版按类别定列；新版跟同一模板快照
         gaps = _query_gaps(db, start, end, skill, status, hide_ignored=True, category=category)
         return Response(notes_xlsx.build(gaps),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{stem}.xlsx"'})
     doc, spec = _export_doc(db, template, start, end, skill, status, category=category)
+    if format == 'xlsx':
+        return Response(templating.render_xlsx(doc, spec),
+                        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': f'attachment; filename="{stem}.xlsx"'})
+    if direct and format in {'docx', 'pdf'}:
+        try:
+            content = exports.render_docx(doc) if format == 'docx' else exports.render_pdf(doc)
+        except Exception:
+            raise HTTPException(503, '导出暂时失败，请稍后重试或使用网页打印') from None
+        mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' if format == 'docx' else 'application/pdf'
+        return Response(content, media_type=mime,
+                        headers={'Content-Disposition': f'attachment; filename="{stem}.{format}"'})
     if format == "fragment":  # 复制粘贴到 OneNote / Word 用
         return HTMLResponse(templating.render_fragment(doc))
     if format == "md":
         return Response(templating.render_markdown_zip(doc), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{stem}_markdown.zip"'})
-    return HTMLResponse(templating.render_html(doc, auto_print=format == "pdf"),
+    return HTMLResponse(templating.render_html(doc, auto_print=format in {"pdf", "print"}),
                         headers={"Content-Disposition": f'inline; filename="{stem}.html"'})
 
 

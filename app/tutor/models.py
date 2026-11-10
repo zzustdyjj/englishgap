@@ -16,3 +16,13 @@ class LearningEvidence(Base):
     source_message_id: Mapped[int] = mapped_column(Integer, index=True)
     kind: Mapped[str] = mapped_column(String(30))
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class PreferenceOperation(Base):
+    __tablename__ = 'tutor_preference_operations'
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(100), unique=True)
+    scope: Mapped[str] = mapped_column(String(20), index=True)
+    scope_key: Mapped[str] = mapped_column(String(200), index=True)
+    source_message_id: Mapped[int] = mapped_column(Integer)
+    values: Mapped[dict] = mapped_column(JSON)

@@ -524,6 +524,8 @@ def render_xlsx(doc: dict, spec: dict) -> bytes:
         ws.column_dimensions[col[0].column_letter].width = min(max(10, width * 1.2), 60)
         for c in col:
             c.alignment = Alignment(wrap_text=True, vertical="top")
+            if isinstance(c.value, str):
+                c.data_type = 's'  # learning text must never become an Excel formula
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

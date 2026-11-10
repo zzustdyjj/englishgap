@@ -7,6 +7,8 @@ const TEXT_FIELDS = () => tpl.options.fields.filter((f) => f.kind === "text" && 
 const fieldName = (id) => tpl.options.fields.find((f) => f.id === id)?.name || id;
 
 async function loadExportTab(selectId) {
+  const capabilities = await api('/api/status');
+  for (const format of ['docx', 'print']) document.querySelector(`[data-export="${format}"]`).hidden = !capabilities.tutor_features?.exports;
   if (!tpl.options) tpl.options = await api("/api/templates/options");
   tpl.list = await api("/api/templates");
   renderTemplateSelect(selectId);
@@ -117,7 +119,7 @@ document.querySelectorAll("[data-export]").forEach((btn) => btn.addEventListener
   const format = btn.dataset.export;
   if (format === "copy") return copyExport();
   const url = `/api/export?${exportParams({ format })}`;
-  if (format === "html" || format === "pdf") window.open(url, "_blank");
+  if (format === "html" || format === "pdf" || format === "print") window.open(url, "_blank");
   else location.href = url; // Markdown 压缩包、Excel 直接下载
 }));
 
