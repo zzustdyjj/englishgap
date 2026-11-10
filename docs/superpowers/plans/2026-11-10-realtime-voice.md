@@ -30,6 +30,10 @@
 - 基线：voice_bargein、edge_voice、voice_completion、voice_stale_input 通过；无生产改动。
 - 纠错独立短句预热后分别 1.94s / 0.71s。第一次独立进程 6.82s 含首次 LiteLLM 导入，不当成生产延迟。
 - 当前进行步骤 1；步骤 2 等工作空间地址。
+- 步骤 1 已完成：scripts/realtime_probe.py 支持 legacy / manual / semantic_vad / server_vad；tests/test_realtime_probe.py 五项离线检查通过。仅离线模拟确认事件时序，不代表新模型接通。
+- 服务器使用 first001 已有的 1.35 秒有效语音片段（去掉旧录音尾部静音），相同简短教学指令对照两次：旧链路转写 3409 / 1829ms，首字 3409 / 2501ms，首声 3409 / 3073ms，完成 3411 / 3165ms。已包含本地 1000ms 停顿，不包括手机上传和公网往返；未携带完整用户画像/历史，不能当成真实长对话延迟。
+- 测速脚本只读既有录音；未写入学习数据库，未改线上 .env，未重启生产服务。服务器诊断脚本位于 /opt/englishgap/diagnostics/realtime_probe.py。
+- 用户询问工作空间属于哪种配置：已说明是百炼模型服务配置，非 ECS 服务器配置；不需要用户提供密钥。步骤 2 仍待工作空间 ID / 专属 URL，步骤 3–6 尚未执行。
 
 参考：https://www.alibabacloud.com/help/en/model-studio/omni-realtime-websocket-access
 https://www.alibabacloud.com/help/en/model-studio/client-events
