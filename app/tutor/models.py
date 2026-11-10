@@ -1,4 +1,5 @@
-from sqlalchemy import Boolean, String, JSON, Integer, UniqueConstraint
+from sqlalchemy import Boolean, String, JSON, Integer, UniqueConstraint, DateTime
+from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -77,3 +78,18 @@ class TranscriptConfirmation(Base):
     confirmation_message_id: Mapped[int] = mapped_column(Integer)
     original_transcript: Mapped[str] = mapped_column(String)
     resolved_transcript: Mapped[str] = mapped_column(String)
+
+
+class TutorPlanRecord(Base):
+    __tablename__ = 'tutor_plan_records'
+    id: Mapped[str] = mapped_column(String(32),primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(Integer,index=True)
+    device_id: Mapped[str] = mapped_column(String(80),index=True)
+    call_id: Mapped[str] = mapped_column(String(80))
+    source_message_id: Mapped[int] = mapped_column(Integer,index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    revision: Mapped[int] = mapped_column(Integer)
+    next_step: Mapped[int] = mapped_column(Integer)
+    plan: Mapped[dict] = mapped_column(JSON)
+    topic: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.now)

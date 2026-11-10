@@ -20,9 +20,14 @@ with sync_playwright() as pw:
       stopPlayback();++speech.turn;
       enqueueSpeech({url:'/new.wav'},speech.turn);
       late();const newStillPlaying=speech.playing;
-      stopPlayback();return {before,after,newStillPlaying};
+      stopPlayback();
+      const cursors=[];liveVoice.playback=e=>cursors.push(e);
+      tutorPlayer.receive({...command,plan_id:'crop',sentence_id:'s',start_ms:3000,duration_ms:1000});
+      player.currentTime=.1;player.ontimeupdate();
+      const absoluteCursor=cursors.at(-1)?.offset_ms===3100 && !cursors.at(-1)?.ended;
+      stopPlayback();return {before,after,newStillPlaying,absoluteCursor};
     }''')
-    assert result=={'before':True,'after':True,'newStillPlaying':True},result
+    assert result=={'before':True,'after':True,'newStillPlaying':True,'absoluteCursor':True},result
     assert not errors,errors
     browser.close()
 print('PASS controls honor actual ended, preserve pitch and reject stale player callbacks')

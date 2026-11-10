@@ -35,6 +35,83 @@ def test_action_failure_does_not_end_call(monkeypatch):
     assert events[-1][0]=='tutor_state' and events[-1][1]['status']=='failed'
 
 
+def test_cancelled_reply_still_saves_late_asr(monkeypatch):
+    from types import SimpleNamespace
+    from app import main
+    cid=new_conv();sent=[]
+    events=iter([
+        {'type':'input_audio_buffer.speech_started','item_id':'one','audio_start_ms':0},
+        {'type':'input_audio_buffer.speech_stopped','item_id':'one','audio_end_ms':300},
+        {'type':'response.created','response':{'id':'reply'}},
+        {'type':'input_audio_buffer.speech_started','item_id':'two','audio_start_ms':300},
+        {'type':'response.done','response':{'id':'reply','status':'cancelled'}},
+        {'type':'conversation.item.input_audio_transcription.completed','item_id':'one','transcript':'Do not lose my sentence.'},
+    ])
+    async def recv():
+        try:return json.dumps(next(events))
+        except StopIteration:raise EOFError
+    async def send_json(ev):sent.append(ev)
+    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text:False)
+    async def run():
+        bridge=realtime_voice.Bridge(SimpleNamespace(send_json=send_json),main,cid,'legacy',None)
+        bridge.cloud=SimpleNamespace(recv=recv);bridge.audio_control=True;bridge.context=''
+        bridge.frames.append((0,b'\0\x10'*8000));bridge.received=16000
+        try:await bridge.provider_events()
+        except EOFError:pass
+        await asyncio.gather(*bridge.jobs)
+    asyncio.run(run())
+    assert any(ev['type']=='transcript' and ev['text']=='Do not lose my sentence.' for ev in sent)
+    messages=client.get(f'/api/conversations/{cid}').json()['messages']
+    assert len(messages)==1 and messages[0]['audio_url']
+
+
+def test_action_rate_inherits_explicit_preferences(monkeypatch):
+    from types import SimpleNamespace
+    from app.tutor.live import LiveTutor
+    from app.tutor.execution import ExecutionState
+    from app.tutor.planner import validate_plan
+    from app.tutor.preferences import apply_preference,PreferencePatch
+    from app.tutor.contracts import RequestContext
+    from datetime import datetime,timezone
+    from app import tts
+    cid=new_conv();sent=[]
+    async def send(event_type,turn,**data):sent.append(data)
+    with SessionLocal() as db:
+        msg=Message(conversation_id=cid,role='user',text='这次慢一点');db.add(msg);db.flush()
+        ctx=RequestContext('rateaction',msg.text,msg.id,cid,uuid.uuid4().hex,'phone',None,datetime.now(timezone.utc))
+        apply_preference(db,PreferencePatch(uuid.uuid4().hex,msg.id,'call',{'speech_rate':.5}),ctx)
+        set_feature(db,'preferences',True)
+        plan=validate_plan(db,{'steps':[{'kind':'redemonstrate','text':'Hello.'}]},ctx);db.commit()
+    tutor=LiveTutor(SimpleNamespace(send=send,conv_id=cid));tutor.ctx=ctx
+    tutor.turn=SimpleNamespace(cancelled=False);tutor.execution=ExecutionState(plan)
+    monkeypatch.setattr(tts,'enabled',lambda:False)
+    try:
+        asyncio.run(tutor.advance());assert sent[-1]['rate']==.5
+    finally:
+        with SessionLocal() as db:set_feature(db,'preferences',False);db.commit()
+
+
+def test_explanation_generation_uses_resolved_heard_target(monkeypatch):
+    from app.tutor.grounding import ground_content
+    from app.tutor.planner import validate_plan
+    from app.tutor.audio import update_playback,PlaybackCursor
+    from test_tutor_planner import context
+    from app import llm
+    seen=[]
+    def generate(messages):
+        seen.append(json.loads(messages[-1]['content']));return '{"text":"Explanation of first heard."}'
+    monkeypatch.setattr(llm,'complete',generate)
+    with SessionLocal() as db:
+        ctx=context(db)
+        a=save_sentence(db,uuid.uuid4().hex,0,'First heard.',b'\0\0'*2400,24000,ctx.conversation_id,ctx.source_message_id)
+        save_sentence(db,uuid.uuid4().hex,0,'Generated but not heard.',b'\0\0'*2400,24000,ctx.conversation_id,ctx.source_message_id)
+        update_playback(db,ctx.conversation_id,PlaybackCursor(ctx.device_id,ctx.call_id,a.id,50,1,False))
+        plan=validate_plan(db,{'target':{'relation':'last_heard'},'steps':[{'kind':'explain','text':'Wrong generated sentence.'}]},ctx)
+        actual=ground_content(plan,ctx)
+        assert seen[0]['target_sentence']=='First heard.'
+        assert actual.draft.steps[0].text=='Explanation of first heard.'
+
+
 class ToolProvider(Provider):
     tool_name='tutor_action'
     arguments={'steps':[{'kind':'replay','rate':0.75,'repeat':2},{'kind':'wait'}]}
@@ -56,6 +133,34 @@ class ToolProvider(Provider):
                     await self.events.put(e)
         else:
             await super().send(raw)
+
+
+def test_demo_text_persists_and_reconnect_reports_interruption(monkeypatch):
+    class DemoProvider(ToolProvider):
+        arguments={'steps':[{'kind':'redemonstrate','text':'Hello there.'},{'kind':'wait'}]}
+    monkeypatch.setattr(config,'REALTIME_MODEL','qwen3.8-omni-flash-realtime')
+    monkeypatch.setattr(config,'REALTIME_API_URL','wss://test.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime')
+    monkeypatch.setattr(realtime_voice,'connect',lambda *a,**k:DemoProvider())
+    cid=new_conv();device=uuid.uuid4().hex
+    with SessionLocal() as db:set_feature(db,'audio_control',True);db.commit()
+    try:
+        with client.websocket_connect(f'/api/conversations/{cid}/voice/live',headers={'origin':'http://testserver'}) as ws:
+            ws.send_json({'type':'start','device_id':device});ws.receive_json()
+            for _ in range(3):ws.send_bytes(b'\0\x10'*1600)
+            done=None
+            while True:
+                ev=ws.receive_json();assert ev['type']!='error',ev
+                if ev['type']=='done':done=ev
+                if ev['type']=='tutor_step':break
+            assert 'Hello there.' in done['assistant']['text']
+        messages=client.get(f'/api/conversations/{cid}').json()['messages']
+        assert any('Hello there.' in m['text'] for m in messages if m['role']=='assistant')
+        with client.websocket_connect(f'/api/conversations/{cid}/voice/live',headers={'origin':'http://testserver'}) as ws:
+            ws.send_json({'type':'start','device_id':device});assert ws.receive_json()['type']=='ready'
+            ev=ws.receive_json();assert ev['type']=='tutor_recovery'
+            assert ev['status']=='interrupted' and 'commands' not in ev
+    finally:
+        with SessionLocal() as db:set_feature(db,'audio_control',False);db.commit()
 
 
 def test_realtime_tool_replays_twice_then_waits_without_preface(monkeypatch):

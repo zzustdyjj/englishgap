@@ -88,3 +88,19 @@ def test_audio_guidance_does_not_authorize_unrelated_pronunciation_gap():
         assert not allow_extracted_item(db,conv,item,{1:a.audio_path,2:b.audio_path})
         item['encounter']['audio_ref']=1
         assert allow_extracted_item(db,conv,item,{1:a.audio_path})
+
+
+def test_delete_during_analysis_cannot_recreate_evidence(monkeypatch):
+    from app.tutor.audio_analysis import analyze_audio
+    from app.tutor.models import AudioAnalysis
+    from app import manage
+    from sqlalchemy import select
+    cid=new_conv()
+    with SessionLocal() as db:
+        src=recording(db,cid);consent=recording(db,cid,'检查发音');db.commit()
+        def answer(*args,**kwargs):
+            with SessionLocal() as other:manage.delete_conversations(other,[cid])
+            return '{"claims":["A claim"]}'
+        monkeypatch.setattr(llm,'complete',answer)
+        with pytest.raises(ValueError):analyze_audio(db,request(src.id,consent.id,cid))
+        assert not list(db.scalars(select(AudioAnalysis).where(AudioAnalysis.conversation_id==cid)))

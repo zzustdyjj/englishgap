@@ -54,6 +54,7 @@ async def run(args):
                 if kind=='response.function_call_arguments.done':calls.append({'name':event.get('name'),'arguments':event.get('arguments')});first=first or time.perf_counter()
                 if kind=='response.done':
                     results.append({'prompt':prompt,'text':text,'calls':calls,'first_output_ms':round(1000*((first or time.perf_counter())-sent)),
+                                    'response_done_ms':round(1000*(time.perf_counter()-sent)),
                                     'elapsed_ms':round(1000*(time.perf_counter()-start))});break
     print(json.dumps(results,ensure_ascii=False,indent=2))
 

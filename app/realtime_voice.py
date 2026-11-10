@@ -106,6 +106,15 @@ class Bridge:
                                self.call_id,self.device_id,None,datetime.now(timezone.utc))
             history = self.api._chat_history(conv, voice_mode=True, listen_pos=self.pos, listen=self.listen, live=True,tutor_context=ctx)
             self.context = self.api._last_ai_text(conv)
+            heard=None
+            if self.audio_control:
+                from .tutor.audio import checked_sentence
+                from .tutor.models import HeardPosition
+                cursor=db.get(HeardPosition,(self.device_id,self.call_id))
+                if cursor:
+                    with suppress(ValueError):
+                        row=checked_sentence(db,cursor.sentence_id,self.conv_id)
+                        heard={'sentence_id':row.id,'text':row.text,'offset_ms':cursor.offset_ms,'ended':cursor.ended}
         # Image-bearing conversations retain their existing multimodal upload path.
         if any(isinstance(m['content'], list) and any(p.get('type')=='image_url' for p in m['content']) for m in history):
             return None
@@ -113,6 +122,7 @@ class Bridge:
         if self.tutor:
             from .tutor.planner import CONTROL_RULES
             instructions += CONTROL_RULES+'\n此前操作（只供理解改口，不自动恢复）：'+self.tutor.last_context
+            instructions += '\n程序确认的实际播放位置（null则没有可靠目标，不猜）：'+json.dumps(heard,ensure_ascii=False)
         return instructions
 
     def audio(self, turn):
@@ -274,7 +284,7 @@ class Bridge:
                     await self.send('speech_stop',turn)
             elif kind=='conversation.item.input_audio_transcription.completed':
                 turn=self.turns.get(str(event.get('item_id')))
-                if turn and not turn.done and not turn.input_started:
+                if turn and not turn.input_started:
                     turn.input_started=True
                     self.task(self.save_input(turn,event.get('transcript','')))
             elif kind=='conversation.item.input_audio_transcription.failed':
@@ -342,7 +352,7 @@ class Bridge:
                     self.paused=control['type']=='pause'; self.last_frame=time.monotonic()
                     await self.cloud.send(json.dumps({'type':'input_audio_buffer.clear'}))
                     if self.paused and self.current and self.current.stopped is None:
-                        turn=self.current;turn.cancelled=True;turn.stop.set();turn.user_ready.set();turn.done=True
+                        turn=self.current;turn.cancelled=True;turn.stop.set();turn.user_ready.set();turn.done=True;turn.input_started=True
                         await self.send('discard',turn)
                 elif control.get('type')=='context':
                     pos=control.get('pos')
@@ -377,7 +387,10 @@ class Bridge:
                     self.jobs.discard(job)
                     job.result()
             for item,turn in tuple(self.turns.items()):
-                if turn.done and turn is not self.current:
+                if turn.done and not turn.user_ready.is_set() and now-turn.started>65:
+                    turn.user_ready.set();turn.input_started=True
+                    await self.send('cancelled',turn,detail='这句识别没有完成，未保存文字')
+                if turn.done and turn.user_ready.is_set() and turn is not self.current:
                     del self.turns[item]
                     self.responses={key:value for key,value in self.responses.items() if value is not turn}
             if config.ACCOUNTS_ENABLED and now-self.last_auth>30:
@@ -401,6 +414,12 @@ class Bridge:
             if self.audio_control:
                 from .tutor.live import LiveTutor
                 self.tutor=LiveTutor(self)
+            recovery=None
+            if self.tutor:
+                from .tutor.plans import recover_interruption
+                with SessionLocal() as db:
+                    recovery=recover_interruption(db,self.conv_id,self.device_id);db.commit()
+                if recovery:self.tutor.last_context=json.dumps(recovery,ensure_ascii=False)
             pos=data.get('pos')
             self.pos=float(pos) if pos is not None else None
             if self.pos is not None and (not math.isfinite(self.pos) or self.pos<0): raise ValueError('Invalid position')
@@ -433,6 +452,7 @@ class Bridge:
                 if updated.get('type')!='session.updated': raise RuntimeError('model_configuration_failed')
                 self.last_frame=time.monotonic()
                 await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control)
+                if recovery:await self.send('tutor_recovery',**recovery)
                 workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog)]
                 done,_=await asyncio.wait(workers,return_when=asyncio.FIRST_COMPLETED)
                 for task in done: task.result()
@@ -449,6 +469,8 @@ class Bridge:
             }.get(code,'实时语音连接中断，请重新开启通话'),code=code)
         finally:
             self.closed=True
+            if self.tutor:
+                with suppress(Exception):self.tutor.disconnect()
             for turn in self.turns.values(): turn.stop.set();turn.text.put(None)
             for task in workers+list(self.jobs): task.cancel()
             await asyncio.gather(*workers,*self.jobs,return_exceptions=True)

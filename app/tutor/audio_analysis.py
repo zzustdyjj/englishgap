@@ -3,6 +3,7 @@ from dataclasses import dataclass,asdict
 import re
 import uuid
 import wave
+from sqlalchemy import update
 from .. import config,llm,clips
 from ..models import Message
 from .models import AudioAnalysis,WordAlignment,TranscriptConfirmation
@@ -46,6 +47,16 @@ def source_audio(db,request):
     return path,text
 
 
+def lock_source(db,message_id,conversation_id):
+    # Obtain SQLite's write lock before the fresh existence check and insertion.
+    # A concurrent deletion either commits first (rowcount=0) or waits for this transaction.
+    result=db.execute(update(Message).where(Message.id==message_id,Message.conversation_id==conversation_id,
+                     Message.deleted_at.is_(None),Message.role=='user').values(text=Message.text),
+                     execution_options={'synchronize_session':False})
+    if result.rowcount!=1:raise ValueError('Source was removed during the operation')
+    db.expire_all()
+
+
 def analyze_audio(db,request:AudioAnalysisRequest)->AudioAnalysisResult:
     if request.purpose not in {'listening_explanation','pronunciation_check','transcript_confirmation'}:
         raise ValueError('Unsupported purpose')
@@ -73,6 +84,8 @@ transcript_confirmation 仅建议忠实转写候选，需用户确认；其他�
                 data['evidence_spans'].append({k:span[k] for k in ('start_ms','end_ms','observation')})
     except Exception:
         data={'claims':[],'evidence_spans':[],'uncertainty':'这次没能可靠分析这段录音，暂不判断发音或改动转写；可以重新录一句。','transcript_candidates':[]}
+    lock_source(db,request.consent_source_message_id,request.conversation_id)
+    source_audio(db,request)  # Fresh source and file checks after the remote operation.
     result=AudioAnalysisResult(uuid.uuid4().hex,**data)
     db.add(AudioAnalysis(id=result.analysis_id,target_audio_id=request.target_audio_id,conversation_id=request.conversation_id,
                         consent_source_message_id=request.consent_source_message_id,purpose=request.purpose,result=asdict(result)))

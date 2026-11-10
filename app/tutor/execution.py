@@ -11,10 +11,11 @@ class ExecutionState:
                 ids = plan.sentence_ids if step.kind == 'replay' else [None]
                 for sid in ids:
                     self.commands.append({**step.model_dump(), 'sentence_id':sid,
+                                          'rate_explicit':'rate' in step.model_fields_set,
                                           'step_id':str(len(self.commands))})
 
     def next_command(self):
-        if self.status in {'cancelled','failed','completed'}:
+        if self.status in {'cancelled','interrupted','failed','completed'}:
             return None
         if self.index >= len(self.commands):
             self.status = 'completed'

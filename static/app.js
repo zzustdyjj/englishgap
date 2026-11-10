@@ -2154,8 +2154,10 @@ const tutorPlayer = window.TutorPlayer?.create({
   enqueue(item){enqueueSpeech(item,speech.turn);},
   ack(event){liveVoice.acknowledge(event);},
   wait(){pcm.streaming=false;setVoiceBusy(false);hfListen();},
-  progress(cmd,ms){if(cmd.sentence_id)liveVoice.playback({sentence_id:cmd.sentence_id,
-    offset_ms:Math.min(ms,cmd.duration_ms||ms),sequence:++liveAudioSequence,ended:ms>=cmd.duration_ms});}
+  progress(cmd,ms){if(cmd.sentence_id){
+    const end=(cmd.start_ms||0)+(cmd.duration_ms||0);
+    liveVoice.playback({sentence_id:cmd.sentence_id,
+      offset_ms:end?Math.min(ms,end):ms,sequence:++liveAudioSequence,ended:!!end&&ms>=end});}}
 });
 
 function liveVoiceError(message) {
@@ -2193,6 +2195,9 @@ function liveVoiceEvent(ev) {
   if(ev.type==='compatibility'){liveCompat=true;return;}
   if(ev.type==='ready'){liveAudioEnabled=!!ev.audio_control;return;}
   if(liveConv!==state.convId||!state.awake)return;
+  if(ev.type==='tutor_recovery'){
+    appendMessage({role:'assistant',text:ev.detail});toast(ev.detail,6000);return;
+  }
   if(ev.type==='tutor_step'){
     const owner=liveTurns.get(ev.turn);
     if(owner && (owner.turn===speech.turn || owner.planActive)){

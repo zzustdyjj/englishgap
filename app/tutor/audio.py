@@ -48,6 +48,8 @@ def checked_sentence(db, sentence_id, conversation_id=None):
 
 def save_sentence(db, reply_id, ordinal, text, pcm: bytes, rate: int,
                   conversation_id: int, source_message_id: int, complete=True):
+    from .audio_analysis import lock_source
+    lock_source(db,source_message_id,conversation_id)
     msg = db.get(Message, source_message_id)
     if not msg or msg.deleted_at is not None or msg.conversation_id != conversation_id:
         raise ValueError('Invalid audio source')
@@ -76,7 +78,7 @@ def bind_reply(db, reply_id, message_id):
 
 def purge_message_audio(db,message_ids):
     """Purge derived evidence with its source when trash retention expires, or a conversation is removed."""
-    from .models import AudioAnalysis,WordAlignment,TranscriptConfirmation,LearningEvidence
+    from .models import AudioAnalysis,WordAlignment,TranscriptConfirmation,LearningEvidence,TutorPlanRecord
     ids=set(message_ids);paths=set()
     rows=list(db.scalars(select(AudioSentence).where(
             AudioSentence.source_message_id.in_(ids)|AudioSentence.message_id.in_(ids))))
@@ -88,10 +90,13 @@ def purge_message_audio(db,message_ids):
     for cls,condition in [
         (HeardPosition,HeardPosition.sentence_id.in_(sentence_ids)),
         (WordAlignment,WordAlignment.sentence_id.in_(sentence_ids)),
+        (TutorPlanRecord,TutorPlanRecord.source_message_id.in_(ids)),
         (TranscriptConfirmation,TranscriptConfirmation.analysis_id.in_(analysis_ids)|TranscriptConfirmation.source_message_id.in_(ids)|TranscriptConfirmation.confirmation_message_id.in_(ids)),
         (LearningEvidence,LearningEvidence.source_message_id.in_(ids)|LearningEvidence.event_id.in_(analysis_ids))]:
         db.query(cls).filter(condition).delete(synchronize_session='fetch')
     for row in analyses:db.delete(row)
+    for plan in db.scalars(select(TutorPlanRecord)):
+        if plan.topic.get('message_id') in ids:plan.topic={}
     for row in rows:
         paths.add(row.file_path);db.delete(row)
     return paths
