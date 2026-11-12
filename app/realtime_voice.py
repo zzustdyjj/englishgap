@@ -489,10 +489,19 @@ class Bridge:
                 if self.audio_control:
                     from .tutor.audio import bind_reply
                     bind_reply(db, turn.id, msg.id)
+                # A saved partial invitation still consumes its review budget.
+                from .gap_learning.opportunities import complete_turn
+                complete_turn(db, turn.user['id'], msg.id)
                 db.commit(); self.api._schedule_title(conv)
                 user=db.get(Message,turn.user['id'])
                 return self.api.message_out(user),self.api.message_out(msg)
         if turn.cancelled and not turn.raw_reply:
+            def cancel_opportunity():
+                from .gap_learning.opportunities import complete_turn
+                with SessionLocal() as db:
+                    complete_turn(db, turn.user['id'], None)
+                    db.commit()
+            await asyncio.to_thread(cancel_opportunity)
             await self.send('cancelled',turn,user=turn.user)
         else:
             user,assistant=await asyncio.to_thread(save)

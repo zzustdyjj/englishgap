@@ -117,3 +117,55 @@ def test_missing_learning_fields_retries_instead_of_silently_losing_gap(db,monke
     monkeypatch.setattr(extract.llm,'complete',respond)
     out=extract.record(db,db.get(main.Conversation,u.conversation_id))
     assert len(calls)==2 and len(out)==1
+
+
+@pytest.mark.parametrize('partial',[True,False])
+def test_interrupted_live_output_settles_review_budget(db,monkeypatch,partial):
+    import asyncio
+    from test_voice_resilience import Browser
+    from app.realtime_voice import Bridge,Turn
+    from app.gap_learning.models import ReviewOpportunity
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    row=ReviewOpportunity(id='interrupted',gap_id=g.id,source_id=u.id,
+        conversation_id=u.conversation_id,mode='redirect',question='What happened?',
+        created_at=datetime.now(),turn_index=1)
+    db.add(row);db.commit()
+    monkeypatch.setattr(main,'_spoken_reply',lambda *a,**kw:False)
+    monkeypatch.setattr(main,'_schedule_title',lambda *a:None)
+    async def scenario():
+        b=Bridge(Browser(),main,u.conversation_id,'test',None)
+        t=Turn('input',0);t.user={'id':u.id};t.user_ready.set()
+        t.cancelled=True;t.stop.set()
+        t.raw_reply=f'[复习:{g.id}] What happened to your battery?' if partial else ''
+        await b.reply(t)
+    asyncio.run(scenario())
+    db.refresh(row)
+    assert row.state==('emitted' if partial else 'cancelled')
+
+
+@pytest.mark.parametrize('partial',[True,False])
+def test_failed_http_stream_settles_review_budget(db,monkeypatch,partial):
+    from test_flow import client
+    from app.gap_learning.models import ReviewOpportunity
+    from app.db import SessionLocal
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    gid=g.id;cid=u.conversation_id;db.commit()
+    def history(conv,*args,**kwargs):
+        with SessionLocal() as s:
+            user=s.scalars(select(Message).where(Message.conversation_id==cid,
+                Message.role=='user').order_by(Message.id.desc())).first()
+            s.add(ReviewOpportunity(id='http-interrupted',gap_id=gid,source_id=user.id,
+                conversation_id=cid,mode='redirect',question='What happened?',
+                created_at=datetime.now(),turn_index=1));s.commit()
+        return []
+    def stream(*args,**kwargs):
+        if partial:yield f'[复习:{gid}] What happened to your battery?'
+        raise main.llm.LLMError('synthetic interrupted output')
+    monkeypatch.setattr(main,'_chat_history',history)
+    monkeypatch.setattr(main.llm,'stream',stream)
+    monkeypatch.setattr(main,'_schedule_title',lambda *a:None)
+    response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'I went to work.','check':'false'})
+    assert response.status_code==200
+    db.expire_all()
+    row=db.get(ReviewOpportunity,'http-interrupted')
+    assert row.state==('emitted' if partial else 'cancelled')

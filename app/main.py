@@ -733,6 +733,9 @@ def send_message_stream(
                         reply = _listen_fixup(user.text, reply, listen_now, s)
                     ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply)
                     s.add(ai_msg)
+                    s.flush()
+                    from .gap_learning.opportunities import complete_turn
+                    complete_turn(s, user_id, ai_msg.id)
                     s.commit()
                     _schedule_title(conv2)
                     if finished:
@@ -740,6 +743,8 @@ def send_message_stream(
                         schedule(user_id, ai_msg.id, ctx=coaching_ctx)
                     done = _sse({"type": "done", "message": message_out(ai_msg)})
                 else:  # 一个字都没生成：撤回这条用户消息，前端可以重试
+                    from .gap_learning.opportunities import complete_turn
+                    complete_turn(s, user_id, None)
                     s.query(Message).filter(Message.id == user_id).delete()
                     s.commit()
                     done = None
