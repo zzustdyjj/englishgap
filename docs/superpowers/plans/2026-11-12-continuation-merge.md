@@ -9,4 +9,4 @@ Files: new app/voice_utterance.py for segment order/grace/joining; app/realtime_
 - [x] Red tests for one utterance across two provider speech items.
 - [x] Implement ordered assembly, finalization guard, single persistence/correction/reply and UI preview/resume.
 - [x] Check real model with synthetic paused speech, targeted and full tests, account isolation, independent review.
-- [ ] Local commit, recoverable developer-only server release, verify actual cohorts and document rollback. No APK change.
+- [x] Local commit, recoverable developer-only server release, verify actual cohorts and document rollback. No APK change.
