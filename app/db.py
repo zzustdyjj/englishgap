@@ -78,6 +78,7 @@ def init_db():
     from . import migrate, models  # noqa: F401  注册所有表
     from .tutor import models as tutor_models  # noqa: F401
     from .tutor import coaching_models  # noqa: F401
+    from .gap_learning import models as gap_learning_models  # noqa: F401
     engine = get_engine()
 
     with engine.begin() as conn:
