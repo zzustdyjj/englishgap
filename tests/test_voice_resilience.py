@@ -63,7 +63,7 @@ def test_duplicate_boundaries_and_done_do_not_duplicate_jobs_or_shift_responses(
             {'type':'response.done','response':{'id':'r1','status':'completed'}},
             {'type':'response.done','response':{'id':'r1','status':'completed'}},
         ])
-        assert len(started) == 1 and not b.pending
+        assert len(started) == 1 and b.response_owner is None
         assert len([e for e in b.browser.events if e['type']=='speech_stop']) == 1
     asyncio.run(scenario())
 

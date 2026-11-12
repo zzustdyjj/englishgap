@@ -17,13 +17,33 @@ with sync_playwright() as pw:
       liveVoiceEvent({type:'speech_start',turn:'one'});
       liveVoiceEvent({type:'speech_stop',turn:'one'});
       liveVoiceEvent({type:'cancelled',turn:'one'});
+      window.cancelledCaptionKept=liveTurns.get('one').homeTurn.isConnected&&!liveTurns.get('one').homeTurn.hidden;
       liveVoiceEvent({type:'speech_start',turn:'two'});
       liveVoiceEvent({type:'transcript',turn:'one',text:'First actual utterance',
         user:{id:90001,role:'user',text:'First actual utterance',markers:[]}});
     }""")
     assert page.evaluate("liveTurns.get('one').userEl.isConnected"), '迟到的真实转写不能丢在已删除节点上'
+    assert page.evaluate("window.cancelledCaptionKept"), '取消回答时等待转写的输入字幕不能被隐藏'
+    assert page.evaluate("liveTurns.get('one').homeTurn.querySelector('[data-message-id=\"90001\"]')!==null"), '取消后的真实输入仍要绑定消息'
     assert page.evaluate("hf.state==='capturing' && !state.sending"), '旧转写不能重置新输入'
     assert page.evaluate("!liveTurns.get('one').homeTurn.textContent.includes('已打断')"), '打断后不留已打断提示'
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'speech_start',turn:'late-recovery'});
+      liveVoiceEvent({type:'reconnecting'});
+      liveVoiceEvent({type:'transcript',turn:'late-recovery',text:'Saved input',user:{id:90003,role:'user',text:'Saved input',markers:[]}});
+    }""")
+    assert page.evaluate("liveTurns.get('late-recovery').homeTurn.isConnected && !liveTurns.get('late-recovery').homeTurn.hidden"), '迟到转写要恢复首页字幕，不只恢复历史列表'
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'speech_start',turn:'discarded-pending-save'});
+      liveVoiceEvent({type:'discard',turn:'discarded-pending-save'});
+      liveVoiceEvent({type:'speech_start',turn:'active-after-discard'});
+      liveVoiceEvent({type:'transcript',turn:'discarded-pending-save',text:'Saved later',user:{id:90004,role:'user',text:'Saved later',markers:[]}});
+    }""")
+    assert page.evaluate("document.querySelectorAll('#vs-ai').length===1 && document.querySelector('#vs-ai').closest('.vs-turn')===liveTurns.get('active-after-discard').homeTurn"), '恢复旧字幕不能抢占当前轮次的DOM id'
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'ready',reconnected:true,audio_control:true});
+      liveVoiceEvent({type:'speech_start',turn:'two'});
+    }""")
     page.evaluate("liveVoiceEvent({type:'speech_stop',turn:'two'});liveVoiceEvent({type:'continuation_wait',turn:'two'});")
     assert page.evaluate("hf.state==='continuing'"), '额外等候应与处理状态区分'
     page.evaluate("liveVoiceEvent({type:'responding',turn:'two'})")

@@ -2309,7 +2309,7 @@ function liveVoiceEvent(ev) {
   }
   const item=liveTurns.get(ev.turn);if(!item)return;
   const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
-  if(item.done&&!['transcript','correction'].includes(ev.type))return;
+  if(item.done&&!['transcript','correction'].includes(ev.type)&&!(ev.type==='cancelled'&&ev.input_pending===false)&&!(ev.type==='discard'&&!item.user))return;
   if(ev.type==='continuation_wait'){
     if(current()){hfSetState('continuing');setVoiceBusy(false);item.aiEl.replaceChildren(h('span',{class:'muted'},'还在听，你可以接着说'));}
   } else if(ev.type==='responding'){
@@ -2326,12 +2326,21 @@ function liveVoiceEvent(ev) {
         const all=[...liveTurns.values()],after=all.slice(all.indexOf(item)+1).find(x=>x.userEl.isConnected);
         $('#messages').insertBefore(next,after?.userEl||null);
       }
-      item.userEl=next;if(item.homeTurn)item.homeTurn.hidden=false;
+      item.userEl=next;
+      if(item.homeTurn){
+        if(!item.homeTurn.isConnected){
+          if(!current())for(const id of ['vs-you','vs-card','gap-chips','vs-ai'])item.homeTurn.querySelector('#'+id)?.removeAttribute('id');
+          const all=[...liveTurns.values()],after=all.slice(all.indexOf(item)+1).find(x=>x.homeTurn?.isConnected);
+          $('#vs-captions').insertBefore(item.homeTurn,after?.homeTurn||null);
+        }
+        item.homeTurn.hidden=false;
+      }
       if(item.cancelled){const ai=item.homeTurn?.querySelector('.vs-line.ai');if(ai)captionAi(item.reply||'',[],{pending:false,target:ai});}
     }
     else item.heard.replaceChildren(...renderCorrected(ev.text,ev.correction||ev.user?.correction));
     const line=item.homeTurn?.querySelector('.vs-line.you');
     if(line){line.replaceChildren(h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction)));line.dataset.raw=ev.text;}
+    if(item.user)bindCaptionMessage(item.homeTurn,item.user);
     if(current()&&ev.type==='transcript')Iris.say(ev.text);
   } else if(ev.type==='done'){
     if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
@@ -2353,7 +2362,14 @@ function liveVoiceEvent(ev) {
     if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
     item.done=true;item.cancelled=true;
     if(item.reply)item.aiEl.replaceChildren(...renderVoicePending(item.reply));else item.aiEl.remove();
-    if(!item.user){item.userEl.remove();if(item.homeTurn)item.homeTurn.hidden=true;}
+    if(!item.user){
+      if(ev.type==='discard'){item.userEl.remove();item.homeTurn?.remove();}
+      else {
+        const note=ev.type==='turn_error'||ev.input_pending===false?'这句未能转写，可以再说一次':'正在确认刚才的输入…';
+        item.heard.textContent=note;
+        const line=item.homeTurn?.querySelector('.vs-line.you');if(line)line.replaceChildren(h('span',{class:'muted'},note));
+      }
+    }
     else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi(item.reply||'',[],{pending:false,target:line});}
     if(current()){stopPlayback();setVoiceBusy(false);hfListen();}
     if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);

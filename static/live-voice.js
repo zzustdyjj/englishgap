@@ -44,7 +44,7 @@
           else if(packet.type==='compatibility'){options.event?.(packet);close();return;}
           else if(packet.type==='error'){
             lost(packet.detail||'实时语音连接中断',
-              ['connection_failed','ConnectionClosedError','ConnectionClosedOK','provider_error','response_timeout','speech_endpoint_timeout'].includes(packet.code));return;
+              ['connection_failed','ConnectionClosedError','ConnectionClosedOK','provider_error','response_timeout','response_ownership_lost','speech_endpoint_timeout'].includes(packet.code));return;
           }
           options.event?.(packet);
         };

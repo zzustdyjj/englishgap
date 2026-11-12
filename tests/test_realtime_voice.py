@@ -30,6 +30,9 @@ class Provider:
                 for e in [
                     {'type':'input_audio_buffer.speech_stopped','item_id':'input1','audio_end_ms':300},
                     {'type':'conversation.item.input_audio_transcription.completed','item_id':'input1','transcript':'I want split the bill.'},
+                ]: self.events.put_nowait(e)
+        if event['type']=='response.create':
+                for e in [
                     {'type':'response.created','response':{'id':'reply1'}},
                     {'type':'response.text.delta','response_id':'reply1','delta':'You can say: I want to split the bill. [GAP:表达:split the bill]'},
                     {'type':'response.done','response':{'id':'reply1','status':'completed'}},

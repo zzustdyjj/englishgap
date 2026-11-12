@@ -7,6 +7,7 @@ RULES = '''
 播报期间的嗯、额等附和不请求新回答；但在等待用户回答时，Yes/No/嗯可以是有效答案。
 用户明显提出问题或求助就直接简短回答，不需要调用等待工具。
 用户明确说让我想一下、先别告诉我时，调用 give_turn_space(kind=thinking)，不要抢着回答。
+用户说“你继续”“接着说”“go on”是在要求你回答，不能调用等待工具。不能仅根据之前的对话推断用户此刻仍想等待。
 用户只说了半句话、明显在寻找表达且未要求立即帮助时，调用 give_turn_space(kind=searching,hint=一句简短提示)。
 例如用户说“My electric bike, um...”或“I would like to, um...”，必须用 searching 工具，不要只回复 Take your time。
 示例：My electric bike, um... → give_turn_space(kind=searching,hint="你想说电动车发生了什么？可以先用中文描述。")。

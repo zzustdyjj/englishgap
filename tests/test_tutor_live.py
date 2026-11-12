@@ -42,9 +42,7 @@ def test_cancelled_reply_still_saves_late_asr(monkeypatch):
     events=iter([
         {'type':'input_audio_buffer.speech_started','item_id':'one','audio_start_ms':0},
         {'type':'input_audio_buffer.speech_stopped','item_id':'one','audio_end_ms':300},
-        {'type':'response.created','response':{'id':'reply'}},
         {'type':'input_audio_buffer.speech_started','item_id':'two','audio_start_ms':300},
-        {'type':'response.done','response':{'id':'reply','status':'cancelled'}},
         {'type':'conversation.item.input_audio_transcription.completed','item_id':'one','transcript':'Do not lose my sentence.'},
     ])
     async def recv():
@@ -125,6 +123,9 @@ class ToolProvider(Provider):
                 for e in [
                     {'type':'input_audio_buffer.speech_stopped','item_id':'input1','audio_end_ms':300},
                     {'type':'conversation.item.input_audio_transcription.completed','item_id':'input1','transcript':'最后一句慢放两遍，不解释，等我回答'},
+                ]: await self.events.put(e)
+        elif event['type']=='response.create':
+                for e in [
                     {'type':'response.created','response':{'id':'reply1'}},
                     {'type':'response.text.delta','response_id':'reply1','delta':'Unwanted preface'},
                     {'type':'response.function_call_arguments.done','response_id':'reply1','call_id':'call1','name':self.tool_name,
