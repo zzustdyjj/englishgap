@@ -23,3 +23,13 @@ assert.equal(noise.stops(),0);assert(noise.sent.every(frame=>frame.every(value=>
 const reconnect=setup();reconnect.c.liveVoice.ready=false;reconnect.frame(100,.1);
 assert.equal(reconnect.sent.length,0);assert.equal(reconnect.stops(),0);
 console.log('PASS realtime onset retention, quieter barge-in, burst-noise rejection and reconnect isolation');
+
+const semantic=setup();semantic.c.hf.semantic=true;
+semantic.c.liveAudible=()=>true;
+const playback=[];semantic.c.livePlaybackState=playing=>playback.push(playing);
+for(const level of [.001,.02,.1,0])semantic.frame(256,level);
+assert.equal(semantic.stops(),0,'amplitude alone cannot cancel semantic playback');
+assert.equal(semantic.sent.length,4,'all audio including first phoneme must reach semantic detection');
+assert(Math.abs(semantic.sent[2][0]-.1)<1e-6,'do not replace uncertain audio with zeros');
+assert(playback.every(Boolean));
+console.log('PASS semantic mode forwards audio without locally stopping playback');

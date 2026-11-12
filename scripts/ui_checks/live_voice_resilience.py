@@ -23,6 +23,7 @@ with sync_playwright() as pw:
     }""")
     assert page.evaluate("liveTurns.get('one').userEl.isConnected"), '迟到的真实转写不能丢在已删除节点上'
     assert page.evaluate("hf.state==='capturing' && !state.sending"), '旧转写不能重置新输入'
+    assert page.evaluate("!liveTurns.get('one').homeTurn.textContent.includes('已打断')"), '打断后不留已打断提示'
     page.evaluate("liveVoiceEvent({type:'speech_stop',turn:'two'});liveVoiceEvent({type:'continuation_wait',turn:'two'});")
     assert page.evaluate("hf.state==='continuing'"), '额外等候应与处理状态区分'
     page.evaluate("liveVoiceEvent({type:'responding',turn:'two'})")
@@ -33,6 +34,12 @@ with sync_playwright() as pw:
     assert page.evaluate("hf.on && hf.connecting && hf.muted"), '重连仍保持麦克风所属通话和静音意图'
     page.evaluate("liveVoiceEvent({type:'ready',reconnected:true,audio_control:true})")
     assert page.evaluate("hf.on && !hf.connecting && hf.muted")
+    page.evaluate("""() => {
+      hf.muted=false;liveVoiceEvent({type:'speech_start',turn:'thinking'});
+      liveVoiceEvent({type:'transcript',turn:'thinking',text:'让我想一下',user:{id:90002,role:'user',text:'让我想一下',markers:[]}});
+      liveVoiceEvent({type:'holding',turn:'thinking'});
+    }""")
+    assert page.evaluate("hf.on && !state.sending && hf.state==='listening' && liveTurns.get('thinking').userEl.isConnected"), '主动思考时保持收听，保留输入，不留处理占位'
     print('PASS cancelled late transcript, continuation states, recoverable failure and reconnect mute')
 
     page.evaluate("""() => {

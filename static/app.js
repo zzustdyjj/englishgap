@@ -810,6 +810,7 @@ function playPcm(b64, rate, turn, tutorIndex = null) {
     liveAudioOffsets.set(tutorIndex,offset+buffer.duration*1000);
   }
   src.start(at);
+  src.voiceStart=at;src.voiceEnd=at+buffer.duration;
   if(!pcm.audibleAt)pcm.audibleAt={at,turn};
   pcm.next = at + buffer.duration;
   pcm.sources.add(src);
@@ -2178,10 +2179,24 @@ let liveAudioTracker = null, liveAudioSequence = 0, liveAudioEnabled = false;
 const liveAudioOffsets = new Map();
 setInterval(()=>{
   liveAudioTracker?.poll();
+  if(hf.on&&hf.semantic)livePlaybackState(liveAudible());
   if(pcm.audibleAt && pcm.ctx?.state==='running' && pcm.ctx.currentTime>=pcm.audibleAt.at){
     liveMetric('first_audio_played',pcm.audibleAt.turn);pcm.audibleAt=null;
   }
 },150);
+function liveAudible(){
+  // Queue ownership is not sound: loading URLs and suspended AudioContexts must
+  // leave short user answers enabled. Listen owns a separate media element.
+  return (!player.paused&&!player.ended&&player.readyState>=3) ||
+    !!(window.speechSynthesis?.speaking&&!window.speechSynthesis.paused) ||
+    !!(pcm.ctx?.state==='running'&&[...pcm.sources].some(s=>pcm.ctx.currentTime>=s.voiceStart&&pcm.ctx.currentTime<s.voiceEnd)) ||
+    !!Listen.audible?.();
+}
+function livePlaybackState(playing){
+  if(!liveVoice?.ready||hf.playbackState===playing)return;
+  hf.playbackSequence=(hf.playbackSequence||0)+1;
+  if(liveVoice.playbackState({playing,sequence:hf.playbackSequence}))hf.playbackState=playing;
+}
 function liveMetric(stage,turn){
   const entry=[...liveTurns].find(([,value])=>value.turn===turn);
   if(!entry)return;
@@ -2236,10 +2251,15 @@ function liveVoiceEvent(ev) {
   if(ev.type==='compatibility'){liveCompat=true;return;}
   if(ev.type==='ready'){
     liveAudioEnabled=!!ev.audio_control;liveAudioSequence=0;
+    hf.semantic=!!ev.semantic_turns;hf.playbackState=null;hf.playbackSequence=0;
     if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();toast('连接已恢复，刚才未完成的话请再说一次',4000);}
     return;
   }
   if(liveConv!==state.convId||!state.awake)return;
+  if(ev.type==='interrupt'){
+    if(Listen.playing())Listen.pause();
+    stopPlayback();liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');return;
+  }
   if(ev.type==='reconnecting'){
     stopPlayback();liveBusyTurn=null;setVoiceBusy(false);hf.connecting=true;hf.recovering=true;
     for(const item of liveTurns.values()){
@@ -2307,7 +2327,7 @@ function liveVoiceEvent(ev) {
         $('#messages').insertBefore(next,after?.userEl||null);
       }
       item.userEl=next;if(item.homeTurn)item.homeTurn.hidden=false;
-      if(item.cancelled){const ai=item.homeTurn?.querySelector('.vs-line.ai');if(ai)captionAi('已打断',[],{pending:false,target:ai});}
+      if(item.cancelled){const ai=item.homeTurn?.querySelector('.vs-line.ai');if(ai)captionAi(item.reply||'',[],{pending:false,target:ai});}
     }
     else item.heard.replaceChildren(...renderCorrected(ev.text,ev.correction||ev.user?.correction));
     const line=item.homeTurn?.querySelector('.vs-line.you');
@@ -2324,11 +2344,17 @@ function liveVoiceEvent(ev) {
       pcm.streaming=false;setVoiceBusy(false);checkIdle();
       playbackIdle().then(()=>{if(current()&&hf.on&&hf.state!=='capturing')hfListen();});
     }
+  } else if(ev.type==='holding'){
+    item.done=true;item.aiEl.remove();
+    const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi('',[],{pending:false,target:line});
+    if(liveBusyTurn===ev.turn)liveBusyTurn=null;
+    if(current()){pcm.streaming=false;setVoiceBusy(false);hfListen();}
   } else if(ev.type==='discard'||ev.type==='cancelled'||ev.type==='turn_error'){
     if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
-    item.done=true;item.cancelled=true;item.aiEl.remove();
+    item.done=true;item.cancelled=true;
+    if(item.reply)item.aiEl.replaceChildren(...renderVoicePending(item.reply));else item.aiEl.remove();
     if(!item.user){item.userEl.remove();if(item.homeTurn)item.homeTurn.hidden=true;}
-    else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi('已打断',[],{pending:false,target:line});}
+    else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi(item.reply||'',[],{pending:false,target:line});}
     if(current()){stopPlayback();setVoiceBusy(false);hfListen();}
     if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);
     if(ev.type==='turn_error')toast(ev.detail||'这句没能处理好，可以直接继续说',4500);
@@ -2790,6 +2816,14 @@ function hfFrame(data) {
     if(hc.refs.length){liveVoice.close();hfListen();}
     else {
       const level=rmsOf(data),ms=data.length/hf.rate*1000;
+      if(hf.semantic){
+        // All microphone audio reaches semantic detection; amplitude is not intent.
+        // Echo/noise suppression belongs to the capture pipeline, not destructive interruption.
+        livePlaybackState(liveAudible());
+        liveFrame(data);
+        if(hf.state==='capturing')Iris.level(Math.min(1,level*14));
+        return;
+      }
       if(speech.playing||pcm.sources.size||Listen.playing()){
         hf.preroll.push(data);
         let n=hf.preroll.reduce((sum,x)=>sum+x.length,0);

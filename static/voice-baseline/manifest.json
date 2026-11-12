@@ -13,6 +13,10 @@
     "static/voice-baseline/live-voice.js": {
       "source": "static/live-voice.js",
       "sha256_lf": "be3b1ea5e0d04a3f1fb48a81ba17ca7b65d06707fc375570f244521af3b0a954"
+    },
+    "static/voice-baseline/listening.js": {
+      "source": "static/listening.js",
+      "sha256_lf": "025bb31877fc9ecb9c2c35d54701b505ac9bb92f62e85e397fd4b7504d71fbb8"
     }
   }
 }

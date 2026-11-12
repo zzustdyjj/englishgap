@@ -87,6 +87,10 @@ class Bridge:
         self.tutor = None
         self.context_revision = 0
         self.context_job = None
+        self.playback_active = False
+        self.playback_sequence = -1
+        self.gate = None
+        self.detector_context = None
         from .tutor.endpointing import choose_endpoint_policy
         self.endpoint_policy=choose_endpoint_policy({}, {})
 
@@ -122,13 +126,29 @@ class Bridge:
 
     async def wait_to_reply(self, turn):
         from .tutor.endpointing import continuation_wait_ms
+        from .voice_turn_policy import thinking_requested, turn_space
         deadline=time.monotonic()+15
         while not turn.user_ready.is_set():
             if turn.cancelled: return False
             if time.monotonic()>=deadline: raise TimeoutError('transcription_timeout')
             await asyncio.sleep(.025)
         if turn.cancelled or not turn.user: return False
-        until=(turn.stopped or time.monotonic())+continuation_wait_ms(turn.transcript)/1000
+        action=turn_space(turn.tool_calls)
+        holding=thinking_requested(turn.transcript) or bool(action and action[0]=='thinking')
+        acknowledgments=turn.tool_calls if holding else ([{'call_id':action[2]}] if action else [])
+        for call in acknowledgments:
+            if not call.get('call_id'):continue
+            await self.cloud.send(json.dumps({'type':'conversation.item.create','item':{
+                'type':'function_call_output','call_id':call['call_id'],
+                'output':json.dumps({'status':'waiting_for_learner' if holding else 'hint_scheduled_unless_learner_continues'})}}))
+        if holding:
+            await self.settle(turn,'holding')
+            return False
+        if action:
+            turn.tool_calls=[];turn.raw_reply=action[1]
+            turn.text=queue.Queue();turn.text.put(action[1]);turn.text.put(None)
+        delay=3.2 if action or continuation_wait_ms(turn.transcript) else 0
+        until=(turn.stopped or time.monotonic())+delay
         if until>time.monotonic():
             await self.send('continuation_wait',turn)
             self.trace('continuation_wait',turn)
@@ -162,10 +182,42 @@ class Bridge:
             try:
                 instructions=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)
                 if revision==self.context_revision and instructions is not None:
-                    await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{'instructions':instructions}})),5)
+                    await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
+                        'instructions':instructions}})),5)
             except Exception as error:
                 log.warning('voice_context_refresh_failed type=%s',type(error).__name__)
             if revision==self.context_revision: return
+
+    async def open_interruption_gate(self, url):
+        from .voice_interruption_gate import InterruptionGate
+        self.detector_context=connect(url,additional_headers={'Authorization':'Bearer '+(config.REALTIME_API_KEY or '')},
+            open_timeout=10,close_timeout=2,ping_interval=15,max_size=4*1024*1024,max_queue=32)
+        detector=await self.detector_context.__aenter__()
+        created=json.loads(await asyncio.wait_for(detector.recv(),10))
+        if created.get('type')!='session.created':raise RuntimeError('model_handshake_failed')
+        await detector.send(json.dumps({'type':'session.update','session':{
+            'modalities':['text'],'input_audio_transcription':None,
+            'instructions':'Detect intentional interruptions during tutor speech. Ignore incidental acknowledgments and background noise.',
+            'turn_detection':{'type':'semantic_vad_ec','threshold':.5,'silence_duration_ms':800,
+                              'create_response':False,'interrupt_response':False}}}))
+        updated=json.loads(await asyncio.wait_for(detector.recv(),10))
+        applied=updated.get('session',{}).get('turn_detection') or {}
+        if (updated.get('type')!='session.updated' or applied.get('type')!='semantic_vad_ec'
+                or applied.get('create_response') is not False):raise RuntimeError('model_configuration_failed')
+        self.gate=InterruptionGate(detector,self.forward_pcm,self.confirm_interruption)
+        self.trace('interruption_detector_ready',vad=applied['type'])
+
+    async def confirm_interruption(self):
+        await self.send('interrupt')
+        if self.tutor:self.tutor.interrupt()
+        if self.current and not self.current.done:await self.settle(self.current)
+
+    async def forward_pcm(self, data):
+        if self.paused:return
+        self.frames.append((self.received,data));self.received+=len(data)
+        while self.frames and self.frames[0][0]<self.received-70*32000:self.frames.popleft()
+        await asyncio.wait_for(self.cloud.send(json.dumps({'type':'input_audio_buffer.append',
+            'audio':base64.b64encode(data).decode()})),10)
 
     def prepare(self):
         with SessionLocal() as db:
@@ -195,6 +247,8 @@ class Bridge:
             from .tutor.planner import CONTROL_RULES
             instructions += CONTROL_RULES+'\n此前操作（只供理解改口，不自动恢复）：'+self.tutor.last_context
             instructions += '\n程序确认的实际播放位置（null则没有可靠目标，不猜）：'+json.dumps(heard,ensure_ascii=False)
+        from .voice_turn_policy import RULES
+        instructions += RULES+'\n当前客户端实际正在播报：'+json.dumps(self.playback_active)
         return instructions
 
     def audio(self, turn):
@@ -344,6 +398,9 @@ class Bridge:
         while True:
             event=json.loads(await self.cloud.recv()); kind=event.get('type')
             if kind=='error': raise RuntimeError('provider_error')
+            if kind=='session.updated':
+                applied=event.get('session',{}).get('turn_detection') or {}
+                self.trace('provider_mode',vad=applied.get('type'))
             if kind=='input_audio_buffer.speech_started':
                 if str(event.get('item_id')) in self.turns: continue
                 practice=None
@@ -392,15 +449,13 @@ class Bridge:
                 self.responses[response_id]=turn
                 turn.progress_at=time.monotonic()
                 self.trace('model_response_created',turn)
-                if not self.audio_control:self.start_reply(turn)
             elif kind=='response.text.delta':
                 turn=self.responses.get(str(event.get('response_id')))
                 if turn and not turn.cancelled:
                     turn.progress_at=time.monotonic()
                     delta=event.get('delta',''); turn.raw_reply+=delta
                     if len(turn.raw_reply)>32000: raise RuntimeError('response_too_long')
-                    if not self.audio_control:turn.text.put(delta)
-            elif kind=='response.function_call_arguments.done' and self.audio_control:
+            elif kind=='response.function_call_arguments.done':
                 turn=self.responses.get(str(event.get('response_id')))
                 if turn and not turn.cancelled:
                     if len(json.dumps(event))>16000:raise ValueError('Tool arguments too large')
@@ -415,7 +470,7 @@ class Bridge:
                     elif response.get('status')!='completed':
                         await self.settle(turn,'turn_error','回答暂时中断了，可以接着说')
                     turn.text.put(None)
-                    if self.audio_control and not turn.cancelled:
+                    if not turn.cancelled:
                         if not turn.tool_calls:
                             # Hold v2 text until we know this response is not a tool request.
                             # This prevents a speculative preface from reaching TTS.
@@ -431,7 +486,18 @@ class Bridge:
                 text=event.get('text','')
                 if len(text)>4096: raise ValueError('Control message too large')
                 control=json.loads(text)
-                if control.get('type') == 'tutor_ack' and self.tutor:
+                if control.get('type') == 'playback_state':
+                    sequence=control.get('sequence');playing=control.get('playing')
+                    if type(sequence) is not int or sequence<0 or type(playing) is not bool:
+                        raise ValueError('Invalid playback state')
+                    if sequence<=self.playback_sequence:continue
+                    self.playback_sequence=sequence
+                    if playing!=self.playback_active:
+                        self.playback_active=playing;self.context_revision+=1
+                        if self.gate:await self.gate.set_playing(playing)
+                        if self.context_job is None or self.context_job.done():
+                            self.context_job=self.task(self.refresh_context())
+                elif control.get('type') == 'tutor_ack' and self.tutor:
                     self.task(self.tutor.acknowledge(control))
                 elif control.get('type') == 'playback' and self.audio_control:
                     from .tutor.audio import PlaybackCursor, update_playback
@@ -446,6 +512,7 @@ class Bridge:
                         pass  # obsolete/deleted audio cannot overwrite the last valid heard position
                 elif control.get('type') in ('pause','resume'):
                     self.paused=control['type']=='pause'; self.last_frame=time.monotonic()
+                    if self.gate:await self.gate.set_paused(self.paused)
                     await self.cloud.send(json.dumps({'type':'input_audio_buffer.clear'}))
                     if self.paused and self.current and self.current.stopped is None:
                         await self.settle(self.current,'discard',abandon_input=True)
@@ -466,11 +533,10 @@ class Bridge:
                 continue
             if not data or len(data)>MAX_FRAME or len(data)%2: raise ValueError('Invalid PCM frame')
             if self.paused: continue
-            self.frames.append((self.received,data));self.received+=len(data)
-            while self.frames and self.frames[0][0]<self.received-70*32000: self.frames.popleft()
             self.last_frame=time.monotonic()
-            if self.received==len(data): self.trace('first_microphone_frame')
-            await asyncio.wait_for(self.cloud.send(json.dumps({'type':'input_audio_buffer.append','audio':base64.b64encode(data).decode()})),10)
+            if self.received==0:self.trace('first_microphone_frame')
+            if self.gate:await self.gate.feed(data)
+            else:await self.forward_pcm(data)
 
     async def watchdog(self):
         while True:
@@ -543,9 +609,11 @@ class Bridge:
                     'input_audio_transcription':{'model':'qwen3-asr-flash-realtime'},
                     'turn_detection':self.endpoint_policy.provider_config(),
                 }
+                from .voice_turn_policy import TOOL as TURN_TOOL
+                session_config['tools']=[TURN_TOOL]
                 if self.audio_control:
                     from .tutor.planner import TOOL
-                    session_config['tools']=[TOOL]
+                    session_config['tools'].append(TOOL)
                     with SessionLocal() as db:
                         if feature_enabled(db,'voice_evidence'):
                             from .tutor.analysis_tool import TOOL as ANALYSIS_TOOL
@@ -555,10 +623,11 @@ class Bridge:
                 if updated.get('type')!='session.updated': raise RuntimeError('model_configuration_failed')
                 applied=updated.get('session',{}).get('turn_detection') or {}
                 self.trace('provider_configured',vad=applied.get('type'),silence_ms=applied.get('silence_duration_ms'))
+                await self.open_interruption_gate(url)
                 self.last_frame=time.monotonic()
-                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control)
+                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control,semantic_turns=True)
                 if recovery:await self.send('tutor_recovery',**recovery)
-                workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog)]
+                workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog,self.gate.events)]
                 done,_=await asyncio.wait(workers,return_when=asyncio.FIRST_COMPLETED)
                 for task in done: task.result()
         except (WebSocketDisconnect,asyncio.CancelledError): pass
@@ -579,6 +648,8 @@ class Bridge:
             for turn in self.turns.values(): turn.stop.set();turn.text.put(None)
             for task in workers+list(self.jobs): task.cancel()
             await asyncio.gather(*workers,*self.jobs,return_exceptions=True)
+            if self.detector_context:
+                with suppress(Exception):await self.detector_context.__aexit__(None,None,None)
             with suppress(Exception): await self.browser.close()
 
 

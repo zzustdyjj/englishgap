@@ -62,6 +62,7 @@
       playback(value){send(JSON.stringify({type:'playback',...value}))},
       acknowledge(value){send(JSON.stringify({type:'tutor_ack',...value}))},
       metric(value){send(JSON.stringify({type:'playback_event',...value}))},
+      playbackState(value){return send(JSON.stringify({type:'playback_state',...value}))},
       frame(buffer){
         if(!ready||paused||!socket||socket.readyState!==WS.OPEN)return false;
         if(socket.bufferedAmount>256000){fail('网络跟不上语音，已暂停收音，请重试');return false;}

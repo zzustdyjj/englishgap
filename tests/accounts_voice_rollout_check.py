@@ -49,7 +49,7 @@ for name, c in clients.items():
     variant = 'voice-stability' if new else 'backup'
     assert c.get('/api/status').json()['voice_release'] == variant
     builds[name] = c.get('/api/version').json()['build']
-    for filename in ('app.js', 'live-voice.js'):
+    for filename in ('app.js', 'live-voice.js', 'listening.js'):
         path = config.BASE_DIR/'static'
         if not new: path /= 'voice-baseline'
         r = c.get('/static/'+filename, headers={'If-None-Match':'*'})

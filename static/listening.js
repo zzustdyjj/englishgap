@@ -389,6 +389,7 @@ const Listen = (() => {
     state: () => (st.id ? `${st.mini ? "mini" : "open"}:${st.id}` : null),
     audioUrl: () => st.data?.audio_url,
     playing: () => !!st.data && !audio.paused,
+    audible: () => !!st.data && !audio.paused && !audio.ended && audio.readyState >= 3,
     pause: () => audio.pause(),
     // Iris 说"继续"：从停下的地方接着放
     resume: () => { if (st.data) start(false); },
