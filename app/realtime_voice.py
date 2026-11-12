@@ -588,7 +588,7 @@ def install(app, api):
         origin=urlsplit(browser.headers.get('origin',''))
         if origin.scheme not in ('http','https') or origin.netloc.lower()!=browser.headers.get('host','').lower():
             await browser.close(code=1008);return
-        identity='legacy';token=None
+        identity='legacy';token=None;account=None
         if config.ACCOUNTS_ENABLED:
             token=browser.cookies.get(accounts.COOKIE)
             account=await asyncio.to_thread(accounts.current,token)
@@ -602,5 +602,10 @@ def install(app, api):
         _connections[identity]=_connections.get(identity,0)+1
         try:
             with tenant.scope(identity) if identity!='legacy' else nullcontext():
-                await Bridge(browser,api,conv_id,identity,token).run()
+                from .voice_rollout import enabled
+                bridge_type = Bridge
+                if not enabled(account):
+                    from .realtime_voice_baseline import Bridge as BaselineBridge
+                    bridge_type = BaselineBridge
+                await bridge_type(browser,api,conv_id,identity,token).run()
         finally: _connections[identity]-=1

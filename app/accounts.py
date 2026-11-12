@@ -248,8 +248,9 @@ class AccountMiddleware:
                 # Account mode bypasses the legacy middleware's cache headers.
                 # Revalidate public assets too, including conditional 304 replies.
                 if scope['path'].startswith('/static/'):
-                    message['headers'] = [(k,v) for k,v in message['headers'] if k.lower() != b'cache-control']
-                    message['headers'].append((b'cache-control', b'no-cache'))
+                    if not any(k.lower() == b'cache-control' and b'no-store' in v for k,v in message['headers']):
+                        message['headers'] = [(k,v) for k,v in message['headers'] if k.lower() != b'cache-control']
+                        message['headers'].append((b'cache-control', b'no-cache'))
             await downstream_send(message)
 
         send = safe_send

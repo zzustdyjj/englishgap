@@ -43,7 +43,7 @@ MAX_IMAGES_PER_MESSAGE = 3  # 一次最多引用 3 张截图
 MAX_MATERIAL_IMAGE_BYTES = 10 * 1024 * 1024  # 图片资料每张上限（前端会先缩小到 2000 像素左右）
 ALLOWED_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
-from . import accounts, tenant
+from . import accounts, tenant, voice_rollout
 
 
 def _initialize_learning():
@@ -66,7 +66,7 @@ organize.start_nightly()
 trash.start_cleanup()
 app = FastAPI(title="Personal English Agent")
 app.include_router(trash_api.router)
-app.mount("/static", StaticFiles(directory=config.BASE_DIR / "static"), name="static")
+app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
         await StaticFiles(directory=config.UPLOAD_DIR)(scope, receive, send)
@@ -115,8 +115,8 @@ BUILD = hashlib.md5(b"".join(p.read_bytes() for p in sorted((config.BASE_DIR / "
 
 
 @app.get("/api/version")
-def version():
-    return {"build": BUILD}
+def version(request: Request):
+    return {"build": BUILD + '-voice-scope1-' + voice_rollout.release(getattr(request.state, 'account', None))}
 
 
 def _https(request: Request) -> bool:
@@ -167,6 +167,7 @@ def index():
 def status(request: Request, db: Session = Depends(get_db)):
     from .tutor.features import FEATURES, feature_enabled
     return {
+        "voice_release": voice_rollout.release(getattr(request.state, 'account', None)),
         "tutor_features": {name: feature_enabled(db, name) for name in sorted(FEATURES)},
         "model": config.LLM_MODEL,
         "voice_model": config.VOICE_MODEL,

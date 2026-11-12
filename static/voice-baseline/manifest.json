@@ -1,0 +1,18 @@
+{
+  "commit": "25b3eb5",
+  "business_commit": "9e1f608",
+  "files": {
+    "app/realtime_voice_baseline.py": {
+      "source": "app/realtime_voice.py",
+      "sha256_lf": "6178361db747048a16ac643e6e11319237c75e723aefe6cc1bb51ff8966864fa"
+    },
+    "static/voice-baseline/app.js": {
+      "source": "static/app.js",
+      "sha256_lf": "fef6ae7b98f4c8d8309c55185b8ea929f5ec332c81535e065b9a97043b4c2309"
+    },
+    "static/voice-baseline/live-voice.js": {
+      "source": "static/live-voice.js",
+      "sha256_lf": "be3b1ea5e0d04a3f1fb48a81ba17ca7b65d06707fc375570f244521af3b0a954"
+    }
+  }
+}

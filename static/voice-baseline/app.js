@@ -1,0 +1,4128 @@
+// Personal English Agent 前端：原生 JS，无构建步骤。
+
+const $ = (sel) => document.querySelector(sel);
+
+// 创建元素：h("div", {class: "x", onclick: fn}, "文字", child...)
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) {
+      el.addEventListener(k.slice(2), v);
+      if (k === "onclick" && tag === "li") el.dataset.tap = "";
+    }
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, options);
+  if (res.status === 401) {
+    location.href = "/login";
+    throw new Error("请先登录");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `请求失败（${res.status}）`);
+  return data;
+}
+const jsonBody = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+let toastTimer;
+function toast(text, ms = 2500) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+const fmtDate = (iso) => iso.slice(0, 16).replace("T", " ");
+// 对话列表按内容显示图标：有截图 📷、有录音 🎙、附了资料 📚，都没有就是 💬
+const convIcons = (c) => [c.has_image && "📷", c.has_audio && "🎙", c.has_material && "📚"].filter(Boolean).join("") || "💬";
+
+// mode：voice 首页（Iris，说话）| chat 打字页。两边是同一个会话：今天的会话（凌晨 4 点为界，见 /api/today）
+// awake：Iris 醒着（点过她、还没结束或睡着）；captions：显示字幕（默认不显示，练听力）
+const state = { convId: null, mode: "voice", image: null, status: {}, sending: false, materialId: null,
+  title: null, day: null, awake: false, captions: false, organizing: false };
+
+// ---------- 页面与侧边栏 ----------
+
+// 首页是 Iris；打字页、GAP 库、资料、库状态、历史、设置从侧边栏或首页按钮打开
+const PAGES = {
+  home: { title: null, load: () => {} },
+  chat: { title: null, load: () => renderToday() },
+  gaps: { title: "GAP 库", load: () => loadGaps() },
+  materials: { title: "资料", load: () => loadMaterials() },
+  library: { title: "库状态", load: () => loadLibrary() },
+  history: { title: "历史", load: () => loadHistory() },
+  settings: { title: "设置", load: () => loadSettings() },
+  export: { title: "导出", load: () => loadExportTab() },
+  review: { title: "复习", load: () => loadReview() },
+};
+let currentPage = null, navigationEpoch = 0;
+// 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
+const navStack = [];
+
+function showPage(name, { back = false } = {}) {
+  window.MessageActions?.close();
+  navigationEpoch++;
+  if (name !== "home") closePlusMenu();
+  if (!back && currentPage && currentPage !== name) {
+    if (name === "home") navStack.length = 0;
+    else if (navStack.at(-1) !== currentPage) navStack.push(currentPage);
+    if (navStack.length > 30) navStack.shift();
+  }
+  if (currentPage === "home" && name !== "home") closeVoiceScreen();
+  closeSheet();
+  currentPage = name;
+  state.mode = name === "home" ? "voice" : "chat";
+  document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
+  document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+  document.body.classList.toggle("on-chat", name === "chat");
+  document.body.classList.toggle("on-home", name === "home");
+  $("#home").classList.toggle("hidden", name !== "home");
+  Iris.show(name === "home");
+  if (name !== "chat") toggleAttachMenu(false);
+  if (name === "home") enterHome();
+  setTopbar();
+  closeDrawerOnNarrow();
+  window.scrollTo(0, 0);
+  window.Listen?.place(); // 精听进度条：首页贴在上方，打字页贴在顶栏下
+  PAGES[name].load();
+}
+// materials.js / templates.js 里还用旧名字
+const showTab = (name) => showPage(name === "learn" ? "chat" : name);
+
+// 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
+function setTopbar() {
+  const sub = subLevel(); // 页面里的下一层：左上角变成返回，标题是这一层的名字
+  $("#top-title").textContent = sub ? sub.title : currentPage === "chat" ? (state.title || "今天")
+    : currentPage === "history" && state.dayTitle ? state.dayTitle : PAGES[currentPage]?.title || "Iris";
+  $("#menu-btn").textContent = sub ? "‹" : "☰";
+  $("#menu-btn").setAttribute("aria-label", sub ? "返回" : "菜单");
+  $("#menu-btn").classList.toggle("back", !!sub);
+  const actions = [];
+  if (sub) actions.push(sub.action);
+  if (currentPage === "chat") {
+    actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
+  }
+  $("#top-actions").replaceChildren(...actions.filter(Boolean));
+}
+
+const isWide = () => matchMedia("(min-width: 900px)").matches;
+function toggleDrawer() {
+  if (isWide()) {
+    document.body.classList.toggle("drawer-collapsed");
+    try { localStorage.setItem("drawerCollapsed", document.body.classList.contains("drawer-collapsed") ? "1" : ""); } catch {}
+  } else {
+    document.body.classList.toggle("drawer-open");
+  }
+}
+function closeDrawerOnNarrow() {
+  if (!isWide()) document.body.classList.remove("drawer-open");
+}
+$("#menu-btn").addEventListener("click", () => (subLevel() ? subLevel().back() : toggleDrawer()));
+$("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
+document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
+try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
+
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const todayKey = () => ymd(new Date(Date.now() - 4 * 3600 * 1000)); // 凌晨 4 点前算前一天
+
+// 简单的选择对话框：返回点中的按钮的 value，点遮罩或按 Esc 返回 null
+function chooseDialog(message, buttons) {
+  return new Promise((resolve) => {
+    const close = (value) => {
+      overlay.remove();
+      document.removeEventListener("keydown", onKey);
+      resolve(value);
+    };
+    const onKey = (e) => e.key === "Escape" && close(null);
+    const overlay = h("div", { class: "dialog-overlay", onclick: (e) => e.target === overlay && close(null) },
+      h("div", { class: "dialog card" }, h("p", {}, message),
+        h("div", { class: "dialog-actions" }, ...buttons.map((b) =>
+          h("button", { class: b.class || null, onclick: () => close(b.value) }, b.label)))));
+    document.addEventListener("keydown", onKey);
+    document.body.append(overlay);
+  });
+}
+
+// ---------- 今天的会话 ----------
+
+// 打开 app 就接上今天的会话；过了凌晨 4 点自动换成新的一天
+const PREVIEW_NEW_DAY = new URLSearchParams(location.search).has("newday");
+async function loadToday() {
+  const conv = await api("/api/today");
+  if (PREVIEW_NEW_DAY) conv.messages = [];
+  state.convId = conv.id;
+  state.title = conv.title;
+  state.day = conv.day;
+  setLatestMaterial(conv.materials.at(-1)?.id ?? null);
+  seedIris(conv.messages);
+  renderStream(conv.messages);
+  window.Listen?.restore(conv); // 今天在精听的视频：进度条接着显示
+  if (conv.messages.some((m) => m.role === "user" || m.role === "assistant")) Iris.recall([]);
+  else loadRecall(); // 今天第一次打开：干干净净，雾里漂着以前的 GAP，点一个就复习
+  return conv;
+}
+
+async function ensureConversation() {
+  if (state.convId == null || (state.day && state.day !== todayKey())) await loadToday();
+  return state.convId;
+}
+
+// 沉睡时漂在雾里的：最近三天整理的 GAP 摘要；点一下，Iris 醒来寒暄一句就问它
+async function loadRecall() {
+  const items = await api("/api/home/recall").catch(() => null);
+  if (items) Iris.recall(items);
+}
+
+async function recallAsk(item) {
+  await wakeIris();
+  if (state.awake) startDiscussion(item.gap_id);
+}
+
+// Iris 醒着时液体里流着今天说过的词；说错过的带微光
+function seedIris(messages) {
+  const mine = messages.filter((m) => m.role === "user" && m.text);
+  const words = mine.flatMap((m) => Iris.contentWords(m.text));
+  const errors = mine.flatMap((m) => (m.correction?.edits || []).filter((e) => e.type === "error").map((e) => e.original));
+  Iris.seed(words, errors);
+}
+
+// 打字页：今天的会话，所有消息（包括语音说的）
+async function renderToday() {
+  const conv = await api(`/api/conversations/${await ensureConversation()}`).catch((err) => toast(err.message, 4000));
+  if (!conv) return;
+  state.title = conv.title;
+  setTopbar();
+  $("#messages").replaceChildren(...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url })));
+  if (!conv.messages.some((m) => m.role !== "material")) {
+    $("#messages").append(h("div", { class: "empty" }, "今天还没聊。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
+  }
+  watchMaterialChips();
+  updateActionBtn();
+  scrollToBottom();
+}
+
+// 历史、GAP 里点“查看对话”：今天的回到打字页，往天的在历史页里只读查看
+function openConversation(id) {
+  if (id === state.convId) return showPage("chat");
+  openDay(id);
+}
+
+function setLatestMaterial(id) {
+  state.materialId = id;
+}
+
+// 历史页按天显示，没有单独的对话列表了
+function loadConversations() {
+  if (currentPage === "history") loadHistory();
+}
+
+// ---------- 对话：附上的资料 ----------
+
+const WAITING = ["transcribing", "preparing"];
+const discussWait = { convId: null, materialId: null }; // 选了“陪我聊”、等资料识别完再让 AI 开口
+
+function buildMaterialChip(m) {
+  const mat = m.material || { title: m.text, status: "deleted" };
+  const status = mat.status === "deleted" ? "已删除" : mat.status !== "ready" ? describeMaterialStatus(mat) : null;
+  return h("div", {
+    class: "msg-event", "data-msg-id": m.id, "data-mat": mat.id ?? "", "data-mode": mat.mode || "ask",
+    "data-wait": WAITING.includes(mat.status) ? "1" : null,
+  }, h("button", { class: "chip", disabled: mat.id ? null : "",
+    onclick: () => mat.id && (mat.mode === "listen" ? Listen.open(mat.id) : openMaterial(mat.id)) },
+    `${mat.mode === "listen" ? "🎧 精听" : "📚 附上了资料"}《${mat.title}》${mat.mode === "discuss" ? " · 陪我聊" : ""}`,
+    status && h("span", { class: `badge ${mat.status === "failed" || mat.status === "deleted" ? "" : "badge-wait"}` }, status)));
+}
+
+// 还在转写、备课的资料：隔几秒刷新一下状态，好了提示一句
+let chipPoll;
+function watchMaterialChips() {
+  clearTimeout(chipPoll);
+  if (state.convId == null || !document.querySelector("#messages .msg-event[data-wait]")) return;
+  const convId = state.convId;
+  chipPoll = setTimeout(async () => {
+    const list = await api("/api/materials").catch(() => null);
+    if (state.convId !== convId) return;
+    for (const el of document.querySelectorAll("#messages .msg-event[data-wait]")) {
+      const m = list?.find((x) => x.id === Number(el.dataset.mat));
+      if (!m) continue;
+      const opening = discussWait.materialId === m.id && discussWait.convId === convId && m.status !== "transcribing";
+      if (m.status === "ready" && !opening) toast(`《${m.title}》准备好了，可以问了`);
+      else if (m.status === "failed") toast(`《${m.title}》处理出错了，去资料页重试`, 4000);
+      el.replaceWith(buildMaterialChip({ id: Number(el.dataset.msgId), role: "material",
+        material: { id: m.id, title: m.title, status: m.status, progress: m.progress, mode: el.dataset.mode } }));
+      if (opening) {
+        discussWait.materialId = null;
+        if (m.status !== "failed") startDiscussion();
+      }
+    }
+    watchMaterialChips();
+  }, 2500);
+}
+
+// 输入框左边的 ＋：图片（跟这条消息一起发）或文件（附上一份资料）
+function toggleAttachMenu(show = $("#attach-menu").classList.contains("hidden")) {
+  $("#attach-menu").classList.toggle("hidden", !show);
+}
+$("#attach-btn").addEventListener("click", () => toggleAttachMenu());
+document.addEventListener("click", (e) => {
+  if (!$("#attach-menu").classList.contains("hidden") && !e.target.closest("#composer")) toggleAttachMenu(false);
+});
+$("#attach-menu").addEventListener("click", (e) => {
+  const act = e.target.closest("button[data-attach]")?.dataset.attach;
+  toggleAttachMenu(false);
+  if (act === "image") $("#image-input").click();
+  else if (act === "file") showFileDialog();
+});
+
+// 选一份资料：资料库里的，或上传新的。mode 指定了用法就不再问
+async function showFileDialog(mode = null) {
+  unlockAudio();
+  let list;
+  try {
+    list = (await api("/api/materials")).filter((m) => m.status !== "failed");
+  } catch (err) {
+    return toast(err.message, 4000);
+  }
+  const picked = await materialDialog(list);
+  if (picked) await attachMaterial(picked.id, picked.title, mode);
+}
+
+// 附资料时选怎么用：陪我聊（AI 先开口，围绕资料展开对话）或我来问（看的时候遇到问题来问）
+function chooseMaterialMode(title) {
+  return chooseDialog(`怎么用《${title}》？\n\n💬 陪我聊：AI 读过它，先开个头，围绕它用英语和你聊。\n❓ 我来问：看的时候遇到问题，描述一下在哪儿来问。`,
+    [{ label: "💬 陪我聊", value: "discuss", class: "primary" }, { label: "❓ 我来问", value: "ask" }, { label: "取消", value: null }]);
+}
+
+async function attachMaterial(id, title, mode = null) {
+  toggleAttachMenu(false);
+  mode = mode || (await chooseMaterialMode(title));
+  if (!mode) return;
+  unlockAudio(); // 陪我聊时 AI 马上开口，趁这次点击先解锁声音
+  await useMaterial(id, title, mode);
+}
+
+// 把资料用进今天的会话：“我来问”挂上就行；“陪我聊”让 Iris 先开口
+async function useMaterial(id, title, mode) {
+  let msg;
+  try {
+    const convId = await ensureConversation();
+    msg = await api(`/api/conversations/${convId}/materials`, jsonBody("POST", { material_id: id, mode }));
+  } catch (err) {
+    return toast(err.message, 4000);
+  }
+  if (!document.querySelector(`#messages [data-msg-id="${msg.id}"]`)) {
+    $("#messages").append(buildMaterialChip(msg));
+    if (currentPage === "chat") scrollToBottom();
+  }
+  setLatestMaterial(msg.material.id);
+  watchMaterialChips();
+  if (mode === "discuss") return startDiscussionWhenReady(msg.material.id, msg.material.status);
+  toast(WAITING.includes(msg.material.status)
+    ? `已附上《${msg.material.title}》，正在准备，可以先接着聊`
+    : `已附上《${msg.material.title}》，直接描述想问的地方就行`, 3500);
+}
+
+// 在对话里直接上传资料文件：标题先用文件名，之后可以在资料页改
+const MEDIA_EXT = /\.(mp3|m4a|wav|aac|ogg|opus|flac|mp4|mov|webm|mkv)$/i;
+$("#mat-file-input").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  const file = files[0];
+  e.target.value = "";
+  if (!file) return;
+  const form = new FormData();
+  const title = file.name.replace(/\.[^.]+$/, "");
+  form.append("title", title);
+  try {
+    let res;
+    if (files.every((f) => f.type.startsWith("image/"))) {
+      toast("上传中…", 120000); // 一次选的几张图合成一份资料
+      await appendImages(form, files);
+      res = await api("/api/materials/images", { method: "POST", body: form });
+    } else if (/^(audio|video)\//.test(file.type) || MEDIA_EXT.test(file.name)) {
+      toast("正在读取声音…", 120000);
+      const chunks = await mediaToChunks(file);
+      chunks.forEach((c, i) => form.append("chunks", c, `${i}.wav`));
+      toast("上传中…", 120000);
+      res = await api("/api/materials/audio", { method: "POST", body: form });
+    } else {
+      form.append("file", file);
+      toast("上传中…", 120000);
+      res = await api("/api/materials", { method: "POST", body: form });
+    }
+    toast("上传好了", 1500);
+    await attachMaterial(res.id, res.title);
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+});
+
+function buildMessage(m, { spoken = false } = {}) {
+  if (m.role === "material") return buildMaterialChip(m);
+  const el = h("div", { class: `msg ${m.role}${m.recorded ? " recorded" : ""}`,
+    "data-message-id": m.id || null, "data-role": m.role, "data-raw": m.text || "" },
+    ...(m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : []).map((u) => h("img", { src: u, alt: "截图" })),
+    m.audio_url && !spoken && h("audio", { src: m.audio_url, controls: "", preload: "none" }));
+  if (spoken) {
+    renderSpokenReply(m, el);
+  } else if (m.role === "assistant") {
+    el.append(h("div", { class: "md" }, ...renderReply(replyDisplayText(m.text, m.markers))));
+    if (!m.audio_url && m.text) {
+      el.append(h("div", {}, h("button", { class: "speak-btn", onclick: (e) => readAloud(m.text, e.currentTarget) }, "🔊 朗读")));
+    }
+  } else if (m.text) {
+    el.append(h("span", { class: "user-text" }, ...renderCorrected(m.text, m.correction)));
+  }
+  el.append(clipRow(m.markers), gapChipRow(m.markers));
+  return el;
+}
+
+// 指令本身也是有效回复；听力题不必带引导语，更不能拿答案填补空白。
+function replyDisplayText(text, markers = []) {
+  return text?.trim() ? text : markers.some((mk) => mk.kind === "play") ? "听完后，说说你听到了什么。" : "";
+}
+
+// 放过的原声留一个重播入口；资料片段需要打开进度条，GAP 原声独立播放。
+function clipRow(markers) {
+  const seen = new Set();
+  const clips = (markers || []).filter((mk) => {
+    if (mk.kind === "clip") return true;
+    if (mk.kind !== "play" || seen.has(mk.gap_id)) return false;
+    seen.add(mk.gap_id);
+    return true;
+  });
+  if (!clips.length) return "";
+  return h("div", { class: "clip-row" }, ...clips.map((mk) => h("button", {
+    class: "speak-btn", type: "button",
+    onclick: async () => {
+      if (mk.kind === "play") {
+        unlockAudio();
+        stopPlayback();
+        const turn = ++speech.turn;
+        await playGapAudio(mk.gap_id, turn);
+        await playbackIdle();
+        if (hf.on && turn === speech.turn && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+        return;
+      }
+      if (!Listen.audioUrl()) return toast("先打开这个视频的进度条");
+      unlockAudio();
+      stopPlayback();
+      enqueueSpeech({ url: Listen.audioUrl(), start: mk.start, end: mk.end, rate: mk.rate }, ++speech.turn);
+    },
+  }, mk.kind === "play" ? "▶ 重播原声" : `${mk.rate < 1 ? "🐢 慢放" : "▶ 原声"} ${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`)));
+}
+
+// ---------- 对话：标在用户原句上的改正 ----------
+
+// 错误：红线划掉、补上正确的；不地道：蓝色波浪线，后面给出地道说法。点一下就追问为什么
+function renderCorrected(text, correction) {
+  const edits = correction?.edits || [];
+  if (!edits.length) return [text];
+  const out = [];
+  let pos = 0;
+  for (const e of edits) {
+    if (e.start < pos) continue;
+    out.push(text.slice(pos, e.start), renderFix(e));
+    pos = e.end;
+  }
+  out.push(text.slice(pos));
+  return out.filter((x) => x !== "");
+}
+
+function renderFix(e) {
+  const ask = (ev) => {
+    ev.stopPropagation();
+    askAboutFix(e);
+  };
+  if (e.type === "style") {
+    return h("span", { class: "fix fix-style", title: "更地道的说法，点一下问为什么", onclick: ask },
+      h("span", { class: "fix-orig" }, e.original), h("span", { class: "fix-note" }, ` → ${e.replacement}`));
+  }
+  const parts = [];
+  wordDiff(e.original, e.replacement).forEach(([op, word], i) => {
+    if (i) parts.push(" ");
+    parts.push(op === "del" ? h("del", {}, word) : op === "ins" ? h("ins", {}, word) : word);
+  });
+  return h("span", { class: "fix fix-error", title: "点一下问为什么", onclick: ask }, ...parts);
+}
+
+// 逐词比对：a apple → an apple 得到 [删 a][加 an][apple]
+function wordDiff(a, b) {
+  const x = a.split(/\s+/).filter(Boolean), y = b.split(/\s+/).filter(Boolean);
+  const L = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { out.push(["eq", x[i]]); i++; j++; }
+    else if (i < x.length && (j === y.length || L[i + 1][j] >= L[i][j + 1])) { out.push(["del", x[i]]); i++; }
+    else { out.push(["ins", y[j]]); j++; }
+  }
+  return out;
+}
+
+function askAboutFix(e) {
+  if (state.sending) return toast("等 AI 回答完再问");
+  sendText(e.type === "style"
+    ? `为什么说“${e.replacement}”比“${e.original}”更地道？`
+    : `为什么“${e.original}”要改成“${e.replacement}”？`, null, null, { check: false });
+}
+
+function appendMessage(m, { autoplay = false, spoken = false } = {}) {
+  const el = buildMessage(m, { spoken });
+  $("#messages").append(el);
+  if (autoplay && m.role === "assistant") {
+    if (m.audio_url) playAudio(m.audio_url);
+    else speak(stripMarkdown(m.text));
+  }
+  return el;
+}
+const scrollToBottom = () => window.scrollTo(0, document.body.scrollHeight);
+
+// ---------- 截图 / 文字输入 ----------
+
+// 截图在上传前缩小到最长边 2000px，减少流量和模型费用
+async function shrinkImage(file, maxSide = 2000) {
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap || Math.max(bitmap.width, bitmap.height) <= maxSide) return file;
+  const scale = maxSide / Math.max(bitmap.width, bitmap.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.9));
+  return new File([blob], "screenshot.jpg", { type: "image/jpeg" });
+}
+
+async function setImage(file) {
+  state.image = await shrinkImage(file);
+  $("#image-preview img").src = URL.createObjectURL(state.image);
+  $("#image-preview").classList.remove("hidden");
+  updateActionBtn();
+  $("#text-input").focus();
+}
+$("#image-input").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) setImage(file);
+});
+// 电脑上可以直接 Ctrl+V 粘贴截图
+$("#text-input").addEventListener("paste", (e) => {
+  const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+  if (!file) return;
+  e.preventDefault();
+  setImage(file);
+});
+function clearImage() {
+  state.image = null;
+  $("#image-preview").classList.add("hidden");
+  updateActionBtn();
+}
+$("#image-clear").addEventListener("click", clearImage);
+
+$("#text-input").addEventListener("input", (e) => {
+  e.target.style.height = "auto";
+  e.target.style.height = e.target.scrollHeight + "px";
+  updateActionBtn();
+});
+
+// 电脑上回车发送、Shift+回车换行；手机上回车照常换行。输入法选字时的回车不算
+const finePointer = matchMedia("(pointer: fine)").matches;
+$("#text-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && finePointer) {
+    e.preventDefault();
+    $("#composer").requestSubmit();
+  }
+});
+
+// 发送输入框里的内容：文字、截图、语音输入可以一起发
+async function submitComposer(audio = null) {
+  const text = $("#text-input").value.trim();
+  if (!text && !state.image && !audio) return;
+  if (!audio && !state.image && text.length < 400 && VIDEO_LINK.test(text)) {
+    $("#text-input").value = ""; // 贴了视频链接：做成精听资料，进度条浮出来
+    return Listen.fromText(text);
+  }
+  const image = state.image;
+  $("#text-input").value = "";
+  $("#text-input").style.height = "auto";
+  clearImage();
+  toggleAttachMenu(false);
+  sendText(text, image, audio);
+}
+
+$("#composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (state.sending) return;
+  if (recorder.btn === $("#composer-mic")) { // 正在语音输入时点发送：说完了，连同文字一起发
+    const wav = await toggleRecording($("#composer-mic"), "🎙", "", true);
+    return wav && submitComposer(wav);
+  }
+  submitComposer();
+});
+
+// 最右边的按钮：输入框空着时是“进入语音对话”，有文字、图片或正在语音输入时变成“发送”
+const composerHasContent = () => !!($("#text-input").value.trim() || state.image || recorder.btn === $("#composer-mic"));
+function updateActionBtn() {
+  const btn = $("#action-btn");
+  const send = composerHasContent();
+  btn.disabled = state.sending;
+  btn.classList.toggle("send", send || state.sending);
+  btn.textContent = state.sending ? "…" : send ? "↑" : "◉";
+  btn.title = state.sending ? "Iris 正在回答" : send ? "发送" : "回到 Iris";
+}
+$("#action-btn").addEventListener("click", () => {
+  if (state.sending) return;
+  if (composerHasContent()) $("#composer").requestSubmit();
+  else showPage("home");
+});
+
+// 语音输入：点一下开始说，再点一下发送。AI 听原声回答，照常用文字回复
+$("#composer-mic").addEventListener("click", async () => {
+  if (state.sending && !recorder.ctx) return toast("等 AI 回答完再说");
+  const wav = await toggleRecording($("#composer-mic"), "🎙", "", true);
+  if (wav) submitComposer(wav);
+});
+
+// ---------- 语音：录音（16kHz 单声道 WAV） ----------
+
+const recorder = { stream: null, ctx: null, node: null, chunks: [], startedAt: 0, timer: null };
+
+async function startRecording(onFrame = null) {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast("当前页面不能使用麦克风：请通过 https 网址（tunnel.bat 生成的地址）或本机 127.0.0.1 打开。", 6000);
+    return false;
+  }
+  try {
+    recorder.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    toast("没有拿到麦克风权限，请在浏览器设置里允许。", 5000);
+    return false;
+  }
+  recorder.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const source = recorder.ctx.createMediaStreamSource(recorder.stream);
+  recorder.node = recorder.ctx.createScriptProcessor(4096, 1, 1);
+  recorder.chunks = [];
+  recorder.onFrame = onFrame;
+  recorder.node.onaudioprocess = (e) => {
+    const data = new Float32Array(e.inputBuffer.getChannelData(0));
+    if (recorder.onFrame) recorder.onFrame(data);
+    else recorder.chunks.push(data);
+  };
+  source.connect(recorder.node);
+  recorder.node.connect(recorder.ctx.destination);
+  recorder.startedAt = Date.now();
+  return true;
+}
+
+// 停止录音；keep=true 时返回 WAV Blob
+function stopRecording(keep = true) {
+  if (!recorder.ctx) return null;
+  recorder.node.disconnect();
+  recorder.stream.getTracks().forEach((t) => t.stop());
+  const rate = recorder.ctx.sampleRate;
+  recorder.ctx.close();
+  recorder.ctx = null;
+  clearInterval(recorder.timer);
+  if (recorder.btn) {
+    recorder.btn.classList.remove("recording");
+    recorder.btn.textContent = recorder.idleLabel;
+    recorder.btn = null;
+    updateActionBtn();
+  }
+  if (!keep) return null;
+  const length = recorder.chunks.reduce((n, c) => n + c.length, 0);
+  const samples = new Float32Array(length);
+  let offset = 0;
+  for (const c of recorder.chunks) { samples.set(c, offset); offset += c.length; }
+  const out = downsample(samples, rate, 16000);
+  recorder.level = speechLevel(out, 16000);
+  return encodeWav(out, 16000);
+}
+
+// 录音里有没有人说话：没说话时有的麦克风（带降噪、静音门）送来的是纯 0，模型听到静音会编出一句话来。
+// 和服务端 voice.has_speech 用同样的标准：30ms 一帧，音量超过 150/32768 的帧加起来不到 0.2 秒就算没说话
+const SPEECH_LEVEL = 150 / 32768;
+function speechLevel(samples, rate) {
+  const step = Math.round(rate * 0.03);
+  let loud = 0;
+  let peak = 0;
+  for (let i = 0; i + step <= samples.length; i += step) {
+    let sum = 0;
+    for (let j = i; j < i + step; j++) {
+      sum += samples[j] * samples[j];
+      peak = Math.max(peak, Math.abs(samples[j]));
+    }
+    if (sum / step >= SPEECH_LEVEL * SPEECH_LEVEL) loud++;
+  }
+  return { speech: loud * 0.03, peak };
+}
+
+const isNoSpeech = (err) => /没听到你说话/.test(err?.message || "");
+
+function downsample(samples, fromRate, toRate) {
+  if (fromRate === toRate) return samples;
+  const ratio = fromRate / toRate;
+  const out = new Float32Array(Math.floor(samples.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const start = Math.floor(i * ratio), end = Math.min(Math.floor((i + 1) * ratio), samples.length);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += samples[j];
+    out[i] = sum / Math.max(end - start, 1);
+  }
+  return out;
+}
+
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+// ---------- 语音：播放 ----------
+
+// 手机浏览器只允许在用户点击时开始播放声音：第一次点击时先“解锁”播放器和朗读
+const player = new Audio();
+let audioUnlocked = false;
+function unlockAudio() {
+  pcmContext();
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+  player.play().catch(() => {});
+  if ("speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+}
+function playAudio(url) {
+  player.src = url;
+  player.play().catch(() => toast("点消息里的播放按钮收听回复"));
+}
+function speak(text) {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = /[一-鿿]/.test(text) ? "zh-CN" : "en-US";
+  speechSynthesis.speak(u);
+}
+
+// 一个按钮控制录音：第一次点开始，再点结束并返回 WAV；正在开始录音或录得太短时返回 null
+// compact：小按钮只显示秒数
+async function toggleRecording(btn, idleLabel, stopHint, compact = false) {
+  unlockAudio();
+  if (!recorder.ctx) {
+    player.pause();
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    if (!(await startRecording())) return null;
+    recorder.btn = btn;
+    recorder.idleLabel = idleLabel;
+    updateActionBtn(); // 语音输入时最右边的按钮变成“发送”
+    btn.classList.add("recording");
+    const tick = () => {
+      const s = Math.round((Date.now() - recorder.startedAt) / 1000);
+      btn.textContent = compact ? `● ${s}s` : `● 录音中 ${s}s · ${stopHint}`;
+    };
+    tick();
+    recorder.timer = setInterval(tick, 500);
+    return null;
+  }
+  const seconds = (Date.now() - recorder.startedAt) / 1000;
+  const wav = stopRecording(true);
+  if (seconds < 0.8) {
+    toast("说得太短了，再试一次");
+    return null;
+  }
+  if (recorder.level.peak === 0) {
+    toast("麦克风传来的是完全静音：检查一下麦克风有没有被静音、被别的程序占用，或者换个麦克风试试", 6000);
+    return null;
+  }
+  if (recorder.level.speech < 0.2) {
+    toast("没听到你说话，再说一次试试（离麦克风近一点）", 4000);
+    return null;
+  }
+  return wav;
+}
+
+// ---------- 语音对话：逐句播放 ----------
+
+// AI 的回复一句一句到达，按顺序排队播放；用户开口或点麦克风时整队清空。
+// 服务端合成时收到的是一小段一小段的原始音频（PCM），用 Web Audio 无缝接着播；设备朗读时按句排队
+const speech = { queue: [], playing: false, turn: 0, muted: 0, idleWaiters: [] };
+const pcm = { ctx: null, next: 0, sources: new Set(), streaming: false };
+
+function pcmContext() {
+  if (!pcm.ctx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    pcm.ctx = new Ctx();
+    pcm.analyser = pcm.ctx.createAnalyser();
+    pcm.analyser.fftSize = 512;
+    pcm.analyser.connect(pcm.ctx.destination);
+  }
+  if (pcm.ctx.state === "suspended") pcm.ctx.resume().catch(() => {});
+  return pcm.ctx;
+}
+
+function playPcm(b64, rate, turn, tutorIndex = null) {
+  if (turn <= speech.muted) return;
+  const ctx = pcmContext();
+  if (!ctx) return;
+  const bin = atob(b64);
+  const n = bin.length >> 1;
+  if (!n) return;
+  const buffer = ctx.createBuffer(1, n, rate);
+  const ch = buffer.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
+    if (v >= 0x8000) v -= 0x10000;
+    ch[i] = v / 0x8000;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.connect(pcm.analyser || ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.05, pcm.next);
+  if(tutorIndex!==null && liveAudioTracker){
+    const offset=liveAudioOffsets.get(tutorIndex)||0;
+    liveAudioTracker.chunk(tutorIndex,at,buffer.duration,offset);
+    liveAudioOffsets.set(tutorIndex,offset+buffer.duration*1000);
+  }
+  src.start(at);
+  pcm.next = at + buffer.duration;
+  pcm.sources.add(src);
+  src.onended = () => {
+    pcm.sources.delete(src);
+    checkIdle();
+  };
+  hfSetState("speaking");
+}
+
+const isIdle = () => !speech.playing && !speech.queue.length && !pcm.sources.size && !pcm.streaming;
+// Iris 正在说的音量（服务器合成的语音才有；设备自带朗读时 Iris 按节奏自己动）
+const pcmBuf = new Float32Array(512);
+function pcmLevel() {
+  if (!pcm.analyser || !pcm.sources.size) return 0;
+  pcm.analyser.getFloatTimeDomainData(pcmBuf);
+  return Math.min(1, Math.sqrt(pcmBuf.reduce((s, x) => s + x * x, 0) / pcmBuf.length) * 5);
+}
+function checkIdle() {
+  if (isIdle()) speech.idleWaiters.splice(0).forEach((resolve) => resolve());
+}
+
+function speakNow(text, rate, onend) {
+  if (!("speechSynthesis" in window)) return onend?.();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = /[一-鿿]/.test(text) ? "zh-CN" : "en-US";
+  u.rate = rate;
+  // 有些浏览器读完不触发 onend：按文字长度估一个时间兜底，免得队列卡住
+  let finished = false;
+  const finish = () => { if (!finished) { finished = true; clearTimeout(timer); onend?.(); } };
+  const timer = setTimeout(finish, 2000 + (text.length * 90) / rate);
+  u.onend = u.onerror = finish;
+  speechSynthesis.speak(u);
+}
+
+function enqueueSpeech(item, turn) {
+  if (turn <= speech.muted) return; // 这一轮已被打断，后面到的句子不再播放
+  speech.queue.push({...item, turn});
+  pumpSpeech();
+}
+
+function pumpSpeech() {
+  if (speech.playing) return;
+  const item = speech.queue.shift();
+  if (!item) return checkIdle();
+  if ((item.url || item.start != null || item.resume || item.closeListen) && (pcm.streaming || pcm.sources.size)) {
+    speech.queue.unshift(item); // 精听的片段、继续：等 Iris 这几句话说完
+    return void setTimeout(pumpSpeech, 150);
+  }
+  if (item.resume || item.closeListen) {
+    item.resume ? Listen.resume() : Listen.close(true);
+    return pumpSpeech();
+  }
+  speech.playing = true;
+  hfSetState("speaking");
+  const next = (ok = true) => {
+    if (!speech.playing || item.turn <= speech.muted || item.turn !== speech.turn) return;
+    speech.playing = false;
+    item.finish?.(ok);
+    pumpSpeech();
+  };
+  if (item.start != null) { // 一段原声：从 start 放到 end，慢放时 rate < 1
+    let timer;
+    const stop = () => { clearTimeout(timer); player.ontimeupdate = player.onerror = null; player.pause(); next(); };
+    const go = () => {
+      player.currentTime = item.start;
+      player.defaultPlaybackRate = player.playbackRate = item.rate || 1;
+      player.ontimeupdate = () => player.currentTime >= item.end && stop();
+      timer = setTimeout(stop, ((item.end - item.start) / (item.rate || 1)) * 1000 + 1500);
+      player.play().catch(stop);
+    };
+    player.onended = null;
+    player.onerror = stop;
+    if (!player.src.endsWith(item.url)) {
+      player.src = item.url;
+      player.addEventListener("loadedmetadata", go, { once: true });
+    } else go();
+  } else if (item.url) {
+    player.src = item.url;
+    player.preservesPitch = true;
+    player.defaultPlaybackRate = player.playbackRate = item.rate || 1;
+    player.ontimeupdate = item.progress ? ()=>item.progress(Math.round(player.currentTime*1000)) : null;
+    player.onended = ()=>next(true);
+    player.onerror = ()=>next(false);
+    player.play().catch(()=>next(false));
+  } else {
+    if(item.strict){
+      if(!('speechSynthesis' in window)){next(false);return;}
+      const utterance=new SpeechSynthesisUtterance(item.text);
+      utterance.lang=/[一-鿿]/.test(item.text)?'zh-CN':'en-US';utterance.rate=item.rate||1;
+      utterance.onend=()=>next(true);utterance.onerror=()=>next(false);
+      speechSynthesis.speak(utterance);
+    }else speakNow(item.text, item.rate || 1, next);
+  }
+}
+
+function stopPlayback() {
+  liveAudioTracker?.stop();
+  tutorPlayer?.cancel();
+  for(const owner of liveTurns.values())owner.planActive=false;
+  speech.muted = speech.turn;
+  speech.queue = [];
+  speech.playing = false;
+  player.onended = player.onerror = player.ontimeupdate = null;
+  player.pause();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  for (const src of pcm.sources) {
+    src.onended = null;
+    try { src.stop(); } catch {}
+  }
+  pcm.sources.clear();
+  pcm.next = 0;
+  pcm.streaming = false;
+  speech.idleWaiters.splice(0).forEach((resolve) => resolve());
+}
+
+// 等这一轮的语音全部播完（或被打断）
+const playbackIdle = () => new Promise((resolve) => (isIdle() ? resolve() : speech.idleWaiters.push(resolve)));
+
+// 重播一条 AI 语音回复；rate < 1 为慢速
+function replayMessage(m, rate = 1) {
+  unlockAudio();
+  stopPlayback();
+  const turn = ++speech.turn;
+  enqueueSpeech(m.audio_url ? {url:m.audio_url,rate} : {text:stripMarkdown(splitExtra(m.text)[0]),rate}, turn);
+  return playbackIdle().then(() => resumeAfterReplay(turn));
+}
+function resumeAfterReplay(turn) {
+  if (turn === speech.turn && hf.on && !hf.muted && !hf.focusPaused && !state.sending
+      && (hf.state === 'speaking' || hf.state === 'waiting')) hfListen();
+}
+
+// ---------- 语音对话：发送一轮 ----------
+
+// “隐藏 AI 文字”只在语音对话里生效；回到打字后语音回复也显示文字
+const textHidden = () => state.mode === "voice" && !state.captions;
+
+function renderVoicePending(reply) {
+  if (!reply) return [h("span", { class: "muted" }, "AI 正在听你说…")];
+  if (textHidden()) return [h("span", { class: "muted" }, "🔊 AI 正在回答…")];
+  return [h("div", { class: "md" }, ...renderReply(reply))];
+}
+
+async function sendVoice(wav) {
+  const turn = ++speech.turn;
+  const current = () => turn === speech.turn && turn > speech.muted;
+  const first = !$("#messages .msg");
+  setVoiceBusy(true);
+  hfSetState("waiting");
+  let convId;
+  try {
+    convId = await ensureConversation(); // 新对话：第一次开口时才创建
+  } catch (err) {
+    setVoiceBusy(false);
+    return toast(err.message, 5000);
+  }
+  const userEl = appendMessage({ role: "user", text: "", audio_url: URL.createObjectURL(wav) });
+  const heard = h("div", { class: "muted" }, "识别中…");
+  userEl.append(heard);
+  const aiEl = h("div", { class: "msg assistant" }, ...renderVoicePending(""));
+  $("#messages").append(aiEl);
+  scrollToBottom();
+  const refs = hc.refs.splice(0); // 通话中挂上的截图：跟这句话一起发
+  renderRefs();
+  newTurn();
+  state.cardTurn = refs.length > 0;
+  caption("you", thumbsOf(refs), h("span", { class: "muted" }, "识别中…"));
+  captionAi("");
+  const homeTurn = $("#vs-ai")?.closest?.(".vs-turn");
+  pcm.streaming = state.status.tts === "server";
+
+  const form = new FormData();
+  form.append("audio", wav, "speech.wav");
+  refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
+  if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
+  if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
+  let reply = "";
+  let failed = false;
+  let completed = false;
+  try {
+    const res = await fetch(`/api/conversations/${convId}/voice/stream`, { method: "POST", body: form });
+    if (res.status === 401) return (location.href = "/login");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `请求失败（${res.status}）`);
+    }
+    await readEvents(res, (ev) => {
+      // 输入识别和失败必须收尾到各自气泡；只有当前轮可以播放或改变当前字幕。
+      if (ev.type === "error") throw new Error(ev.detail);
+      if (!current() && !["done", "transcript"].includes(ev.type)) return;
+      if (ev.type === "transcript") {
+        heard.textContent = ev.text;
+        heard.className = "";
+        const line = homeTurn?.querySelector('.vs-line.you');
+        if (line) {
+          line.replaceChildren(...[thumbsOf(refs), h("span", {}, ev.text)].filter(Boolean));
+          line.dataset.raw = ev.text;
+        }
+        if (current()) Iris.say(ev.text); // 你说的词像墨滴一样落进去
+      } else if (ev.type === "correction") {
+        heard.replaceChildren(...renderCorrected(ev.text, ev.correction));
+        caption("you", thumbsOf(refs), h("span", {}, ...renderCorrected(ev.text, ev.correction)));
+        (ev.correction?.edits || []).filter((e) => e.type === "error").forEach((e) => Iris.markError(e.original));
+      } else if (ev.type === "marker") {
+        handleMarker(ev, turn);
+      } else if (ev.type === "sentence") {
+        reply += (reply && !/[一-鿿]$/.test(reply) ? " " : "") + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
+        if (state.captions) Iris.rise(ev.text);
+        if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
+        if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "extra") { // 拓展段：只显示，不读
+        reply += "\n" + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
+      } else if (ev.type === "pcm") {
+        playPcm(ev.data, ev.rate, turn);
+      } else if (ev.type === "audio_fail") {
+        toast("有一句语音没合成出来，可以点“显示文字”看", 4000);
+      } else if (ev.type === "done") {
+        completed = true;
+        userEl.replaceWith(buildMessage(ev.user));
+        aiEl.replaceWith(buildMessage(ev.assistant, { spoken: true }));
+        finishCaptionTurn(homeTurn, ev.assistant, ev.user);
+      } else if (ev.type === "error") {
+        throw new Error(ev.detail);
+      }
+    });
+    if (!completed) throw new Error("语音连接中断，回答没有完整接收");
+    if (first && current()) {
+      refreshTitleLater(convId);
+      loadConversations();
+    }
+  } catch (err) {
+    failed = true;
+    aiEl.remove();
+    if (!reply && isNoSpeech(err)) { // 没人说话：这条语音不留，重说就行；截图放回去
+      homeTurn?.remove();
+      userEl.remove();
+      if (refs.length && state.convId === convId) { hc.refs.unshift(...refs); renderRefs(); }
+    } else if (!reply) {
+      markVoiceFailed(userEl, heard, wav);
+      const line = homeTurn?.querySelector('.vs-line.you');
+      if (line && !line.dataset.raw) line.replaceChildren(...[thumbsOf(refs), h("span", { class: "muted" }, "（一段语音）")].filter(Boolean));
+      failTurn(err, () => { userEl.remove(); if (refs.length) hc.refs.unshift(...refs); sendVoice(wav); }, homeTurn?.querySelector('.vs-line.ai') || null);
+    } else {
+      const line = homeTurn?.querySelector('.vs-line.ai');
+      if (line) captionAi(reply, [], {pending:false, target:line});
+      if (current()) toast(err instanceof TypeError ? "网络断了，回答没说完" : `回答中断了：${err.message}`, 5000);
+    }
+  } finally {
+    if (turn === speech.turn) {
+      setVoiceBusy(false);
+      pcm.streaming = false;
+      checkIdle();
+    }
+  }
+  if (!failed && current()) await playbackIdle();
+  // 用户已经在说下一句（插话）时不要打断录音
+  if (hf.on && current() && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+}
+
+// ---------- 陪我聊：AI 先开口 ----------
+
+// 资料有文字了就让 AI 开口；音频、图片还在识别的，等识别完（watchMaterialChips 里）再开口
+async function startDiscussionWhenReady(materialId, status) {
+  if (status === undefined) status = (await api(`/api/materials/${materialId}`).catch(() => null))?.status;
+  if (status === "transcribing") {
+    Object.assign(discussWait, { convId: state.convId, materialId });
+    toast("资料还在识别，识别完 AI 会先开口", 4000);
+    watchMaterialChips();
+    return;
+  }
+  await startDiscussion();
+}
+
+// 语音对话里逐句播出来（和语音回复一样）；打字时逐段显示
+async function startDiscussion(gapId = null) {
+  const convId = state.convId;
+  const voiceMode = state.mode === "voice";
+  const turn = ++speech.turn;
+  const current = () => turn === speech.turn && turn > speech.muted;
+  if (voiceMode) {
+    newTurn();
+    captionAi("");
+  }
+  const homeTurn = voiceMode ? $("#vs-ai")?.closest?.(".vs-turn") : null;
+  const aiEl = h("div", { class: "msg assistant" },
+    ...(voiceMode ? renderVoicePending("") : [h("span", { class: "muted" }, "AI 在读资料，想想从哪儿聊起…")]));
+  $("#messages").append(aiEl);
+  scrollToBottom();
+  if (voiceMode) {
+    setVoiceBusy(true);
+    pcm.streaming = state.status.tts === "server";
+  }
+  let reply = "";
+  let failed = false;
+  try {
+    const res = await fetch(`/api/conversations/${convId}/opener`, gapId
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gap_id: gapId }) }
+      : { method: "POST" });
+    if (res.status === 401) return (location.href = "/login");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `请求失败（${res.status}）`);
+    }
+    await readEvents(res, (ev) => {
+      if (!current() && ev.type !== "done") return;
+      if (ev.type === "delta") {
+        reply += ev.text;
+        aiEl.replaceChildren(h("div", { class: "md" }, ...renderReply(reply)));
+        if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "marker") {
+        handleMarker(ev, turn);
+      } else if (ev.type === "sentence") {
+        reply += (reply && !/[一-鿿]$/.test(reply) ? " " : "") + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
+        if (state.captions) Iris.rise(ev.text);
+        if (state.status.tts !== "server") enqueueSpeech({ text: stripMarkdown(ev.text) }, turn);
+        if (nearBottom()) scrollToBottom();
+      } else if (ev.type === "extra") { // 拓展段：只显示，不读
+        reply += "\n" + ev.text;
+        aiEl.replaceChildren(...renderVoicePending(reply));
+        captionAi(reply);
+      } else if (ev.type === "pcm") {
+        playPcm(ev.data, ev.rate, turn);
+      } else if (ev.type === "audio_fail") {
+        toast("有一句语音没合成出来，可以点“显示文字”看", 4000);
+      } else if (ev.type === "done") {
+        aiEl.replaceWith(buildMessage(ev.assistant, { spoken: voiceMode }));
+        if (voiceMode) finishCaptionTurn(homeTurn, ev.assistant);
+        loadConversations(); // AI 开了口，这段对话就算数了
+      } else if (ev.type === "error") {
+        throw new Error(ev.detail);
+      }
+    });
+  } catch (err) {
+    if (!current()) return;
+    failed = true;
+    aiEl.remove();
+    toast(`AI 没能开口：${err instanceof TypeError ? "网络连接失败" : err.message}。可以直接先说一句`, 5000);
+  } finally {
+    if (voiceMode) {
+      if (turn === speech.turn) {
+        setVoiceBusy(false);
+        pcm.streaming = false;
+        checkIdle();
+      }
+    }
+  }
+  if (voiceMode && !failed && current()) {
+    await playbackIdle();
+    if (hf.on && current() && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
+  }
+}
+
+// 语音对话里附资料：从资料库选一份，或上传新的
+function materialDialog(list) {
+  return new Promise((resolve) => {
+    const close = (value) => {
+      overlay.remove();
+      document.removeEventListener("keydown", onKey);
+      resolve(value);
+    };
+    const onKey = (e) => e.key === "Escape" && close(null);
+    const overlay = h("div", { class: "dialog-overlay", onclick: (e) => e.target === overlay && close(null) },
+      h("div", { class: "dialog card" }, h("p", {}, "附上一份资料，围绕它聊"),
+        list.length
+          ? h("div", { class: "mat-list-dialog" }, ...list.map((m) => h("button", { onclick: () => close(m) }, `📚 ${m.title}`,
+            m.status !== "ready" ? h("span", { class: "badge badge-wait" }, describeMaterialStatus(m)) : null)))
+          : h("p", { class: "muted" }, "资料库还是空的，上传一份吧：文章、小说、报纸照片、课程录音都行。"),
+        h("div", { class: "dialog-actions" },
+          // 选文件要在点击里直接触发，手机浏览器才允许
+          h("button", { class: "primary", onclick: () => { $("#mat-file-input").click(); close(null); } }, "📤 上传新资料"),
+          h("button", { onclick: () => close(null) }, "取消"))));
+    document.addEventListener("keydown", onKey);
+    document.body.append(overlay);
+  });
+}
+
+function markVoiceFailed(userEl, heard, wav) {
+  userEl.classList.add("failed");
+  heard.remove();
+  userEl.append(h("button", {
+    class: "retry-btn",
+    onclick: () => { userEl.remove(); sendVoice(wav); },
+  }, "发送失败，点这里重试"));
+}
+
+function setVoiceBusy(on) {
+  state.sending = on;
+  updateActionBtn();
+  voiceVisual();
+}
+
+// 在听：麦克风开着、没暂停（打字时、悬浮窗点了暂停时会暂停）
+const listeningOn = () => hf.on && !hf.muted;
+// ◉ 通话：开始（Iris 醒来，一直听）/ 结束（Iris 睡着）。白天学的东西每天凌晨 4 点自动整理
+$("#call-btn").addEventListener("click", () => {
+  unlockAudio();
+  haptic(state.awake ? "tick" : "confirm");
+  state.awake && !hf.error ? sleepIris() : wakeIris();
+});
+
+// ---------- 首页：Iris ----------
+
+const voiceOpen = () => currentPage === "home";
+let voiceTimer;
+
+// 别处（资料页“陪我聊”）要进入语音：就是回到首页
+function enterVoice() {
+  showPage("home");
+}
+
+function enterHome() {
+  state.mode = "voice";
+  clearInterval(voiceTimer);
+  voiceTimer = setInterval(voiceVisual, 120);
+  applyCaptions();
+  if (state.awake && !hf.on) wakeIris(); // 从打字页回来：接着听
+  voiceVisual();
+}
+
+// 离开首页：麦克风、播放都停下（Iris 还算醒着，回来接着听）
+function closeVoiceScreen() {
+  if (hf.on) hfStop();
+  stopPlayback();
+  clearInterval(voiceTimer);
+  state.mode = "chat";
+}
+
+// 点一下 Iris：醒来，免按键对话，直接开口说
+let voiceIntent = 0;
+async function wakeIris() {
+  const intent = ++voiceIntent;
+  unlockAudio();
+  state.awake = true;
+  try {
+    await ensureConversation();
+  } catch (err) {
+    if (intent !== voiceIntent) return false;
+    state.awake = false;
+    voiceVisual();
+    return toast(err.message, 5000);
+  }
+  if (intent !== voiceIntent || !state.awake) return false;
+  if (!hf.on) await hfStart();
+  else if (hf.muted) unmuteMic();
+  if (intent !== voiceIntent) return false;
+  if (!hf.on) state.awake = false; // 没拿到麦克风
+  voiceVisual();
+  return hf.on;
+}
+
+// 暂停：麦克风保持开着、声音不处理（这样悬浮窗上也能随时继续）；后台服务不停
+function pauseMic() {
+  if (!hf.on) return voiceVisual();
+  hf.muted = true;
+  liveVoice?.pause();
+  hf.chunks = [];
+  if (hf.state === "capturing") hf.state = "listening";
+  Iris.level(0);
+  voiceVisual();
+}
+
+function unmuteMic() {
+  hf.muted = false;
+  hf.lastFrameAt = Date.now();
+  liveVoice?.resume();
+  hfListen();
+  voiceVisual();
+}
+
+function sleepIris() {
+  hf.error = "";
+  clearEdgeFeedback();
+  voiceIntent++;
+  if (edgeRequest) {
+    const transaction=edgeRequest;edgeRequest=null;transaction.cancelled=true;
+    rollbackEdgeAttachment(transaction);
+    irisPlugin()?.edgeReady?.({id:transaction.id,success:false,cancelled:true}).catch(()=>{});
+  }
+  state.awake = false;
+  hfStop(); // Also invalidate a microphone start that is still waiting for permission.
+  stopPlayback();
+  voiceVisual();
+}
+
+// Iris 的样子和下面一行字：沉睡、醒着、在听、在想、在说、整理中
+function voiceVisual() {
+  if (!voiceOpen()) return;
+  const capturing = listeningOn() && hf.state === "capturing";
+  let mode, text, voiceState="off";
+  if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
+  else if (hf.error) { [mode, text] = ["awake", hf.error+" · 点通话键重试"]; voiceState="error"; }
+  else if (!state.awake) [mode, text] = ["sleep", ""];
+  else if (hf.connecting) { [mode,text]=["thinking","正在连接语音 · 请稍候"];voiceState="connecting"; }
+  else if (capturing) { [mode, text] = ["listening", "正在输入 · 在听你说"]; voiceState="capturing"; }
+  // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
+  else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "正在回答 · 开口可打断"];voiceState="speaking"; }
+  else if (state.sending) { [mode, text] = ["thinking", "正在处理 · 等待回答"];voiceState="processing"; }
+  else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停 · 返回对话后继续"];voiceState="paused"; }
+  else if (listeningOn()) { [mode, text] = ["awake", "等待开口 · 可以说话"];voiceState="waiting"; }
+  else { [mode, text] = ["awake", "麦克风未开启 · 点通话键重试"];voiceState="error"; }
+  Iris.setMode(mode);
+  Iris.dim(state.awake && !listeningOn());
+  if (mode === "speaking") Iris.level(pcmLevel());
+  else if (mode !== "listening") Iris.level(0);
+  $("#home-status").textContent = text;
+  $("#bar-live").dataset.voiceState=voiceState;
+  const call = $("#call-btn");
+  call.classList.toggle("live", state.awake);
+  call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "结束通话" : "和 Iris 通话");
+  if (typeof updateBar === "function") updateBar();
+  bubbleState(!state.awake ? "sleep" : listeningOn() ? mode : "paused");
+  document.body.classList.toggle("iris-awake", state.awake);
+  document.body.dataset.iris = mode; // 底栏麦克风的光环跟着状态动
+}
+
+// 字幕：和回答卡片一起，默认显示；设置里可以关掉（语音对话只听不看，练听力）。打字、截图提问的回答总是显示
+function applyCaptions() {
+  $("#vs-captions").classList.toggle("no-captions", !state.captions);
+}
+// ===== 首页左右划：右划拉出功能（抽屉），左划进土星（GAP 库）=====
+// 三处是同一片雾里的三个位置。只有一个数 nav.x：首页前景的横向位移（px）。0 = 首页，-屏宽 = 土星，+抽屉宽 = 功能。
+// 手指按住拖，前景跟手；雾固定在屏幕上，只挪三成（视差）；往土星那边雾慢慢沉进深空。松手过了一半就过去，不到就弹回。
+// 点按与滑动尾随 click 的识别统一在 interaction.js；新输入不等待动画。
+const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true, spring: null, anims: [], settled: [] };
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let drawerWidth = 0; // 每帧都读 offsetWidth 会逼浏览器排版，记下来，窗口变了再量
+const drawerW = () => drawerWidth || (drawerWidth = $("#drawer").offsetWidth || 272);
+function navTarget() {
+  const b = document.body.classList;
+  if (b.contains("saturn-open")) return -innerWidth;
+  if (b.contains("drawer-open") && !isWide()) return drawerW();
+  return 0;
+}
+const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), drawer: $("#drawer"),
+  backdrop: $("#drawer-backdrop"), main: $("#main") };
+// 某个位置 x 时每个图层该是什么样。只有 transform / opacity：合成器直接挪图层，不用重新排版
+function navStyles(x) {
+  const W = innerWidth, dw = drawerW();
+  const hx = Math.min(0, x); // 只有去土星时首页才跟着走；拉功能栏时首页不动，功能栏盖上来
+  const move = (px) => (px ? `translate3d(${px}px,0,0)` : "");
+  return [
+    [navEls.home, { transform: move(hx) }],
+    [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
+    [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
+    [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
+    [navEls.saturn, { transform: `translate3d(${W + x}px,0,0)` }],
+    [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
+    [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
+  ];
+}
+// 不是图层位移的那部分：雾的视差、土星开始画、雾停不停
+function navSide(x) {
+  const W = innerWidth, dw = drawerW();
+  Iris.pan(Math.min(0, x) * 0.3);
+  if (x < 0) saturnShow();
+  // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
+  const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag && !nav.spring);
+  if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); }
+}
+function navApply() {
+  const x = nav.x;
+  if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
+    for (const el of [navEls.home, navEls.stage, navEls.saturn, navEls.drawer]) el.style.transform = "";
+    navEls.veil.style.opacity = 0;
+    Iris.pan(0);
+    return;
+  }
+  for (const [el, css] of navStyles(x)) Object.assign(el.style, css);
+  navEls.backdrop.style.display = x > 0 ? "block" : "";
+  navSide(x);
+}
+// 松手后的动画：临界阻尼弹簧。接着手指甩出去的速度走，约 0.35 秒落位，不回弹（和 iOS 的页面切换一个手感）。
+// 位置是时间的公式，所以整段可以提前算好交给合成器（Web Animations）去播：JS 忙的时候（流式回答、加载数据）也不掉帧。
+// 中途再按下、或者目标变了，就按公式算出此刻的位置和速度，从那儿接着来。
+const SPRING_W = reduceMotion ? 40 : (2 * Math.PI) / 0.4;
+function springAt(s, t) {
+  const a = s.from - s.to, b = s.v + SPRING_W * a, e = Math.exp(-SPRING_W * t);
+  const x = s.to + (a + b * t) * e;
+  return { x: Math.min(s.hi, Math.max(s.lo, x)), v: (b - SPRING_W * (a + b * t)) * e };
+}
+function navStop() { // 停在此刻的位置（按下去、换目标时）
+  const s = nav.spring;
+  if (!s) return 0;
+  const { x, v } = springAt(s, (performance.now() - s.t0) / 1000);
+  nav.spring = null;
+  cancelAnimationFrame(nav.raf);
+  nav.raf = 0;
+  nav.x = x;
+  navApply(); // 先把此刻的位置写进内联样式，再撤掉动画，中间不会闪
+  for (const a of nav.anims) a.cancel();
+  nav.anims = [];
+  return v;
+}
+function navAnimate(v0 = 0) {
+  v0 += navStop();
+  const from = nav.x, to = nav.target;
+  const s = { from, to, v: v0, lo: Math.min(from, to), hi: Math.max(from, to), t0: performance.now() };
+  let T = 0; // 什么时候算落定：离终点不到半个像素、也几乎不动了
+  while (T < 1.2) { T += 1 / 120; const p = springAt(s, T); if (Math.abs(p.x - to) < 0.5 && Math.abs(p.v) < 30) break; }
+  nav.spring = s;
+  if (!isWide()) {
+    const frames = new Map();
+    for (let i = 0, n = Math.ceil(T * 60); i <= n; i++) // 每 1/60 秒一个关键帧，中间合成器自己插值（120Hz 也顺）
+      for (const [el, css] of navStyles(springAt(s, (T * i) / n).x)) {
+        if (!frames.has(el)) frames.set(el, []);
+        frames.get(el).push(Object.fromEntries(Object.entries(css).map(([k, val]) => [k, val || (k === "opacity" ? "0" : "none")])));
+      }
+    navEls.backdrop.style.display = Math.max(from, to) > 0 ? "block" : "";
+    nav.anims = [...frames].filter(([, f]) => f.some((k, i) => i && JSON.stringify(k) !== JSON.stringify(f[0])))
+      .map(([el, f]) => el.animate(f, { duration: T * 1000, easing: "linear", fill: "forwards" }));
+  }
+  const step = (now) => {
+    if (nav.spring !== s) return;
+    const t = (now - s.t0) / 1000;
+    if (t >= T) return navSettle(s);
+    nav.x = springAt(s, t).x;
+    navSide(nav.x); // 图层交给动画，这里只管雾和土星
+    nav.raf = requestAnimationFrame(step);
+  };
+  nav.raf = requestAnimationFrame(step);
+}
+function navSettle(s) {
+  nav.spring = null;
+  nav.raf = 0;
+  nav.x = s.to;
+  navApply();
+  for (const a of nav.anims) a.cancel();
+  nav.anims = [];
+  if (nav.x >= 0) saturnHide(); // 回到首页或抽屉：土星停下不画
+  for (const fn of nav.settled.splice(0)) fn();
+}
+// 等这次滑动落定再做（拉数据、重绘列表）：动画中途插进来的活会让它顿一下
+function afterNav(fn) {
+  if (nav.spring || nav.drag) nav.settled.push(fn);
+  else fn();
+}
+function navGo(v = 0) {
+  if (nav.drag) return;
+  nav.target = navTarget();
+  if (nav.spring ? nav.spring.to !== nav.target : nav.target !== nav.x) navAnimate(v);
+}
+new MutationObserver(() => { navGo(); if (!nav.spring && !nav.drag) navApply(); })
+  .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+addEventListener("resize", () => { navStop(); drawerWidth = 0; nav.x = nav.target = navTarget(); navApply(); });
+
+function dragStart(from, x, y, axis = null, pointerId = null) {
+  navStop(); // 动画中按下：停在手指底下，接着跟手
+  nav.edgeBackAt = 0;
+  nav.drag = { pointerId, from, x0: x, y0: y, base: nav.x, axis, vx: 0, lx: x, lt: performance.now() };
+}
+function dragMove(x, y) {
+  const d = nav.drag;
+  if (!d) return;
+  const dx = x - d.x0, dy = y - d.y0;
+  if (!d.axis) {
+    if (Math.hypot(dx, dy) < 10) return;
+    d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    if (d.axis === "y") { nav.drag = null; navGo(); return; } // 竖着的留给页面
+  }
+  const now = performance.now();
+  d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
+  d.lx = x; d.lt = now;
+  const lo = d.from === "drawer" || (d.from === "page" && !SATURN_FROM(currentPage)) ? 0 : -innerWidth;
+  const hi = d.from === "saturn" || isWide() ? 0 : drawerW();
+  nav.x = Math.min(hi, Math.max(lo, d.base + dx));
+  if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
+  navApply();
+}
+function dragEnd() {
+  const d = nav.drag;
+  nav.drag = null;
+  if (!d || d.axis !== "x") { navGo(); return; } // 只是点了一下（没拖）：滑到一半被按停的动画接着走完
+  window.TapControl?.claim(d.pointerId);
+  learnedSwipe();
+  nav.rightAt = nav.edgeBackAt = 0;
+  const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
+  let dest;
+  if (nav.x < 0) dest = v < -0.5 ? "saturn" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "saturn" : "home";
+  else dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
+  if (isWide() && dest === "drawer") dest = "home";
+  const b = document.body.classList;
+  b.toggle("saturn-open", dest === "saturn");
+  b.toggle("drawer-open", dest === "drawer");
+  $("#saturn-layer").setAttribute("aria-hidden", String(dest !== "saturn"));
+  navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
+}
+$("#home").addEventListener("pointerdown", (e) => {
+  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet")) return;
+  if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
+});
+for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.isPrimary && e.button === 0 && (nav.x > 0 || document.body.classList.contains("drawer-open")) && !isWide())
+      dragStart("drawer", e.clientX, e.clientY, null, e.pointerId);
+  });
+}
+addEventListener("pointermove", e => { if (nav.drag?.pointerId === e.pointerId) dragMove(e.clientX,e.clientY); });
+addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId) dragEnd(); });
+addEventListener("pointercancel", e => {
+  if (nav.drag?.pointerId !== e.pointerId) return;
+  if (nav.drag.from === "home" && nav.drag.axis === "x" && nav.x > 0) nav.edgeBackAt = performance.now();
+  nav.drag = null; navGo(); // 交给系统竖向滚动后，暂停的动画也要继续。
+});
+
+function learnedSwipe() {
+  $("#swipe-hint").classList.remove("show");
+  try { localStorage.setItem("swipeLearned", "1"); } catch {}
+}
+// 头几次打开时，两边淡淡地提示一下能划
+try {
+  if (!localStorage.getItem("swipeLearned")) {
+    setTimeout(() => $("#swipe-hint").classList.add("show"), 1500);
+    setTimeout(() => $("#swipe-hint").classList.remove("show"), 7000);
+  }
+} catch {}
+
+// 土星放在 iframe 里（three.js），第一次往那边划才加载；看不见时让它停下不画
+let saturnFrame = null, saturnShown = false;
+function saturnTell(msg) { saturnFrame?.contentWindow?.postMessage(msg, location.origin); }
+function saturnShowMsg() {
+  const cs = getComputedStyle(document.documentElement);
+  return { type: "saturn:show", sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
+}
+function saturnMount() {
+  if (saturnFrame) return;
+  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261020-cachefix", title: "GAP 库：土星" });
+  $("#saturn-layer").append(saturnFrame);
+}
+function saturnShow() {
+  if (saturnShown) return;
+  saturnShown = true;
+  if (!saturnFrame) saturnMount();
+  else saturnTell(saturnShowMsg());
+}
+// 打开 App 稍等一会儿、手机闲下来时，先把土星（three.js）在后台装好：第一次划过去不用现场加载，不会顿
+setTimeout(() => (window.requestIdleCallback || ((f) => setTimeout(f, 0)))(saturnMount, { timeout: 4000 }), 2500);
+function saturnHide() {
+  if (!saturnShown) return;
+  saturnShown = false;
+  saturnTell({ type: "saturn:hide" });
+}
+function openSaturn() {
+  learnedSwipe();
+  saturnShow();
+  document.body.classList.add("saturn-open");
+  $("#saturn-layer").setAttribute("aria-hidden", "false");
+}
+function closeSaturn() {
+  document.body.classList.remove("saturn-open");
+  $("#saturn-layer").setAttribute("aria-hidden", "true");
+}
+// 安卓的系统返回（以及左右边缘往里划）：最上面那一层先收，一层层退回上一个界面；
+// 已经在首页、什么都没开着，返回 false，App 退到后台（不关掉）
+window.irisBack = () => {
+  if (window.MessageActions?.close()) return true;
+  const b = document.body.classList;
+  const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
+  if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
+  if (closeLightbox()) return true;
+  if (closeSheet()) return true;
+  // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
+  if ((nav.drag?.from === "home" && nav.drag.axis === "x" && nav.x > 0)
+      || (nav.edgeBackAt && performance.now() - nav.edgeBackAt < 800)) {
+    nav.drag = null;
+    nav.rightAt = nav.edgeBackAt = 0;
+    b.remove("saturn-open");
+    b.add("drawer-open");
+    navGo();
+    return true;
+  }
+  if (b.contains("drawer-open")) { // 功能栏开着：在首页就收起；在功能栏的页面上就回 Iris（不然收起又拉出，来回打转）
+    b.remove("drawer-open");
+    if (currentPage !== "home" && !isWide()) showPage("home");
+    return true;
+  }
+  if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
+  if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
+  if (document.body.classList.contains("composing")) { closeComposer(); return true; }
+  if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
+  if (pageBack()) return true;
+  // 功能栏里的页面（同一级）：返回是拉出功能栏，从那里选去哪（大多数抽屉式 App 都这样）
+  if (DRAWER_PAGES.has(currentPage) && !isWide()) { b.add("drawer-open"); return true; }
+  if (currentPage !== "home") { showPage(navStack.pop() || "home", { back: true }); return true; }
+  // 首页什么都没开着：第一下只提示，两秒内再按一下才退到后台（防误触）
+  if (performance.now() - (state.backAt || 0) < 2000) return false;
+  state.backAt = performance.now();
+  toast("再按一次返回键退出", 2000);
+  return true;
+};
+const DRAWER_PAGES = new Set(["gaps", "materials", "settings", "history", "chat"]);
+// 往左拖进土星：首页和各个页面都可以，设置页不行
+const SATURN_FROM = (page) => page !== "settings";
+
+// 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
+$("#main").addEventListener("pointerdown", (e) => {
+  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
+  if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
+});
+
+// 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
+
+// ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
+const drawerHist = { open: false, shown: 6, days: [], visible: false, rendered: null, motion: null };
+const drawerHistList = h("div", { class: "dh-list" });
+$("#drawer-history").append(drawerHistList);
+try { drawerHist.open = localStorage.getItem("drawerHistory") === "1"; } catch {}
+async function loadDrawerHistory() {
+  if (!drawerHist.open) return;
+  const days = await api("/api/days").catch(() => null);
+  if (days) drawerHist.days = days;
+  renderDrawerHistory();
+}
+function renderDrawerHistory() {
+  const box = $("#drawer-history");
+  if (window.TapControl?.deferRender(box,renderDrawerHistory)) return;
+  const open = drawerHist.open, toggled = open !== drawerHist.visible;
+  $("#nav-history").setAttribute("aria-expanded", String(open));
+  $("#nav-history").classList.toggle("open", open);
+  box.setAttribute("aria-hidden", String(!open));
+  if (!open && !toggled) return;
+  const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
+  const days = drawerHist.days.slice(0, drawerHist.shown);
+  const key = JSON.stringify([days.map(d=>[d.conversation_id,d.day,d.title,d.topic]),drawerHist.days.length,viewing,state.day]);
+  // 相同数据的后台刷新不重建命中节点，也不让正在展开的条目从头播放。
+  if (open && !toggled && key === drawerHist.rendered) return;
+  const height = box.hidden ? 0 : box.getBoundingClientRect().height;
+  const starts = new Map(box.hidden ? [] : [...drawerHistList.children].map(el=>{
+    const style=getComputedStyle(el);
+    return [el.dataset.historyKey,{opacity:style.opacity,transform:style.transform}];
+  }));
+  box.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  drawerHist.motion = null;
+  if (open && key !== drawerHist.rendered) {
+    const rows = days.map((d) => h("button", {
+      type: "button", "data-history-key": `day:${d.conversation_id}`, class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
+      onclick: () => {
+        drawerHist.viewing = d.conversation_id;
+        document.body.classList.remove("drawer-open");
+        openDay(d.conversation_id);
+      },
+    }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
+    drawerHistList.replaceChildren(...[...rows,
+      !drawerHist.days.length && h("div", { class: "dh-empty", "data-history-key": "empty" }, "还没有对话"),
+      drawerHist.days.length > 0 && h("div", { class: "dh-actions", "data-history-key": "actions" },
+        drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
+          onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+        h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
+    ].filter(Boolean));
+    drawerHist.rendered = key;
+  }
+  drawerHist.visible = open;
+  box.hidden = false;
+  for (const button of drawerHistList.querySelectorAll('button')) button.tabIndex = open ? 0 : -1;
+  if (!open && box.contains(document.activeElement)) $("#nav-history").focus({preventScroll:true});
+  if (reduceMotion || (!isWide() && nav.x <= 0)) {
+    box.style.height = "";box.hidden = !open;return;
+  }
+  animateDrawerHistory(height, starts);
+}
+function animateDrawerHistory(height, starts) {
+  const box = $("#drawer-history"), open = drawerHist.open;
+  const target = open ? drawerHistList.getBoundingClientRect().height : 0;
+  box.style.height = `${target}px`;
+  const motion = box.animate([{height:`${height}px`},{height:`${target}px`}],
+    {duration:open ? 520 : 320,easing:open ? "cubic-bezier(.22,1,.36,1)" : "cubic-bezier(.4,0,.2,1)",fill:"both"});
+  drawerHist.motion = motion;
+  let entering = 0;
+  const rows = [...drawerHistList.children];
+  rows.forEach((el,i)=>{
+    const start = starts.get(el.dataset.historyKey) || {opacity:0,transform:"translateY(-7px)"};
+    if (open && +start.opacity >= .999) return;
+    const delay = open ? (+start.opacity>0 ? 0 : Math.min(entering++*35,175)) : Math.min((rows.length-1-i)*18,100);
+    const a = el.animate([start,{opacity:open ? 1 : 0,transform:open ? "translateY(0)" : "translateY(-5px)"}],
+      {duration:open ? 300 : 160,delay,easing:"cubic-bezier(.22,1,.36,1)",fill:"both"});
+    if (open) a.onfinish=()=>a.cancel();
+  });
+  motion.onfinish=()=>{
+    if (drawerHist.motion !== motion) return;
+    drawerHist.motion = null;
+    box.hidden = !drawerHist.open;
+    box.style.height = "";
+    motion.cancel();
+    if (box.hidden) box.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  };
+}
+$(".drawer-nav").addEventListener("pointerdown",e=>{
+  if (!e.isPrimary || e.button !== 0 || !drawerHist.open || !drawerHist.motion) return;
+  // 开始使用列表时先交还完整的滚动范围，避免浏览器把尚未铺开的列表判成不可滚动。
+  // 标题在列表上方，连续点标题仍从当前高度反向；条目的淡入继续自然完成。
+  if (e.clientY >= $("#drawer-history").getBoundingClientRect().top) drawerHist.motion.finish();
+},true);
+function toggleDrawerHistory(open = !drawerHist.open) {
+  drawerHist.open = open;
+  try { localStorage.setItem("drawerHistory", open ? "1" : ""); } catch {}
+  if (open) { drawerHist.shown = 6; loadDrawerHistory(); }
+  renderDrawerHistory();
+}
+$("#nav-history").addEventListener("click", () => toggleDrawerHistory());
+// 每次拉出功能栏：列表刷新一下（今天的主题、新的一天）
+// 只在“刚拉开”那一下刷新，并且等滑动落定：动画中途拉数据、重绘会顿一下
+let drawerWasOpen = false;
+new MutationObserver(() => {
+  const open = document.body.classList.contains("drawer-open");
+  if (open && !drawerWasOpen) afterNav(loadDrawerHistory);
+  drawerWasOpen = open;
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+renderDrawerHistory();
+
+// 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
+function pageBack() {
+  const sub = subLevel();
+  if (sub) { sub.back(); return true; }
+  return false;
+}
+addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
+  const m = e.data;
+  if (m.type === "saturn:ready" && saturnShown) saturnTell(saturnShowMsg());
+  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
+  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
+  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
+  else if (m.type === "saturn:interact") openSaturn();
+  else if (m.type === "saturn:close") closeSaturn();
+  else if (m.type === "saturn:haptic") haptic(m.kind);
+  else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
+    closeSaturn();
+    if (currentPage !== "home") showPage("home");
+    recallAsk({ gap_id: m.gapId });
+  }
+});
+addEventListener("keydown", (e) => {
+  if (currentPage !== "home" || e.target.closest("input, textarea")) return;
+  const b = document.body.classList;
+  if (e.key === "ArrowRight") b.contains("drawer-open") ? b.remove("drawer-open") : openSaturn();
+  else if (e.key === "ArrowLeft") b.contains("saturn-open") ? closeSaturn() : !isWide() && b.add("drawer-open");
+  else if (e.key === "Escape") closeSaturn();
+});
+
+// ---------- 首页的对话流 ----------
+// 今天的对话从下往上排，越往上越淡，往上滑能看今天更早的。闲聊是字幕；
+// 回答了学习点（带 [GAP:…]）、截图提问、精听放原声的，这一轮的回答是卡片
+const STREAM_TURNS = 60; // 首页最多留多少轮（更早的去抽屉“历史”看）
+function newTurn() {
+  const box = $("#vs-captions");
+  for (const id of ["vs-you", "vs-card", "gap-chips", "vs-ai"]) box.querySelector(`#${id}`)?.removeAttribute("id");
+  box.append(h("div", { class: "vs-turn" },
+    h("div", { id: "vs-you", class: "vs-line you" }),
+    h("div", { id: "vs-card", class: "vs-reply" },
+      h("div", { id: "gap-chips", class: "gap-chips" }),
+      h("div", { id: "vs-ai", class: "vs-line ai" }))));
+  while (box.children.length > STREAM_TURNS) box.firstElementChild.remove();
+  Iris.recall([]); // 开始聊了：漂着的旧 GAP 收起来，免得和对话叠在一起
+  state.turnGap = false;
+  state.lastReply = "";
+  state.lastMarkers = [];
+  box.scrollTop = box.scrollHeight;
+}
+function caption(who, ...nodes) {
+  const box = $("#vs-captions");
+  if (!$("#vs-ai")) newTurn();
+  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; // 往上翻着看的时候不拽回来
+  $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== ""));
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function captionAi(reply, markers = [], { pending = state.sending, target = null } = {}) {
+  if (!target || target === $("#vs-ai")) {
+    state.lastReply = reply;
+    state.lastMarkers = markers;
+  }
+  const display = replyDisplayText(reply, markers);
+  const card = !!display && ((target ? target.closest('.vs-turn')?.querySelector('.vs-thumb') : state.cardTurn || state.turnGap)
+    || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip" || mk.kind === "play"));
+  (target ? target.closest('.vs-reply') : $("#vs-card"))?.classList.toggle("card", card);
+  const nodes = [...(display ? [h("div", { class: "md" }, ...renderReply(display))]
+    : pending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : []),
+    ...(card ? [clipRow(markers)] : [])];
+  if (target) target.replaceChildren(...nodes);
+  else caption("ai", ...nodes);
+  const line = target || $("#vs-ai");
+  if (line) line.dataset.raw = reply || "";
+}
+// 完成事件总是更新它自己的气泡；打断只停止播放，不能让保存好的回复永远转圈。
+function finishCaptionTurn(turn, assistant, user = null) {
+  if (!turn?.isConnected) return;
+  if (user) {
+    const line = turn.querySelector('.vs-line.you');
+    const urls = user.image_urls?.length ? user.image_urls : user.image_url ? [user.image_url] : [];
+    if (line) {
+      line.replaceChildren(...[
+        urls.length ? h('div', {class:'vs-thumbs'}, ...urls.map(src=>h('img',{class:'vs-thumb',src,alt:'截图'}))) : null,
+        user.text ? h('span', {}, ...renderCorrected(user.text, user.correction)) : null,
+      ].filter(Boolean));
+      line.dataset.raw = user.text || '';
+    }
+    bindCaptionMessage(turn, user);
+  }
+  bindCaptionMessage(turn, assistant);
+  const line = turn.querySelector('.vs-line.ai');
+  if (line) captionAi(assistant.text, assistant.markers || [], {pending:false, target:line});
+}
+const youRaw = (text) => { if ($("#vs-you")) $("#vs-you").dataset.raw = text || ""; };
+// 这一轮没回上来：Iris 那边的气泡里放“重试”，点了把这一轮撤掉、原样再发一次（不用再说一遍）
+function failTurn(err, retry, ai = $("#vs-ai")) {
+  if (!ai) return;
+  const turn = ai.closest(".vs-turn");
+  ai.closest(".vs-reply")?.classList.add("failed");
+  ai.replaceChildren(h("button", { type: "button", class: "vs-retry", onclick: () => {
+    if (state.sending) return toast("等 Iris 回答完再试");
+    haptic("tick");
+    turn.remove();
+    retry();
+  } }, h("span", {}, err instanceof TypeError ? "网络断了，没发出去" : "Iris 这次没回上来"), h("b", {}, "重试")));
+  ai.dataset.raw = "";
+}
+// 第一次用（一句话都还没聊过）：Iris 先自我介绍一下怎么用。只显示，不存；聊过一次就不再出现
+async function firstRunIntro() {
+  if ($("#vs-captions .vs-turn") || PREVIEW_NEW_DAY) return;
+  const days = await api("/api/days").catch(() => null);
+  if (!days || days.length || $("#vs-captions .vs-turn")) return;
+  newTurn();
+  $("#vs-captions .vs-turn:last-child")?.classList.add("intro");
+  captionAi(["嗨，我是 Iris，陪你练英语的。",
+    "点右下角的按钮就能和我通话，中文英文夹着说都行；遇到不会说的，也可以打字、或者截图问我。",
+    "你卡住的地方我会随手记下，每晚整理好放进 GAP 库——往左划就能看到。"].join("\n\n"));
+}
+// 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
+// 今天还没聊过、刚离开没多久，服务器就不打招呼
+async function welcomeBack() {
+  if (state.awake || state.sending || PREVIEW_NEW_DAY) return;
+  const res = await api("/api/today/welcome", { method: "POST" }).catch(() => null);
+  if (!res?.message || state.awake || state.sending) return;
+  newTurn();
+  captionAi(res.message.text);
+  bindCaptionMessage($("#vs-ai")?.closest(".vs-turn"), res.message);
+}
+let hiddenAt = 0, build = null;
+api("/api/version").then((v) => (build = v.build)).catch(() => {});
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return void (hiddenAt = Date.now());
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  // A foreground screenshot handoff must survive returning from another app.
+  if (edgeRequest?.preparing) return;
+  const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
+  if (edgePending?.pending) return;
+  // 部署了新版：没在说话、没在打字时直接刷新（刷新后今天的对话照样铺回来）
+  const v = await api("/api/version").catch(() => null);
+  if (v && build && v.build !== build && !hc.refs.length && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
+    return location.reload();
+  if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
+});
+
+// 看大图：对话流和“今天”页里的截图点一下全屏看
+function openLightbox(src) {
+  closeLightbox();
+  const img = h("img", { src, alt: "截图" });
+  const box = h("div", { id: "lightbox", role: "dialog", "aria-label": "查看图片" }, img,
+    h("button", { id: "lightbox-close", type: "button", "aria-label": "关闭", onclick: closeLightbox }, "✕"));
+  box.addEventListener("click", (e) => {
+    if (e.target === img) box.classList.toggle("full"); // 适合屏幕 ↔ 放大拖着看
+    else closeLightbox();
+  });
+  document.body.append(box);
+}
+function closeLightbox() {
+  const box = $("#lightbox");
+  if (!box) return false;
+  box.remove();
+  return true;
+}
+document.addEventListener("click", (e) => {
+  const img = e.target.closest(".vs-thumb, .msg > img");
+  if (!img) return;
+  e.stopPropagation();
+  openLightbox(img.src);
+}, true);
+
+// 打开 app：把今天的对话铺回首页
+function renderStream(messages) {
+  $("#vs-captions").replaceChildren();
+  let hasAi = true;
+  for (const m of messages.filter((x) => x.role === "user" || x.role === "assistant").slice(-STREAM_TURNS * 2)) {
+    if (m.role === "user" || hasAi) {
+      newTurn();
+      hasAi = false;
+    }
+    if (m.role === "user") {
+      const urls = m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : [];
+      state.cardTurn = urls.length > 0;
+      caption("you", urls.length ? h("div", { class: "vs-thumbs" }, ...urls.map((u) => h("img", { class: "vs-thumb", src: u, alt: "截图" }))) : null,
+        m.text ? h("span", {}, ...renderCorrected(m.text, m.correction)) : null);
+      youRaw(m.text);
+    } else {
+      (m.markers || []).filter((mk) => mk.kind === "gap").forEach(addGapChip);
+      captionAi(m.text, m.markers || []);
+      hasAi = true;
+    }
+    bindCaptionMessage($("#vs-ai")?.closest(".vs-turn"), m);
+  }
+  state.cardTurn = false;
+  streamToBottom();
+}
+function bindCaptionMessage(turn, message) {
+  const line = turn?.querySelector(message.role === "user" ? ".vs-line.you" : ".vs-line.ai");
+  if (!line || !message.id) return;
+  line.dataset.messageId = message.id;
+  line.dataset.role = message.role;
+}
+// ===== 长按气泡（大厂聊天 App 那样）=====
+// Iris 说的：复制、再听一遍、这句没懂、记下来；自己说的：复制、改一改再发
+const press = { timer: 0, id: null };
+document.addEventListener("pointerdown", (e) => {
+  const bubble = e.target.closest("#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg");
+  if (!bubble || !e.isPrimary || e.button !== 0 || e.target.closest("button, a, audio")) return;
+  const line = bubble.matches(".vs-reply") ? bubble.querySelector(".vs-line.ai") : bubble;
+  if (!line || (!line.dataset.raw && !line.dataset.messageId)) return;
+  clearTimeout(press.timer);
+  Object.assign(press, { id: e.pointerId, x: e.clientX, y: e.clientY });
+  press.bubble = bubble;
+  press.timer = setTimeout(() => {
+    press.id = null;
+    window.TapControl?.claim(e.pointerId);
+    if (nav.drag?.pointerId === e.pointerId) nav.drag = null; // 这一下是长按，不是拖功能栏
+    haptic("tick");
+    bubbleMenu(line.dataset.role === "user" || line.classList.contains("you") ? "you" : "ai", line.dataset.raw || "", bubble, line);
+  }, 450);
+});
+const endPress = (e) => {
+  if (press.id !== e.pointerId) return;
+  if (e.type === "pointermove" && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) return;
+  clearTimeout(press.timer);
+  press.id = null;
+};
+for (const t of ["pointermove", "pointerup", "pointercancel"]) addEventListener(t, endPress);
+document.addEventListener("contextmenu", (e) => { if (e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
+document.addEventListener("selectstart", (e) => {
+  const target = e.target instanceof Element ? e.target : e.target.parentElement;
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+  if (target?.closest('#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg, .message-menu'))
+    e.preventDefault();
+}, true);
+
+function bubbleMenu(who, raw, anchor, line) {
+  const text = who === "ai" ? stripMarkdown(splitExtra(raw)[0]).trim() : raw.trim();
+  const quote = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+  const ask = (msg) => { if (state.sending) return toast("等 Iris 回答完再问"); sendText(msg); };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败，请重试"); }
+  };
+  const actions = text ? [{ label: "复制", run: copy }, ...(who === "ai" ? [
+      { label: "再听一遍", run: () => readAloud(raw) },
+      { label: "这句没懂", run: () => ask(`刚才这句我没太懂：“${quote}”，能换个简单点的说法吗？`) },
+      { label: "记下来", hint: "发送请求，让 Iris 提炼这句里的学习点", run: () => ask(`把这句里值得学的表达记下来：“${quote}”`) },
+    ] : [
+      { label: "改一改再发", run: () => {
+        openComposer();
+        $("#hc-input").value = text;
+        autoGrow();
+      } },
+    ])] : [];
+  if (line.dataset.messageId) actions.push({ label: "移入垃圾箱", danger: true, disabled: state.sending,
+    hint: state.sending ? "回复结束后可移入垃圾箱" : "只移入这一条，七天内可恢复", run: () => trashMessage(+line.dataset.messageId) });
+  window.MessageActions.open(anchor, actions);
+}
+
+async function trashMessage(id) {
+  try {
+    await api(`/api/messages/${id}/trash`, { method: "POST" });
+    for (const line of document.querySelectorAll(`[data-message-id="${id}"]`)) {
+      const turn = line.closest('.vs-turn');
+      (line.matches('.vs-line.ai') ? line.closest('.vs-reply') : line).remove();
+      if (turn && !turn.querySelector('[data-message-id]') && !turn.textContent.trim()) turn.remove();
+    }
+    toast("已移入垃圾箱，七天内可在设置中恢复");
+    loadDrawerHistory();
+  } catch (err) { toast(err.message, 4000); }
+}
+
+// 铺完、字体加载完、输入框开合时，停在最新那一轮
+function streamToBottom() {
+  const box = $("#vs-captions");
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => (box.scrollTop = box.scrollHeight));
+  setTimeout(() => (box.scrollTop = box.scrollHeight), 400);
+}
+// 输入框、输入法弹出时对话流变矮：仍然停在最新那一轮
+new ResizeObserver(() => streamToBottom()).observe($("#vs-captions"));
+// 首页上你这一问：截图缩略图 + 文字
+function captionYou(text, files = []) {
+  newTurn();
+  state.cardTurn = files.length > 0;
+  caption("you", thumbsOf(files), text ? h("span", {}, text) : null);
+  youRaw(text);
+}
+const thumbsOf = (files) => (files.length
+  ? h("div", { class: "vs-thumbs" }, ...files.map((f) => h("img", { class: "vs-thumb", src: URL.createObjectURL(f), alt: "截图" })))
+  : null);
+
+
+// Iris 回复里的暗号：[确认结束?]（你说先这样、晚安）说完话就睡；[复习:编号] 浮出卡片；[播放:编号] 播放原音
+function handleMarker(ev, turn) {
+  if (turn <= speech.muted) return;
+  if (ev.kind === "confirm_end") playbackIdle().then(() => turn === speech.turn && turn > speech.muted && sleepIris());
+  else if (ev.kind === "play") playGapAudio(ev.gap_id, turn);
+  // 精听：放资料原声的一段（说完话再放）；[继续] 从停下的地方接着放
+  else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
+  else if (ev.kind === "resume") enqueueSpeech({ resume: true }, turn);
+  else if (ev.kind === "close_listen") enqueueSpeech({ closeListen: true }, turn); // 听完了：回顾完收起进度条
+  else if (ev.kind === "listen_mini") Listen.collapse(); // 先不听了：缩成一条
+  else if (ev.kind === "listen_open") Listen.reopen(ev.material_id); // 接着听 / 打开以前听过的
+  else if (ev.kind === "gap") addGapChip(ev);
+}
+
+// Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
+function gapChip(mk) {
+  return h("button", { class: "gap-chip", type: "button", title: "打开这条 GAP", onclick: () => openGapChip(mk) },
+    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text), h("span", { class: "gc-saved" }, "✓ 已记"));
+}
+function addGapChip(mk) {
+  if (!$("#gap-chips")) newTurn();
+  const box = $("#gap-chips");
+  if (!state.turnGap) {
+    state.turnGap = true;
+    if (state.lastReply) captionAi(state.lastReply, state.lastMarkers);
+  }
+  if ([...box.children].some((c) => c.dataset.key === mk.category + mk.text)) return;
+  const chip = gapChip(mk);
+  chip.dataset.key = mk.category + mk.text;
+  box.append(chip);
+}
+function gapChipRow(markers) {
+  const gaps = (markers || []).filter((mk) => mk.kind === "gap");
+  return gaps.length ? h("div", { class: "gap-chips" }, ...gaps.map(gapChip)) : "";
+}
+// 点标签：GAP 库里已经有就打开；还没有就说今晚整理进去
+async function openGapChip(mk) {
+  const key = mk.text.toLowerCase();
+  const gaps = await api(`/api/gaps?category=${encodeURIComponent(mk.category)}`).catch(() => []);
+  const hit = gaps.find((g) => g.unit.toLowerCase() === key) || gaps.find((g) => g.unit.toLowerCase().includes(key));
+  if (hit) return openGapDetail(hit.unit);
+  toast(`已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
+}
+
+async function playGapAudio(id, turn) {
+  const card = await api(`/api/gaps/${id}/card`).catch(() => null);
+  if (card?.audio_url) enqueueSpeech({ url: card.audio_url }, turn);
+}
+
+function openGapDetail(unit) {
+  $("#gap-search").value = "";
+  gapState.category = "";
+  gapState.pending = { unit };
+  showPage("gaps");
+}
+
+// ---------- 语音对话：免按键模式 ----------
+
+// 麦克风一直开着，按音量判断：开口 → 录，停顿约 1 秒 → 自动发送；AI 说话时开口会打断它
+const SILENCE_MS = 1000;
+const hf = { on: false, state: "off", floor: 0.01, preroll: [], chunks: [], voicedMs: 0, quietMs: 0, captureMs: 0, loud: 0 };
+// 免按键的状态显示在全屏语音界面中间（voiceVisual）；麦克风按钮在开着时显示 ■，点一下结束
+function hfUpdateButton() {
+  voiceVisual();
+}
+
+function hfSetState(s) {
+  if (!hf.on) return;
+  hf.state = s;
+  hfUpdateButton();
+}
+
+function hfListen() {
+  hf.preroll = [];
+  hf.chunks = [];
+  hf.loud = hf.voicedMs = hf.quietMs = hf.captureMs = 0;
+  hfSetState("listening");
+}
+
+async function hfStart() {
+  const intent = voiceIntent;
+  hf.error='';hf.connecting=true;liveCompat=false;voiceVisual();
+  unlockAudio();
+  stopPlayback();
+  try {
+    await openLiveVoice(intent);
+    if(intent!==voiceIntent||hf.error){liveVoice?.close();hf.connecting=false;return;}
+  } catch(err){hf.connecting=false;liveVoiceError(err.message||'语音连接失败');return;}
+  if (nativeMic) {
+    try {
+      const info = await nativeMic.start();
+      if (!info || intent !== voiceIntent) { liveVoice?.close(); hf.connecting=false; return; }
+      hf.rate = info.rate;
+    } catch (err) { liveVoice?.close();hf.connecting=false;if (intent === voiceIntent) liveVoiceError(err.message || "麦克风没能开启"); return; }
+  } else {
+    if (!(await startRecording(hfFrame))) {liveVoice?.close();hf.connecting=false;return;}
+    if (intent !== voiceIntent) { liveVoice?.close(); hf.connecting=false; stopRecording(false); return; }
+    hf.rate = recorder.ctx.sampleRate;
+  }
+  hf.on = true;
+  hf.connecting=false;hf.lastFrameAt=Date.now();
+  hf.floor = 0.01;
+  hfListen();
+  if (!nativeMic) keepAliveInApp(true);
+  askForOverlay();
+}
+
+function hfStop(reason='通话已结束') {
+  liveVoice?.close();hf.connecting=false;
+  if(liveBusyTurn!==null){liveBusyTurn=null;setVoiceBusy(false);}
+  for(const item of liveTurns.values()) {
+    if(item.done)continue;
+    item.done=true;
+    if(!item.user){item.userEl.remove();item.aiEl.remove();item.homeTurn?.remove();}
+    else {
+      item.aiEl.replaceChildren(h('span',{class:'muted'},reason));
+      const line=item.homeTurn?.querySelector('.vs-line.ai');
+      if(line)captionAi(reason,[],{pending:false,target:line});
+    }
+  }
+  hf.on = false;
+  hf.muted = false;
+  hf.state = "off";
+  if (nativeMic) nativeMic.stop().catch(() => {});
+  else stopRecording(false);
+  stopPlayback();
+  hfUpdateButton();
+  if (!nativeMic) keepAliveInApp(false);
+}
+
+const liveTurns = new Map();
+let liveBusyTurn = null;
+let liveCompat = false;
+let liveConv = null;
+let liveAudioTracker = null, liveAudioSequence = 0, liveAudioEnabled = false;
+const liveAudioOffsets = new Map();
+setInterval(()=>liveAudioTracker?.poll(),150);
+const liveVoice = window.LiveVoice?.create({event: liveVoiceEvent, error: liveVoiceError});
+const tutorPlayer = window.TutorPlayer?.create({
+  stop(){stopPlayback();++speech.turn;},
+  enqueue(item){enqueueSpeech(item,speech.turn);},
+  ack(event){liveVoice.acknowledge(event);},
+  wait(){pcm.streaming=false;setVoiceBusy(false);hfListen();},
+  progress(cmd,ms){if(cmd.sentence_id){
+    const end=(cmd.start_ms||0)+(cmd.duration_ms||0);
+    liveVoice.playback({sentence_id:cmd.sentence_id,
+      offset_ms:end?Math.min(ms,end):ms,sequence:++liveAudioSequence,ended:!!end&&ms>=end});}}
+});
+
+function liveVoiceError(message) {
+  hfStop(message);
+  hf.connecting=false;hf.error=message;setVoiceBusy(false);
+  for(const item of liveTurns.values()) {
+    if(item.done)continue;
+    if(!item.user) { item.userEl.remove();item.homeTurn?.remove();item.aiEl.remove(); }
+    else {
+      item.aiEl.replaceChildren(h("span",{class:"muted"},message));
+      const line=item.homeTurn?.querySelector('.vs-line.ai');
+      if(line)captionAi(message,[],{pending:false,target:line});
+    }
+    item.done=true;
+  }
+  voiceVisual();toast(message,5000);
+}
+
+async function openLiveVoice(intent) {
+  if(!state.status.realtime||!liveVoice||hc.refs.length||liveCompat)return false;
+  const convId=await ensureConversation();
+  if(intent!==voiceIntent)return false;
+  liveConv=convId;
+  const url=new URL(`/api/conversations/${convId}/voice/live`,location.href);
+  url.protocol=location.protocol==='https:'?'wss:':'ws:';
+  if(state.status.account_id)url.searchParams.set('account',state.status.account_id);
+  let deviceId;
+  try { deviceId=localStorage.getItem('tutorDeviceId'); if(!deviceId){deviceId=crypto.randomUUID();localStorage.setItem('tutorDeviceId',deviceId);} }
+  catch { deviceId=crypto.randomUUID(); }
+  liveAudioSequence=0;
+  return await liveVoice.start(url.href,{pos:Listen.pos(),listen:Listen.state(),device_id:deviceId});
+}
+
+function liveVoiceEvent(ev) {
+  if(ev.type==='compatibility'){liveCompat=true;return;}
+  if(ev.type==='ready'){liveAudioEnabled=!!ev.audio_control;return;}
+  if(liveConv!==state.convId||!state.awake)return;
+  if(ev.type==='tutor_recovery'){
+    appendMessage({role:'assistant',text:ev.detail});toast(ev.detail,6000);return;
+  }
+  if(ev.type==='tutor_step'){
+    const owner=liveTurns.get(ev.turn);
+    if(owner && (owner.turn===speech.turn || owner.planActive)){
+      tutorPlayer?.receive(ev);owner.planActive=true;owner.turn=speech.turn;
+    }
+    return;
+  }
+  if(ev.type==='tutor_state'){
+    const owner=liveTurns.get(ev.turn);
+    if(!owner||!owner.planActive||owner.turn!==speech.turn)return;
+    owner.planActive=false;
+    if(ev.status==='failed')toast(ev.detail||'这次播放没有完成，请重试',4000);
+    if(ev.status==='completed'||ev.status==='failed'){setVoiceBusy(false);hfListen();}
+    return;
+  }
+  if(ev.type==='speech_start') {
+    for(const owner of liveTurns.values())owner.planActive=false;
+    liveAudioTracker?.stop();liveAudioTracker=null;liveAudioOffsets.clear();
+    if(Listen.playing())Listen.pause();
+    liveVoice.context({pos:Listen.pos(),listen:Listen.state()});
+    stopPlayback();
+    const turn=++speech.turn;
+    if(liveAudioEnabled)liveAudioTracker=window.TutorAudio.createTracker(
+      e=>liveVoice.playback({...e,sequence:++liveAudioSequence}),()=>pcm.ctx?.currentTime||0);
+    const userEl=appendMessage({role:'user',text:''});
+    const heard=h('span',{class:'muted'},'正在输入…');userEl.append(heard);
+    const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'等待你说完'));
+    $('#messages').append(aiEl);
+    newTurn();state.cardTurn=false;caption('you',h('span',{class:'muted'},'正在输入…'));captionAi('');
+    const homeTurn=$('#vs-ai')?.closest('.vs-turn');
+    liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:null,done:false});
+    if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
+    liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');scrollToBottom();return;
+  }
+  const item=liveTurns.get(ev.turn);if(!item)return;
+  const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
+  if(ev.type==='speech_stop'){
+    item.heard.textContent='正在识别…';item.aiEl.replaceChildren(h('span',{class:'muted'},'正在处理…'));
+    if(current()){liveBusyTurn=ev.turn;hfSetState('waiting');setVoiceBusy(true);pcm.streaming=state.status.tts==='server';}
+  } else if(ev.type==='transcript'||ev.type==='correction'){
+    item.user=ev.user||item.user;
+    if(item.done&&item.user){const next=buildMessage(item.user);item.userEl.replaceWith(next);item.userEl=next;}
+    else item.heard.replaceChildren(...renderCorrected(ev.text,ev.correction||ev.user?.correction));
+    const line=item.homeTurn?.querySelector('.vs-line.you');
+    if(line){line.replaceChildren(h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction)));line.dataset.raw=ev.text;}
+    if(current()&&ev.type==='transcript')Iris.say(ev.text);
+  } else if(ev.type==='done'){
+    if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
+    item.done=true;item.user=ev.user;
+    const user=buildMessage(ev.user);item.userEl.replaceWith(user);item.userEl=user;
+    item.aiEl.replaceWith(buildMessage(ev.assistant,{spoken:true}));
+    finishCaptionTurn(item.homeTurn,ev.assistant,ev.user);
+    refreshTitleLater(state.convId);
+    if(current()){
+      pcm.streaming=false;setVoiceBusy(false);checkIdle();
+      playbackIdle().then(()=>{if(current()&&hf.on&&hf.state!=='capturing')hfListen();});
+    }
+  } else if(ev.type==='discard'||ev.type==='cancelled'){
+    if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
+    item.done=true;item.aiEl.remove();
+    if(!item.user){item.userEl.remove();item.homeTurn?.remove();}
+    else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi('已打断',[],{pending:false,target:line});}
+    if(current()){pcm.streaming=false;setVoiceBusy(false);checkIdle();hfListen();}
+    if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);
+  } else if(current()){
+    if(ev.type==='sentence'||ev.type==='extra'){
+      item.reply+=(item.reply?'\n':'')+ev.text;
+      item.aiEl.replaceChildren(...renderVoicePending(item.reply));captionAi(item.reply);
+      if(ev.type==='sentence'&&state.status.tts!=='server')enqueueSpeech({text:stripMarkdown(ev.text)},item.turn);
+    }else if(ev.type==='pcm')playPcm(ev.data,ev.rate,item.turn,ev.index);
+    else if(ev.type==='sentence_audio'){
+      if(ev.playback)enqueueSpeech({url:ev.url,rate:ev.rate,progress:ms=>liveVoice.playback({sentence_id:ev.sentence_id,
+        offset_ms:Math.min(ms,ev.duration_ms),sequence:++liveAudioSequence,ended:ms>=ev.duration_ms})},item.turn);
+      else liveAudioTracker?.register(ev.index,ev.sentence_id,ev.duration_ms);
+    }
+    else if(ev.type==='marker')handleMarker(ev,item.turn);
+    else if(ev.type==='audio_fail')toast('这一句语音合成失败，可点显示文字查看',4000);
+  }
+}
+
+function liveFrame(data) {
+  const samples=downsample(data,hf.rate,16000),pcm16=new Int16Array(samples.length);
+  for(let i=0;i<samples.length;i++)pcm16[i]=Math.max(-1,Math.min(1,samples[i]))*32767;
+  liveVoice.frame(pcm16.buffer);
+}
+
+setInterval(()=>{
+  if(hf.on&&!hf.muted&&!hf.focusPaused&&hf.lastFrameAt&&Date.now()-hf.lastFrameAt>8000)
+    liveVoiceError('没有收到麦克风声音');
+},1000);
+
+// ---------- 主题：深色 / 浅色 / 跟随系统 ----------
+
+// Iris 醒来的样子：雾里亮起一盏光（默认），或者雾凝成一团
+const IRIS_STYLES = [["lamp", "雾中的光"], ["ball", "凝成一团"]];
+const irisStyle = () => { try { return localStorage.getItem("irisStyle") || "lamp"; } catch { return "lamp"; } };
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+const themeChoice = () => { try { return localStorage.getItem("theme") || "dark"; } catch { return "dark"; } };
+
+function applyTheme(choice = themeChoice()) {
+  document.documentElement.dataset.theme = choice;
+  const light = choice === "light" || (choice === "system" && systemLight.matches);
+  Iris.setTheme(light); // 意识流也换成对应的一套颜色
+  $('meta[name="theme-color"]').content = light ? "#f6f2ee" : "#0e0c12";
+  irisPlugin()?.barStyle?.({ dark: !light }).catch(() => {}); // App 里状态栏图标跟着换黑白
+  const tt = $("#theme-toggle");
+  tt.classList.toggle("is-light", light);
+  tt.setAttribute("aria-label", light ? "切换到深色" : "切换到浅色");
+}
+// 功能栏左下角的太阳 / 月亮：一下在深浅之间换（以前“跟随系统”的，从眼下看到的那套换到另一套）。整页淡入淡出地换，不是一闪
+$("#theme-toggle").addEventListener("click", () => {
+  haptic("tick");
+  const next = $("#theme-toggle").classList.contains("is-light") ? "dark" : "light";
+  const go = () => setTheme(next);
+  if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(go);
+  else go();
+});
+systemLight.addEventListener("change", () => themeChoice() === "system" && applyTheme());
+
+function setTheme(choice) {
+  try { localStorage.setItem("theme", choice); } catch {}
+  applyTheme(choice);
+}
+
+// App 里：状态栏、底部导航条的高度由原生代码告诉网页，页面按它留白（像 ChatGPT 一样铺满全屏）
+async function applyInsets() {
+  const plugin = irisPlugin();
+  if (!plugin?.insets) return;
+  try {
+    const { top, bottom } = await plugin.insets();
+    document.documentElement.style.setProperty("--sat", `${top}px`);
+    document.documentElement.style.setProperty("--sab", `${bottom}px`);
+  } catch {}
+}
+
+// ---------- 安卓 App：边缘条与后台语音 ----------
+const irisPlugin = () => window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
+let lastBubbleState = null;
+let nativeMic = null;
+let nativeEdgeSupported = false;
+
+function bubbleState(st) {
+  const plugin = irisPlugin();
+  if (!plugin || st === lastBubbleState) return;
+  lastBubbleState = st;
+  plugin.setState({ state: st }).catch(() => {});
+}
+
+async function listenToBubble() {
+  const plugin = irisPlugin();
+  if (!plugin) return;
+  const info = await plugin.appInfo().catch(() => ({}));
+  nativeEdgeSupported = info.edgeAssistant === true;
+  if (nativeEdgeSupported && window.EdgeVoice) {
+    nativeMic = EdgeVoice.create({start: session => plugin.record({session,
+      edgeId:edgeRequest?.intent===voiceIntent ? edgeRequest.id : 0}), stop: session => plugin.stopRecord({session}), frame: hfFrame});
+    plugin.addListener("microphone", ({data, session}) => nativeMic.frame(data, session));
+    plugin.addListener("microphoneError", ({error}) => { sleepIris(); toast(error || "录音已中断", 4000); });
+  }
+  plugin.addListener("bubble", ({ action }) => {
+    if (action === "pause") pauseMic();
+    else if (action === "resume") wakeIris();
+    else if (action === "end") sleepIris();
+  });
+}
+
+async function takeEdgeQuestion() {
+  const plugin = irisPlugin();
+  const question = await plugin.takeEdge().catch(() => null);
+  if (!question?.id) return;
+  if (question.id <= cancelledEdgeId) return;
+  const transaction = {id:question.id, cancelled:false, previous:hc.refs.slice(), ref:null,
+    hadCall:question.hadCall, wasMuted:question.wasMuted, intent:null, foreground:question.foreground===true, preparing:true};
+  edgeRequest = transaction;
+  await EdgeVoice.ask({image: question.image,
+    active: () => !transaction.cancelled,
+    rollback: () => { if(!transaction.foreground || transaction.cancelled) rollbackEdgeAttachment(transaction); },
+    attach: async image => { transaction.ref=base64ToFile(image);hc.refs.splice(0,hc.refs.length,transaction.ref);renderRefs(); },
+    wake: async () => {
+      showPage("home");closeComposer();stopPlayback();transaction.intent=voiceIntent+1;
+      showEdgeFeedback(transaction,"截图已挂好 · 正在开启麦克风…");
+      const work=wakeIris();voiceVisual();return await work;
+    },
+    ready: async (success, error) => {
+      transaction.preparing=false;
+      if(!transaction.cancelled && edgeRequest===transaction)showEdgeFeedback(transaction,success ? "截图已挂好 · 直接说哪里不会" : error || "麦克风没能开启，截图已保留",!success);
+      await plugin.edgeReady({id: question.id, success, error: error || ""});
+    }});
+}
+
+function clearEdgeFeedback(){ $("#edge-feedback")?.remove(); }
+function showEdgeFeedback(transaction,text,retry=false) {
+  if(!transaction.foreground || (edgeRequest && edgeRequest!==transaction))return;
+  let box=$("#edge-feedback");
+  if(!box){box=h("div",{id:"edge-feedback",class:"edge-feedback",role:"status"});$("#hc-refs").before(box);}
+  box.replaceChildren(h("span",{},text));
+  if(retry)box.append(h("button",{type:"button",onclick:()=>retryEdgeQuestion(transaction)},"重新开麦"));
+}
+async function retryEdgeQuestion(transaction) {
+  if(!hc.refs.includes(transaction.ref))return $("#edge-feedback")?.remove();
+  if(transaction.preparing)return;
+  transaction.cancelled=false;transaction.preparing=true;edgeRequest=transaction;
+  transaction.intent=voiceIntent+1;stopPlayback();closeComposer();
+  showEdgeFeedback(transaction,"截图已保留 · 正在开启麦克风…");
+  const work=wakeIris();voiceVisual();const ok=await work;
+  if(transaction.cancelled || edgeRequest!==transaction || transaction.intent!==voiceIntent)return;
+  transaction.preparing=false;
+  showEdgeFeedback(transaction,ok ? "截图已挂好 · 直接说哪里不会" : "麦克风没能开启，截图已保留",!ok);
+}
+
+let edgeRequest = null, cancelledEdgeId = 0;
+function rollbackEdgeAttachment(transaction) {
+  const index=hc.refs.indexOf(transaction.ref);
+  if(index>=0){hc.refs.splice(index,1,...transaction.previous);renderRefs();}
+}
+function cancelEdgeQuestion(id, error = null) {
+  cancelledEdgeId=Math.max(cancelledEdgeId,id);
+  const transaction=edgeRequest;
+  if(!transaction || transaction.id!==id)return;
+  transaction.cancelled=true;transaction.preparing=false;
+  const keepImage=!!error && transaction.foreground && hc.refs.includes(transaction.ref);
+  if(!keepImage)rollbackEdgeAttachment(transaction);
+  if(transaction.intent!==voiceIntent)return; // A newer user action owns the call now.
+  if(transaction.hadCall && hf.on && state.awake){voiceIntent++;hf.muted=transaction.wasMuted;voiceVisual();}
+  else {if(keepImage)edgeRequest=null;sleepIris();}
+  if(keepImage)showEdgeFeedback(transaction,error,true);
+}
+
+async function listenToEdge() {
+  const plugin = irisPlugin();
+  if (!nativeEdgeSupported) return;
+  await plugin.addListener("edge", takeEdgeQuestion);
+  await plugin.addListener("edgeCancel", ({id,error}) => cancelEdgeQuestion(id,error));
+  await plugin.edgeListening();
+  takeEdgeQuestion();
+  askForOverlay();
+}
+
+// ---------- 首页：输入栏 ----------
+// ＋ 截图（相册或别的应用分享进来，最多 3 张）、视频链接、文件；中间打字，🎙 说话转成文字（可以改了再发）；右边 ◉ 通话。
+// 打字问的只显示回答；说话转文字问的回答读出来。通话中点中间一栏改成打字：先停下听，发完接着听。
+// 通话中点 ＋ 选的截图挂在输入栏上方，跟你说的下一句话一起发。
+const VIDEO_LINK = /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i;
+const MAX_REFS = 3;
+const hc = { refs: [], dictated: false, rec: false, viaHf: false, chunks: [], pausedHf: false };
+
+// 中间一栏：不在通话、或通话中在打字 → 输入框；通话中 → 状态。右边：有内容可发 → 发送，否则 → 通话
+function updateBar() {
+  const typing = document.body.classList.contains("composing");
+  const showInput = !state.awake || typing;
+  const draft = !!($("#hc-input").value.trim() || hc.refs.length);
+  $("#hc-input").classList.toggle("hidden", !showInput);
+  $("#hc-mic").classList.toggle("hidden", !showInput);
+  $("#bar-live").classList.toggle("hidden", showInput);
+  const send = showInput && draft;
+  $("#hc-send").classList.toggle("hidden", !send);
+  $("#call-btn").classList.toggle("hidden", send);
+}
+function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
+  closePlusMenu();
+  if (!document.body.classList.contains("composing") && listeningOn()) { pauseMic(); hc.pausedHf = true; }
+  document.body.classList.add("composing");
+  $("#hc-input").placeholder = placeholder;
+  renderRefs();
+  updateBar();
+  if (focus) $("#hc-input").focus();
+}
+function closeComposer() {
+  if (hc.rec) stopDictation(false);
+  document.body.classList.remove("composing");
+  $("#hc-input").placeholder = "问点什么…";
+  $("#hc-input").blur();
+  if (hc.pausedHf) { hc.pausedHf = false; if (state.awake && hf.on) unmuteMic(); }
+  updateBar();
+}
+$("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
+// 点别处、什么也没写：收起（通话中就接着听）
+$("#hc-input").addEventListener("blur", () => setTimeout(() => {
+  if (document.activeElement !== $("#hc-input") && !hc.rec && !$("#hc-input").value.trim()) closeComposer();
+}, 200));
+$("#bar-live").addEventListener("click", () => openComposer());
+// 输入栏多高，对话流的底边就在它上面
+new ResizeObserver(() => {
+  const r = $(".home-controls").getBoundingClientRect();
+  if (r.height) document.documentElement.style.setProperty("--bar-h", `${Math.round(r.height)}px`);
+}).observe($(".home-controls"));
+
+function addRefs(files) {
+  const room = MAX_REFS - hc.refs.length;
+  if (files.length > room) toast(`一次最多 ${MAX_REFS} 张截图，多的没放进来`, 2500);
+  hc.refs.push(...files.slice(0, Math.max(0, room)));
+  renderRefs();
+}
+function renderRefs() {
+  if(!hc.refs.length)clearEdgeFeedback();
+  $("#hc-refs").replaceChildren(...hc.refs.map((f, i) => h("div", { class: "hc-ref" },
+    h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
+    h("button", { type: "button", "aria-label": "去掉这张", onclick: () => { hc.refs.splice(i, 1); renderRefs(); } }, "×"))));
+  $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
+  updateBar();
+}
+// 跟着内容长高（最多 140px）；空了就回到一行高
+const autoGrow = () => {
+  const t = $("#hc-input");
+  t.style.height = "auto";
+  if (t.value) t.style.height = `${Math.min(t.scrollHeight, 140)}px`;
+};
+$("#hc-input").addEventListener("input", () => { autoGrow(); if (!$("#hc-input").value) hc.dictated = false; updateBar(); });
+$("#hc-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); homeSend(); }
+});
+$("#home-bar").addEventListener("submit", (e) => { e.preventDefault(); haptic("tick"); homeSend(); });
+
+async function homeSend() {
+  if (hc.rec) await stopDictation(true);
+  const text = $("#hc-input").value.trim();
+  if (!text && !hc.refs.length) return;
+  if (state.sending) return toast("等 Iris 回答完再发");
+  const refs = hc.refs.splice(0), spoken = hc.dictated;
+  hc.dictated = false;
+  $("#hc-input").value = "";
+  renderRefs();
+  autoGrow();
+  closeComposer();
+  if (!refs.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 贴的是视频链接：精听
+  sendText(text, refs, null, { spoken });
+}
+
+// 🎙 说话转成文字：免按键语音开着时借用它的麦克风，没开就单独录
+$("#hc-mic").addEventListener("click", async () => {
+  if (hc.rec) return stopDictation(true);
+  unlockAudio();
+  if (hf.on) {
+    hc.viaHf = true;
+    hc.chunks = [];
+  } else if (!(await startRecording())) {
+    return;
+  }
+  hc.rec = true;
+  $("#hc-mic").classList.add("rec");
+  $("#hc-input").placeholder = "在听…说完再点一下 🎙";
+});
+async function stopDictation(keep) {
+  hc.rec = false;
+  $("#hc-mic").classList.remove("rec");
+  $("#hc-input").placeholder = "问点什么…";
+  let wav = null, speech = 0;
+  if (hc.viaHf) {
+    hc.viaHf = false;
+    const chunks = hc.chunks.splice(0);
+    if (keep && chunks.length && hf.rate) {
+      const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+      let o = 0;
+      for (const c of chunks) { all.set(c, o); o += c.length; }
+      const out = downsample(all, hf.rate, 16000);
+      speech = speechLevel(out, 16000).speech;
+      wav = encodeWav(out, 16000);
+    }
+  } else {
+    wav = stopRecording(keep);
+    speech = recorder.level?.speech || 0;
+  }
+  if (!keep || !wav) return;
+  if (speech < 0.2) return toast("没听到你说话，再试一次", 2000);
+  const form = new FormData();
+  form.append("audio", wav, "dictation.wav");
+  $("#hc-mic").classList.add("busy");
+  try {
+    const { text } = await api("/api/transcribe", { method: "POST", body: form });
+    const box = $("#hc-input");
+    box.value = (box.value.trim() ? `${box.value.trim()} ` : "") + text;
+    hc.dictated = true;
+    autoGrow();
+    box.focus();
+  } catch (err) {
+    toast(err.message, 4000);
+  } finally {
+    $("#hc-mic").classList.remove("busy");
+  }
+}
+
+// ＋：相册截图 / 视频链接 / 文件
+const PLUS_ITEMS = [...$("#plus-menu").children];
+let plusRequest = 0;
+function closePlusMenu() {
+  plusRequest++;
+  $("#plus-menu").classList.add("hidden");
+  if ($("#plus-menu").firstElementChild !== PLUS_ITEMS[0]) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
+}
+$("#plus-btn").addEventListener("click", (e) => {
+  plusRequest++;
+  e.stopPropagation();
+  unlockAudio();
+  if ($("#plus-menu").classList.contains("hidden")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
+  $("#plus-menu").classList.toggle("hidden");
+});
+document.addEventListener("click", (e) => {
+  // 菜单项可能在本次点击中被加载状态替换，仍按事件开始时的路径判断内外。
+  const path = e.composedPath();
+  if (!$("#plus-menu").classList.contains("hidden") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) closePlusMenu();
+});
+$("#plus-menu").addEventListener("click", (e) => {
+  const act = e.target.closest("button[data-plus]")?.dataset.plus;
+  if (!act) return;
+  closePlusMenu();
+  if (act === "images") $("#hc-images").click(); // 系统的照片选择器
+  else if (act === "link") openComposer({ placeholder: "粘贴 B 站或 YouTube 视频链接" });
+  else if (act === "file") showFileDialog();
+  else if (act === "videos") showVideoMenu();
+});
+
+// ＋ → 听过的视频：最近 7 天精听过的，今天的在前；点一个就打开，从上次停的地方接着听
+async function showVideoMenu() {
+  const request = ++plusRequest, epoch = navigationEpoch;
+  const menu = $("#plus-menu");
+  menu.replaceChildren(h("div", { class:"pm-title" }, "听过的视频 · 正在读取…"));
+  menu.classList.remove("hidden"); // 读取中也是可返回、可点空白处取消的这一层。
+  const list = await api("/api/listen/recent").catch(err => {
+    if (request === plusRequest && epoch === navigationEpoch) { closePlusMenu();toast(err.message,3000); }
+  });
+  if (!list || request !== plusRequest || epoch !== navigationEpoch || currentPage !== "home") return;
+  if (!list.length) { closePlusMenu();return toast("最近 7 天还没有精听过视频：点 ＋ → 视频链接 贴一个",3000); }
+  const mins = (s) => (s ? `${Math.round(s / 60)} 分钟` : "");
+  menu.replaceChildren(h("div", { class: "pm-title" }, "听过的视频"),
+    ...list.map((v) => h("button", { type: "button", role: "menuitem", onclick: () => { closePlusMenu(); Listen.reopen(v.id); } },
+      v.title, h("small", {}, [v.today ? "今天" : v.date, mins(v.duration), v.summary].filter(Boolean).join(" · ")))));
+  menu.classList.remove("hidden");
+}
+$("#hc-images").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  addRefs(await Promise.all(files.map(shrinkImage)));
+  if (state.awake && !document.body.classList.contains("composing")) toast("截图挂好了：直接开口问", 2500);
+  else openComposer();
+});
+
+// ---------- 安卓 App：别的应用"分享到 Saturn English" ----------
+// 刷视频时截图 → 分享给 Iris：回到首页，截图成为输入框里的引用（最多 3 张），打字或说话转文字问哪里不会。
+// 分享视频链接：做成精听资料；分享一段文字：放进输入框。
+
+function listenToShare() {
+  const plugin = irisPlugin();
+  if (!plugin?.takeShare) return;
+  plugin.addListener("share", takeShare);
+  takeShare(); // 是被分享打开的：网页加载完时可能已经在等着了
+}
+
+async function takeShare() {
+  let s;
+  try {
+    s = await irisPlugin().takeShare();
+  } catch {
+    return;
+  }
+  const images = s?.images || [];
+  const text = [s?.subject, s?.text].filter(Boolean).join(" ").trim();
+  if (!images.length && !text) return;
+  showPage("home");
+  if (!images.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 视频链接：精听
+  if (images.length) addRefs(images.map(base64ToFile));
+  if (text) $("#hc-input").value = text.replace(/\s+/g, " ").slice(0, 2000);
+  if (state.awake && images.length && !text) return toast("截图挂好了：直接开口问", 2500); // 通话中：说出来就行
+  openComposer();
+  if (images.length) toast("截图放好了：打字问，或点 🎙 说出来", 3500);
+}
+
+function base64ToFile(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], "screenshot.jpg", { type: "image/jpeg" });
+}
+
+// 首次打开时说明边缘条；系统悬浮层权限仍由用户授予。
+async function askForOverlay() {
+  const plugin = irisPlugin();
+  if (!plugin) return;
+  try {
+    if ((await plugin.overlay()).granted || localStorage.getItem("overlayAsked")) return;
+    localStorage.setItem("overlayAsked", "1");
+  } catch {
+    return;
+  }
+  const go = await chooseDialog("开启屏幕边缘条？\n\n回到桌面或其他软件，向内滑动边缘条点“截图问”，截取画面后会自动打开 App 并开启收音。待命时不收音，截图成功后才自动开麦。\n\n请在系统页面允许“显示在其他应用上层”。",
+    [{ label: "去开启", value: true, class: "primary" }, { label: "以后再说", value: null }]);
+  if (go) plugin.requestOverlay().catch(() => {});
+}
+
+// 轻震动：开始 / 结束通话、发出一句、点选东西。网页里什么都不做
+function haptic(kind = "tick") {
+  irisPlugin()?.haptic?.({ kind }).catch(() => {});
+}
+
+// 在安卓 App 里：麦克风开着时启动前台服务（通知栏常驻“Iris 正在对话”），切到别的应用、关屏也不断；网页里什么都不做
+function keepAliveInApp(on) {
+  const plugin = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Iris;
+  if (!plugin) return;
+  (on ? plugin.start() : plugin.stop()).catch((err) => on && toast(err?.message || "后台对话没能开启", 4000));
+  // 声音出口：开麦克风后系统会切到通话模式（不少手机就改走听筒），等它切完再指定：扩声器，戴耳机走耳机
+  if (plugin.audioRoute) setTimeout(() => plugin.audioRoute({ call: on && hf.on }).catch(() => {}), on ? 600 : 0);
+}
+
+const rmsOf = (data) => Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
+
+function hfCapture(voicedMs) {
+  hf.chunks = [...hf.preroll];
+  hf.voicedMs = voicedMs; // 触发插话的声音也属于这一句，不从“确认打断”时重新计时。
+  hf.quietMs = hf.loud = 0;
+  hf.captureMs = hf.chunks.reduce((n, c) => n + c.length, 0) / hf.rate * 1000;
+  hfSetState("capturing");
+}
+
+function hfFrame(data) {
+  hf.lastFrameAt=Date.now();
+  if (hc.viaHf) return hc.chunks.push(data); // 输入框里的 🎙 正在借用麦克风：说的话转成文字，不当成对 Iris 说
+  if (!hf.on || hf.muted || hf.focusPaused) return;
+  if(typeof liveVoice!=='undefined'&&liveVoice?.ready) {
+    if(hc.refs.length){liveVoice.close();hfListen();}
+    else {
+      const level=rmsOf(data),ms=data.length/hf.rate*1000;
+      if(speech.playing||pcm.sources.size||Listen.playing()){
+        hf.preroll.push(data);
+        let n=hf.preroll.reduce((sum,x)=>sum+x.length,0);
+        while(hf.preroll.length>1&&n>hf.rate*.5)n-=hf.preroll.shift().length;
+        hf.loud=level>Math.max(.04,hf.floor*6)?hf.loud+ms:0;
+        if(hf.loud<240){liveFrame(new Float32Array(data.length));return;}
+        if(Listen.playing())Listen.pause();stopPlayback();
+        for(const frame of hf.preroll)liveFrame(frame);
+        hf.preroll=[];hf.loud=0;return;
+      }
+      liveFrame(data);
+      if(hf.state==='capturing')Iris.level(Math.min(1,level*14));
+      return;
+    }
+  }
+  const rms = rmsOf(data);
+  // 按音频长度计时，避免锁屏时桥接回调成批到达，把一整句话误判成短噪音。
+  const ms = data.length / hf.rate * 1000;
+  const threshold = Math.max(0.012, hf.floor * 3);
+  if (hf.state === "listening" || hf.state === "speaking" || hf.state === "waiting") {
+    hf.preroll.push(data); // 保留开口前一小段，免得第一个音被切掉
+    let samples = hf.preroll.reduce((n, c) => n + c.length, 0);
+    while (hf.preroll.length > 1 && samples > hf.rate * 0.5) samples -= hf.preroll.shift().length;
+  }
+  if ((hf.state === "listening" || hf.state === "waiting") && !Listen.playing()) {
+    if (rms > threshold) {
+      if (hf.state === "waiting") {
+        hf.loud += ms;
+        if (hf.loud >= 400) {
+          stopPlayback();
+          hfCapture(hf.loud); // preroll 保留确认前的开口；短噪音不废掉正在生成的回复。
+        }
+      } else hfCapture(ms);
+    } else {
+      hf.loud = 0;
+      hf.floor = hf.floor * 0.95 + rms * 0.05; // 跟踪环境噪音
+    }
+  } else if (hf.state === "capturing") {
+    hf.chunks.push(data);
+    Iris.level(Math.min(1, rms * 14));
+    hf.captureMs += ms;
+    if (rms > threshold) { hf.voicedMs += ms; hf.quietMs = 0; }
+    else hf.quietMs += ms;
+    if (hf.quietMs > SILENCE_MS || hf.captureMs > 60000) hfFinish();
+  } else if (hf.state === "speaking" || ((hf.state === "listening" || hf.state === "waiting") && Listen.playing())) {
+    // 插话要求更响、持续约 0.25 秒，减少把 AI 自己的声音（或精听素材里的声音）当成插话
+    hf.loud = rms > Math.max(0.04, hf.floor * 6) ? hf.loud + ms : 0;
+    if (hf.loud >= 240) {
+      if (Listen.playing()) Listen.pause(); // 精听时开口：素材停在这里，问的就是这一句
+      stopPlayback();
+      hfCapture(hf.loud);
+    }
+  }
+}
+
+function hfFinish() {
+  if (hf.voicedMs < 400) { typeof toast==='function' && toast('这段声音太短或太轻，没有发送，请再说一次',3000);return hfListen(); }
+  const length = hf.chunks.reduce((n, c) => n + c.length, 0);
+  const samples = new Float32Array(length);
+  let offset = 0;
+  for (const c of hf.chunks) { samples.set(c, offset); offset += c.length; }
+  hf.chunks = [];
+  hfSetState("waiting");
+  sendVoice(encodeWav(downsample(samples, hf.rate, 16000), 16000));
+}
+
+// ---------- 语音对话：AI 回复的听力按钮 ----------
+
+const revealed = new Set(); // 本次打开后点过“显示文字”的消息
+
+function renderSpokenReply(m, el) {
+  if (!m.text?.trim() && m.markers?.some((mk) => mk.kind === "play")) {
+    el.append(h("div", { class: "md" }, ...renderReply(replyDisplayText(m.text, m.markers))));
+    return; // 原声按钮由 buildMessage 添加，不生成朗读空文字的重播/慢速按钮。
+  }
+  const textBox = h("div", { class: "md" }, ...renderReply(m.text));
+  const hidden = textHidden() && !revealed.has(m.id);
+  if (hidden) textBox.classList.add("hidden");
+  const reveal = h("button", {
+    onclick: () => { revealed.add(m.id); textBox.classList.remove("hidden"); reveal.remove(); },
+  }, "显示文字");
+  el.append(...[
+    hidden && h("div", { class: "muted" }, "🔊 语音回复"),
+    textBox,
+    h("div", { class: "voice-actions" },
+      h("button", { onclick: () => replayMessage(m, 1) }, "重播"),
+      h("button", { onclick: () => replayMessage(m, 0.75) }, "慢速"),
+      hidden && reveal),
+  ].filter(Boolean));
+}
+
+// ---------- GAP 渲染（列表与复习共用） ----------
+
+const STATUS_NAMES = { active: "学习中", observing: "观察中", solved: "已解决" };
+
+// 对话里顺带复习的结果：下次什么时候复习
+function describeNext(g) {
+  if (g.status === "solved") return "已解决 🎉";
+  if (!g.due_at) return "";
+  const days = Math.round((new Date(g.due_at) - new Date(new Date().toDateString())) / 86400000);
+  return days <= 1 ? "明天再复习" : `${days} 天后复习`;
+}
+
+function describeResult(g) {
+  const what = `${g.unit}（${g.gap_type}）`;
+  if (g.review === "pass") return `✅ 自己用对了 · ${what} · ${describeNext(g)}`;
+  if (g.review === "used") return `📝 自己用对了 · ${what} · 还没到复习时间，只记一笔`;
+  if (g.review === "fail") return `❌ 又没用对 · ${what} · ${describeNext(g)}`;
+  if (g.status === "observing") return `👀 观察中 · ${what}`;
+  if (g.upgraded && !g.is_new) return `⬆️ 升级为学习中 · ${what}`;
+  if (g.merged) return `➕ 补充 · ${what}`;
+  return `${g.is_new ? "🆕 新增" : "🔁 再次遇到"} · ${what}`;
+}
+
+function renderAttempts(attempts) {
+  return attempts.map((a) =>
+    h("div", { class: "attempt" }, `“${a.text}”`,
+      ...a.errors.map((e) => h("span", { class: "err" }, ` · ${e.point}${e.note ? "：" + e.note : ""}`))));
+}
+
+function renderEncounter(e) {
+  const label = (t) => h("span", { class: "label" }, t);
+  const meta = [e.created_at.slice(0, 10), e.strength === "weak" && "弱证据", e.evidence_kind].filter(Boolean).join(" · ");
+  return h("div", { class: "occ" },
+    h("div", {}, label(meta)),
+    e.scene && h("div", {}, label("情景："), e.scene),
+    e.source_text && h("div", {}, label("原句："), e.source_text),
+    e.image_url && h("img", { src: e.image_url, alt: "原图" }),
+    e.audio_url && h("audio", { src: e.audio_url, controls: "", preload: "none" }),
+    e.clip_url && h("div", { class: "clip" }, label("🎧 原声："), h("audio", { src: e.clip_url, controls: "", preload: "none" })),
+    e.question && h("div", {}, label("卡在哪里："), e.question),
+    e.attempts.length > 0 && h("div", {}, label("我的尝试："), ...renderAttempts(e.attempts)),
+    e.clarified && h("div", {}, label("弄清楚了："), e.clarified),
+    h("div", { class: "label" }, `程度：${e.level}`),
+    e.material && h("button", { class: "ghost small-link", onclick: () => openMaterial(e.material.id, e.material.seg) },
+      `📚 《${e.material.title}》${e.material.pos ? " · " + e.material.pos : ""} 查看原文 ›`),
+    e.conversation_id && h("button", { class: "ghost small-link", onclick: () => openConversationFromGap(e.conversation_id) }, "查看原对话 ›"));
+}
+
+function renderGapHead(g) {
+  return [
+    h("span", { class: "anchor" }, g.unit.display),
+    g.unit.sense && h("span", { class: "muted" }, `（${g.unit.sense}）`),
+    h("span", { class: "tag" }, `${g.category} · ${g.label}`),
+    g.status !== "active" && h("span", { class: "tag" }, STATUS_NAMES[g.status]),
+    g.encounters.length > 1 && h("span", { class: "tag" }, `遇到 ${g.encounters.length} 次`),
+    g.unit.possible_dup_of && h("span", { class: "tag warn" }, "可能重复"),
+  ];
+}
+
+// ---------- GAP 列表：按单元分组 ----------
+
+const GAP_TYPES = ["看不懂", "不会用", "说错写错", "听不出", "分不清"];
+const SKILLS = ["读", "听", "说", "写"];
+const UNIT_TYPE_NAMES = { word: "单词", chunk: "词块", expression: "表达", grammar: "语法", pronunciation: "发音" };
+const MODE_NAMES = { self: "自评", text: "打字", voice: "语音", manual: "手动", chat: "聊天中", drill: "考考我" };
+const CATEGORIES = ["单词", "表达", "语法", "发音", "听力", "语用"];
+const LABELS = ["不懂", "说不出", "说错", "不地道", "分不清"];
+const gapState = { all: [], open: new Set(), category: "", sheet: null, pending: null };
+// 和土星环上一样的颜色：一眼对上是哪一类
+const CAT_COLORS = { 单词: "#f6c77a", 表达: "#f0955a", 语法: "#e0607a", 发音: "#b65cc0", 听力: "#6f86e6", 语用: "#3fbfb2" }; // 和土星环一致（取自土星壁纸的环）
+
+const unitLabel = (u) => (u.sense ? `${u.display}（${u.sense}）` : u.display);
+
+// 被忽略单元下的观察只在「已忽略」里出现
+function gapInFilter(g, status) {
+  if (status === "ignored") return g.unit.ignored;
+  if (g.unit.ignored && g.status === "observing") return false;
+  return !status || g.status === status;
+}
+
+function matchesSearch(g, q) {
+  if (!q) return true;
+  const text = [g.unit.display, g.unit.sense, g.unit.key, g.recall_question, g.answer,
+    ...g.encounters.flatMap((e) => [e.scene, e.source_text, e.question, ...e.attempts.map((a) => a.text)])];
+  return text.filter(Boolean).join("\n").toLowerCase().includes(q);
+}
+
+const lastSeen = (grp) => grp.gaps.flatMap((g) => [g.updated_at, ...g.encounters.map((e) => e.created_at)]).sort().pop();
+const nextDue = (grp) => grp.gaps.filter((g) => g.status === "active").map((g) => g.due_at || "").sort()[0] ?? "9999";
+const seenCount = (grp) => grp.gaps.reduce((n, g) => n + g.encounters.length, 0);
+const SORTERS = {
+  recent: (a, b) => lastSeen(b).localeCompare(lastSeen(a)),
+  due: (a, b) => nextDue(a).localeCompare(nextDue(b)) || lastSeen(b).localeCompare(lastSeen(a)),
+  count: (a, b) => seenCount(b) - seenCount(a) || lastSeen(b).localeCompare(lastSeen(a)),
+};
+
+// 列表第一次加载：先放几条灰色占位，数据到了再换，不从空白里突然冒出来。很快就到的不放，免得一闪
+function withSkeleton(box, rows, loading) {
+  if (box.children.length) return loading;
+  const t = setTimeout(() => box.replaceChildren(...Array.from({ length: rows }, (_, i) =>
+    h("div", { class: "skel", style: `animation-delay:${i * 60}ms` }))), 120);
+  return loading.finally(() => {
+    clearTimeout(t);
+    if (box.querySelector(".skel")) box.replaceChildren();
+  });
+}
+async function loadGaps() {
+  gapState.all = await withSkeleton($("#gap-list"), 8, api("/api/gaps"));
+  renderGaps();
+  const want = gapState.pending; // 从别处点进来要看的那一条
+  gapState.pending = null;
+  if (want) {
+    const hit = gapState.all.find((g) => (want.gapId && g.id === want.gapId) || (want.unit && g.unit.display === want.unit));
+    if (hit) openUnitSheet(hit.unit.id);
+  }
+}
+
+// GAP 库：上面只有搜索和类别；一个单元一行（颜色点 = 类别），点开从底部升起卡片。
+// 忽略了的单元平时不显示，收在类别最后的“已忽略”里，点开可以取消忽略
+const IGNORED = "已忽略";
+function renderGaps() {
+  const q = $("#gap-search").value.trim().toLowerCase();
+  const found = gapState.all.filter((g) => matchesSearch(g, q));
+  const shown = found.filter((g) => !g.unit.ignored);
+  const ignored = new Set(found.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
+  if (gapState.category === IGNORED && !ignored && !q) gapState.category = "";
+  const count = (c) => new Set(shown.filter((g) => !c || g.category === c).map((g) => g.unit.id)).size;
+  const pill = (c, n, dot) => h("button", {
+    type: "button", role: "tab", class: `cat-pill${gapState.category === c ? " on" : ""}${c === IGNORED ? " muted-pill" : ""}`,
+    "aria-selected": String(gapState.category === c),
+    onclick: () => { gapState.category = c; haptic("tick"); renderGaps(); },
+  }, dot && h("i", { style: `background:${dot}` }), c || "全部", h("small", {}, n));
+  $("#gap-cats").replaceChildren(...["", ...CATEGORIES].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
+    ...(ignored || gapState.category === IGNORED ? [pill(IGNORED, ignored)] : []));
+  const groups = new Map();
+  const list = gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
+    : shown.filter((g) => !gapState.category || g.category === gapState.category);
+  for (const g of list) {
+    if (!groups.has(g.unit.id)) groups.set(g.unit.id, { unit: g.unit, gaps: [] });
+    groups.get(g.unit.id).gaps.push(g);
+  }
+  const box = $("#gap-list");
+  box.replaceChildren(...[...groups.values()].sort(SORTERS.recent).map(renderUnitRow));
+  if (!groups.size) {
+    box.append(h("div", { class: "empty" }, gapState.category === IGNORED ? "没有忽略的 GAP。"
+      : gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。和 Iris 聊聊，每晚整理好的会出现在这里。"));
+  }
+  if (gapState.sheet != null) renderUnitSheet(); // 卡片开着：跟着刷新
+}
+$("#gap-search").addEventListener("input", renderGaps);
+
+function renderUnitRow({ unit, gaps }) {
+  const solved = gaps.every((g) => g.status === "solved");
+  const cat = gaps[0].category;
+  // 右边只写类别；已解决的整行变淡、点变灰（不再和类别混在一个位置）
+  return h("button", { type: "button", class: `gap-row${solved ? " solved" : ""}`, onclick: () => openUnitSheet(unit.id) },
+    h("i", { class: "gap-dot", style: `background:${solved ? "#8c8590" : CAT_COLORS[cat] || "#8c8590"}` }),
+    h("span", { class: "gap-word" }, unit.display),
+    unit.sense && h("span", { class: "gap-sense" }, unit.sense),
+    unit.possible_dup_of && h("span", { class: "gap-flag" }, "可能重复"),
+    h("span", { class: "gap-cat" }, cat));
+}
+
+// 点一条：从底部升起卡片，里面是这个单元的每张卡（答案、拓展、每次遇到、复习记录、编辑）
+function openUnitSheet(unitId) {
+  gapState.sheet = unitId;
+  haptic("tick");
+  renderUnitSheet();
+}
+function renderUnitSheet() {
+  const gaps = gapState.all.filter((g) => g.unit.id === gapState.sheet);
+  if (!gaps.length) return closeSheet();
+  const unit = gaps[0].unit;
+  const tools = h("div", { class: "unit-tools hidden" });
+  showSheet(
+    h("div", { class: "sheet-head" },
+      h("i", { class: "gap-dot", style: `background:${CAT_COLORS[gaps[0].category] || "#8c8590"}` }),
+      h("h3", {}, unit.display, unit.sense && h("span", { class: "gap-sense" }, unit.sense)),
+      h("button", { class: "ghost more-btn", title: "更多", "aria-label": "更多",
+        onclick: () => { if (!tools.classList.toggle("hidden")) tools.replaceChildren(renderUnitMenu(unit, gaps, tools)); } }, "⋯")),
+    unit.ignored && h("div", { class: "notice" }, h("span", {}, "已忽略：随口一问、顺带指出的小错不再记录"),
+      h("button", { onclick: () => patchUnit(unit, { ignored: false }, "已取消忽略") }, "取消忽略")),
+    unit.possible_dup_of && h("div", { class: "notice" },
+      h("span", {}, `可能和「${unit.possible_dup_display}」重复`),
+      h("button", { onclick: () => mergeUnit(unit, unit.possible_dup_of, unit.possible_dup_display) }, "合并过去"),
+      h("button", { onclick: () => patchUnit(unit, { not_duplicate: true }, "已标记为不重复") }, "不是重复")),
+    tools,
+    ...gaps.map((g) => h("div", { class: "sheet-gap" },
+      h("div", { class: "sheet-tag" }, `${g.category} · ${g.label} · ${STATUS_NAMES[g.status]}`),
+      h("div", { class: "question" }, g.recall_question),
+      ...renderGapDetail(g, gaps.length > 1).filter(Boolean))));
+}
+
+// ⋯ 菜单：一条一条（和设置一样）。点“改名”“合并到…”“编辑”就在原地换成对应的编辑区
+function renderUnitMenu(unit, gaps, area) {
+  const open = (...nodes) => area.replaceChildren(...nodes);
+  const single = gaps.length === 1 && gaps[0];
+  return h("div", { class: "set-card" },
+    setRow({ label: "改名", onclick: () => open(...renderUnitTools(unit)) }),
+    single && setRow({ label: "编辑卡片", sub: "回忆问题、答案、类别", onclick: () => open(renderGapEditor(single, area)) }),
+    setRow({ label: "合并到…", onclick: () => open(renderMergePicker(unit)) }),
+    setRow({ label: unit.ignored ? "取消忽略" : "忽略", sub: unit.ignored ? null : "以后随口一问、顺带指出的小错不再记录",
+      onclick: () => patchUnit(unit, { ignored: !unit.ignored }, unit.ignored ? "已取消忽略" : "已忽略，可以在“已忽略”里找回") }),
+    single && setRow({ label: "删除", danger: true, onclick: () => deleteGap(single) }));
+}
+
+// ---------- 底部卡片：页面里点开看详情，不跳页 ----------
+const sheetEl = h("div", { id: "app-sheet", class: "hidden", role: "dialog" },
+  h("div", { class: "sheet-scrim", onclick: () => closeSheet() }),
+  h("div", { class: "sheet-panel" }, h("button", { class: "sheet-close", type: "button", "aria-label": "关闭", onclick: () => closeSheet() }, "×"),
+    h("div", { class: "sheet-body" })));
+document.body.append(sheetEl);
+let sheetOpening = false, sheetFrame = 0, sheetCloseTimer = 0, sheetUnit = null;
+sheetEl.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || !e.target.closest('.sheet-panel') || sheetEl.classList.contains('open')) return;
+  clearTimeout(sheetCloseTimer); cancelAnimationFrame(sheetFrame); sheetOpening=false;
+  gapState.sheet = sheetUnit;
+  sheetEl.classList.add('open');
+},true);
+function showSheet(...nodes) {
+  sheetUnit = gapState.sheet;
+  clearTimeout(sheetCloseTimer);
+  cancelAnimationFrame(sheetFrame);
+  sheetEl.querySelector(".sheet-body").replaceChildren(...nodes.filter(Boolean));
+  if (sheetEl.classList.contains("hidden")) {
+    sheetEl.classList.remove("hidden");
+    // 逻辑上已经打开：首帧展开动画前按返回也能立即取消。
+    sheetOpening = true;
+    sheetFrame = requestAnimationFrame(() => {
+      sheetOpening = false;
+      sheetEl.classList.add("open");
+    });
+  } else {
+    sheetOpening = false;
+    sheetEl.classList.add("open"); // 正在退场时重开，取消旧定时器并恢复可见。
+  }
+}
+function closeSheet() {
+  // 动画仍在退场不等于还开着；下一次返回应该交给下面的页面。
+  if (!sheetOpening && !sheetEl.classList.contains("open")) return false;
+  cancelAnimationFrame(sheetFrame);
+  sheetOpening = false;
+  gapState.sheet = null;
+  sheetEl.classList.remove("open");
+  clearTimeout(sheetCloseTimer);
+  sheetCloseTimer = setTimeout(() => { sheetUnit=null;sheetEl.classList.add("hidden"); }, 320);
+  return true;
+}
+
+function renderUnitTools(unit) {
+  const display = h("input", { value: unit.display });
+  const sense = h("input", { value: unit.sense || "", placeholder: "如：师范" });
+  const save = () => patchUnit(unit, { display: display.value, sense: unit.type === "word" ? sense.value : undefined }, "已保存");
+  return [
+    h("div", { class: "edit-row" },
+      h("label", {}, "名称 ", display),
+      unit.type === "word" && h("label", {}, "义项 ", sense)),
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: save }, "保存名称")),
+  ];
+}
+
+function renderMergePicker(unit) {
+  const units = [...new Map(gapState.all.map((g) => [g.unit.id, g.unit])).values()].filter((u) => u.id !== unit.id);
+  const search = h("input", { type: "search", placeholder: "搜索要合并到的单元" });
+  const results = h("div", { class: "pick-list" });
+  const show = () => {
+    const q = search.value.trim().toLowerCase();
+    const hits = units.filter((u) => !q || unitLabel(u).toLowerCase().includes(q) || u.key.includes(q)).slice(0, 8);
+    results.replaceChildren(...hits.map((u) =>
+      h("button", { class: "pick", onclick: () => mergeUnit(unit, u.id, unitLabel(u)) },
+        unitLabel(u), h("span", { class: "muted" }, `  ${UNIT_TYPE_NAMES[u.type] || ""}`))));
+    if (!hits.length) results.append(h("div", { class: "muted" }, "没有匹配的单元"));
+  };
+  search.addEventListener("input", show);
+  show();
+  setTimeout(() => search.focus());
+  return h("div", { class: "merge-picker" },
+    h("div", { class: "muted" }, `把「${unitLabel(unit)}」合并到：`), search, results);
+}
+
+async function mergeUnit(unit, intoId, intoLabel) {
+  if (!(await chooseDialog(`把「${unitLabel(unit)}」合并到「${intoLabel}」？\n\n两边的遭遇和复习记录合在一起，同类型的卡片合成一张，复习进度取较慢的一边。合并后保留「${intoLabel}」这个名称。`,
+    [{ label: "合并", value: true, class: "primary" }, { label: "取消", value: null }]))) return;
+  try {
+    await api(`/api/units/${unit.id}/merge`, jsonBody("POST", { into: intoId }));
+  } catch (e) {
+    return toast(e.message, 4000);
+  }
+  toast("已合并");
+  loadGaps();
+}
+
+async function patchUnit(unit, body, message) {
+  try {
+    await api(`/api/units/${unit.id}`, jsonBody("PATCH", body));
+  } catch (e) {
+    return toast(e.message, 4000);
+  }
+  toast(message);
+  loadGaps();
+}
+
+function renderGapDetail(g, several = false) {
+  const [actionName, nextStatus] = {
+    observing: ["加入复习", "active"],
+    active: ["标为已解决", "solved"],
+    solved: ["重新学习", "active"],
+  }[g.status];
+  const editArea = h("div");
+  const stable = g.stability ? `记得住约 ${g.stability < 1 ? "不到 1" : Math.round(g.stability)} 天 · ` : "";
+  const progress = g.status === "active"
+    ? `${stable}下次复习：${describeDue(g)} · 程度：${g.mastery}`
+    : `程度：${g.mastery}`;
+  return [
+    h("div", { class: "core" }, g.answer),
+    g.unit.extra && h("div", { class: "occ ai-extra" }, h("div", { class: "label" }, "拓展 · AI 补充"),
+      h("div", { class: "md" }, ...renderMarkdown(g.unit.extra))),
+    h("div", { class: "muted" }, progress),
+    ...g.encounters.map(renderEncounter),
+    g.reviews.length > 0 && renderReviewHistory(g.reviews),
+    editArea,
+    // 每张卡只留一个主要动作；编辑、删除在右上角 ⋯ 里（一个单元有几张卡时，每张卡下面留两个小字按钮）
+    h("div", { class: "actions sheet-actions" },
+      h("button", { class: "primary", onclick: () => setGapStatus(g, nextStatus) }, actionName),
+      several && h("button", { class: "ghost", onclick: () => editArea.replaceChildren(renderGapEditor(g, editArea)) }, "编辑"),
+      several && h("button", { class: "ghost btn-bad", onclick: () => deleteGap(g) }, "删除")),
+  ];
+}
+
+function describeReview(r) {
+  if (r.verdict === "solved") return "标为已解决";
+  if (r.mode === "self") return r.verdict === "pass" ? "想起来了" : "没想起来";
+  if (r.mode === "chat") return { pass: "✅ 自己用对了", used: "📝 自己用对了", fail: "❌ 又没用对" }[r.verdict] || r.verdict;
+  if (r.mode === "drill") return { pass: "✅ 直接答对", partial: "🟡 提示后答对", fail: "❌ 没答对" }[r.verdict] || r.verdict;
+  return VERDICTS[r.verdict] || r.verdict;
+}
+
+function renderReviewHistory(reviews) {
+  return h("div", { class: "occ" },
+    h("div", { class: "label" }, "复习记录（最近 10 次）"),
+    ...reviews.slice().reverse().map((r) => h("div", { class: "review-row" },
+      h("span", { class: "muted" }, `${r.created_at.slice(5, 10).replace("-", "/")} ${MODE_NAMES[r.mode] || r.mode}　`),
+      describeReview(r),
+      r.disputed && h("span", { class: "muted" }, "（纠正过 AI）"),
+      r.answer_text && h("span", { class: "muted" }, `　“${r.answer_text}”`),
+      ["chat", "drill"].includes(r.mode) && r.conversation_id && h("button", { class: "ghost small-link",
+        onclick: () => openConversationFromGap(r.conversation_id) }, "查看对话 ›"))));
+}
+
+function renderGapEditor(g, area) {
+  const question = h("textarea", { class: "answer-input", rows: "2" }, g.recall_question);
+  const answer = h("textarea", { class: "answer-input", rows: "3" }, g.answer);
+  const category = h("select", {}, ...CATEGORIES.map((t) => h("option", { value: t, selected: t === g.category ? "" : null }, t)));
+  const label = h("select", {}, ...LABELS.map((t) => h("option", { value: t, selected: t === g.label ? "" : null }, t)));
+  const save = async () => {
+    let res;
+    try {
+      res = await api(`/api/gaps/${g.id}`, jsonBody("PATCH", {
+        recall_question: question.value, answer: answer.value, category: category.value, label: label.value,
+      }));
+    } catch (e) {
+      return toast(e.message, 4000);
+    }
+    toast(res.merged ? "这个单元已经有同类的卡片，已经合成一张" : "已保存");
+    gapState.open.add(res.id);
+    loadGaps();
+  };
+  return h("div", { class: "editor" },
+    h("div", { class: "label" }, "回忆问题（卡片正面）"), question,
+    h("div", { class: "label" }, "答案（卡片背面）"), answer,
+    h("div", { class: "edit-row" }, h("label", {}, "类别 ", category), h("label", {}, "卡在哪 ", label)),
+    h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: save }, "保存"),
+      h("button", { onclick: () => area.replaceChildren() }, "取消")));
+}
+
+async function setGapStatus(g, status) {
+  await api(`/api/gaps/${g.id}`, jsonBody("PATCH", { status }));
+  toast(`已设为${STATUS_NAMES[status]}`);
+  loadGaps();
+}
+
+async function deleteGap(g) {
+  if (!(await chooseDialog(`删除「${g.unit.display}（${g.category} · ${g.label}）」及其所有遭遇记录？`,
+    [{ label: "删除", value: true, class: "btn-danger" }, { label: "取消", value: null }]))) return;
+  await api(`/api/gaps/${g.id}`, { method: "DELETE" });
+  gapState.open.delete(g.id);
+  loadGaps();
+}
+
+function openConversationFromGap(convId) {
+  openConversation(convId);
+}
+
+// ---------- 复习 ----------
+
+const VERDICTS = { pass: "✅ 通过", partial: "🟡 基本通过", fail: "❌ 未通过" };
+const ANSWERABLE = ["不会用", "说错写错", "听不出"]; // 默认要作答、由 AI 判卷的卡片
+
+function describeDue(gap) {
+  if (gap.status === "solved") return "已解决 🎉";
+  if (!gap.due_at) return "今天";
+  const days = Math.round((new Date(gap.due_at) - new Date(new Date().toDateString())) / 86400000);
+  return days <= 0 ? "今天" : days === 1 ? "明天" : `${days} 天后`;
+}
+
+// 卡片正面是回忆问题；听不出的先听录音（资料里截下的原声优先），看不懂的附上原图
+function renderCardFront(gap, latest) {
+  const label = (t) => h("span", { class: "label" }, t);
+  const front = [h("div", { class: "prompt-big" }, gap.recall_question)];
+  const sound = gap.encounters.findLast((e) => e.clip_url)?.clip_url || latest?.audio_url;
+  if (gap.gap_type === "听不出" && sound) {
+    front.push(h("audio", { src: sound, controls: "", preload: "auto" }));
+    front.push(h("p", { class: "muted" }, "先听，再把听到的内容写下来。"));
+  } else if (gap.gap_type === "听不出" && (latest?.source_text || gap.answer)) {
+    // 原来的录音随对话删掉了：按原文重新合成来播放
+    const text = latest?.source_text || gap.answer;
+    front.push(h("button", { class: "speak-btn", onclick: (e) => readAloud(text, e.currentTarget) }, "🔊 播放"));
+    front.push(h("p", { class: "muted" }, "先听，再把听到的内容写下来。"));
+  } else if (gap.gap_type === "不会用" || gap.gap_type === "说错写错") {
+    if (latest?.scene) front.push(h("div", {}, label("情景："), latest.scene));
+    front.push(h("p", { class: "muted" }, "用英文说出来或写下来，AI 会帮你判断对不对、自不自然。"));
+  } else {
+    if (latest?.image_url) front.push(h("img", { src: latest.image_url, alt: "原图", style: "max-width:100%;border-radius:8px" }));
+    if (latest?.scene) front.push(h("div", {}, label("情景："), latest.scene));
+    front.push(h("p", { class: "muted" }, "先回忆，再翻开看答案。"));
+  }
+  return front;
+}
+
+function renderCardBack(gap) {
+  return h("div", { class: "answer" },
+    h("div", { class: "head" }, ...renderGapHead(gap)),
+    h("div", { class: "core" }, gap.answer),
+    ...gap.encounters.map(renderEncounter));
+}
+
+async function loadReview(ahead = false) {
+  const res = await api(`/api/review/next${ahead ? "?ahead=true" : ""}`);
+  $("#review-remaining").textContent = `今天到期 ${res.due} 张`;
+  const box = $("#review-card");
+  const gap = res.gap;
+  if (!gap) {
+    box.replaceChildren(h("div", { class: "empty" },
+      res.active ? "今天的复习完成了 🎉" : "还没有学习中的 GAP。在对话里提问或聊天，然后点右上角的「📌 记录」。",
+      res.active ? h("div", {}, h("button", { onclick: () => loadReview(true) }, "提前复习下一张")) : null));
+    return;
+  }
+  const latest = gap.encounters[gap.encounters.length - 1];
+  const card = h("div", { class: "card" },
+    h("div", { class: "prompt" }, ...renderCardFront(gap, latest)),
+    h("div", { class: "muted" }, `连续答对 ${gap.streak}/${gap.solve_streak} · 程度：${gap.mastery}${ahead && res.due === 0 ? " · 提前复习" : ""}`));
+  const area = h("div", {});
+  card.append(area);
+  box.replaceChildren(card);
+
+  const next = () => loadReview(ahead && res.due === 0);
+  const showSelfRate = () => {
+    area.replaceChildren(
+      renderCardBack(gap),
+      h("div", { class: "actions" },
+        h("button", { class: "btn-bad", onclick: () => submitSelf(gap, "forgot", next) }, "没想起来"),
+        h("button", { class: "btn-ok", onclick: () => submitSelf(gap, "remembered", next) }, "想起来了"),
+        h("button", { onclick: () => markSolved(gap, next) }, "已解决")));
+  };
+  const showAnswerBox = () => area.replaceChildren(renderAnswerBox(gap, area, next, showSelfRate));
+
+  if (ANSWERABLE.includes(gap.gap_type)) {
+    showAnswerBox();
+  } else {
+    area.append(h("div", { class: "actions" },
+      h("button", { class: "primary", onclick: showSelfRate }, "翻开答案"),
+      h("button", { onclick: showAnswerBox }, "我要作答")));
+  }
+}
+
+function renderAnswerBox(gap, area, next, showSelfRate) {
+  const input = h("textarea", { rows: "2", class: "answer-input", placeholder: gap.gap_type === "听不出" ? "写下你听到的内容" : "在这里写下你的答案" });
+  const submitBtn = h("button", { class: "primary" }, "提交");
+  const micBtn = h("button", {}, "🎙 语音作答");
+  const busy = (on) => {
+    submitBtn.disabled = micBtn.disabled = on;
+    submitBtn.textContent = on ? "AI 判卷中…" : "提交";
+  };
+  const send = async (form) => {
+    busy(true);
+    try {
+      const res = await api(`/api/review/${gap.id}/answer`, { method: "POST", body: form });
+      area.replaceChildren(renderJudgement(res, next));
+    } catch (err) {
+      toast(err.message, 5000);
+      busy(false);
+    }
+  };
+  submitBtn.addEventListener("click", () => {
+    if (!input.value.trim()) return toast("先写下你的答案");
+    const form = new FormData();
+    form.append("text", input.value.trim());
+    send(form);
+  });
+  micBtn.addEventListener("click", async () => {
+    const wav = await toggleRecording(micBtn, "🎙 语音作答", "点一下提交");
+    if (!wav) return;
+    const form = new FormData();
+    form.append("audio", wav, "answer.wav");
+    send(form);
+  });
+  return h("div", {},
+    input,
+    h("div", { class: "actions" }, submitBtn, gap.gap_type !== "听不出" && micBtn),
+    h("button", { class: "ghost small-link", onclick: showSelfRate }, "不作答，直接看答案"));
+}
+
+function renderJudgement(res, next) {
+  const { attempt, gap } = res;
+  const fb = attempt.feedback || {};
+  const badge = h("div", { class: `verdict verdict-${attempt.verdict}` }, VERDICTS[attempt.verdict]);
+  const box = h("div", {},
+    badge,
+    attempt.mode === "voice" && h("div", {}, h("span", { class: "label" }, "你说的："), attempt.answer_text),
+    attempt.audio_url && h("audio", { src: attempt.audio_url, controls: "", preload: "none" }),
+    fb.comment && h("div", { class: "core" }, fb.comment),
+    ...(fb.issues || []).map((i) => h("div", { class: "err" }, `· ${i.text ? "“" + i.text + "” " : ""}${i.note}（${i.point}）`)),
+    fb.corrected && fb.corrected !== attempt.answer_text && h("div", {}, h("span", { class: "label" }, "改正："), fb.corrected),
+    fb.natural && h("div", {}, h("span", { class: "label" }, "更地道："), fb.natural),
+    res.new_errors?.length > 0 && h("div", { class: "muted" }, "👀 新发现的问题已记为观察：" + res.new_errors.map((e) => e.unit).join("、")));
+  const status = h("div", { class: "muted" }, `连续答对 ${gap.streak}/${gap.solve_streak} · 下次复习：${describeDue(gap)}`);
+  const disputeArea = h("div", {});
+  const disputeBtn = h("button", { class: "ghost small-link", onclick: () => {
+    const reason = h("input", { type: "text", placeholder: "（选填）为什么判错了？", class: "answer-input" });
+    const choose = (v) => async () => {
+      try {
+        const r = await api(`/api/review/attempts/${attempt.id}/dispute`, jsonBody("POST", { verdict: v, reason: reason.value }));
+        badge.className = `verdict verdict-${v}`;
+        badge.textContent = `${VERDICTS[v]}（已按你的判定计入）`;
+        status.textContent = `连续答对 ${r.gap.streak}/${r.gap.solve_streak} · 下次复习：${describeDue(r.gap)}`;
+        disputeArea.replaceChildren(h("div", { class: "muted" }, "已记下，开发者审核后会用来改进判卷。"));
+      } catch (err) {
+        toast(err.message, 5000);
+      }
+    };
+    disputeArea.replaceChildren(
+      h("div", { class: "label" }, "你认为应该是："),
+      h("div", { class: "actions" },
+        ...Object.entries(VERDICTS).filter(([v]) => v !== attempt.ai_verdict)
+          .map(([v, name]) => h("button", { onclick: choose(v) }, name))),
+      reason);
+    disputeBtn.remove();
+  } }, "AI 判错了？");
+  box.append(status, disputeBtn, disputeArea, renderCardBack(gap),
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: next }, "下一张")));
+  return box;
+}
+
+async function submitSelf(gap, result, next) {
+  const res = await api(`/api/review/${gap.id}/self`, jsonBody("POST", { result }));
+  toast(res.gap.status === "solved" ? `连续答对 ${res.gap.solve_streak} 次，「${gap.unit.display}」已解决 🎉` : `下次复习：${describeDue(res.gap)}`);
+  next();
+}
+
+async function markSolved(gap, next) {
+  await api(`/api/gaps/${gap.id}`, jsonBody("PATCH", { status: "solved" }));
+  toast(`「${gap.unit.display}」已解决，不再出现`);
+  next();
+}
+
+// ---------- 导出 ----------
+
+
+
+// ---------- 对话：格式显示 ----------
+
+// 只支持常用的几种格式：加粗、行内代码、标题、列表、分隔线。逐个建元素，不用 innerHTML
+function renderInline(text) {
+  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\s](?:[^*\n]*[^*\s])?\*)/).filter(Boolean).map((part) => {
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return h("strong", {}, part.slice(2, -2));
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return h("code", {}, part.slice(1, -1));
+    if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return h("em", {}, part.slice(1, -1));
+    return part;
+  });
+}
+
+// 回答最后一段的拓展（单独一行“拓展：”开头）：折叠起来，语音不读。和 app/markers.py 的 EXTRA 一致
+const EXTRA_RE = /(?:^|\n)[ \t>#*]*(?:【拓展】|拓展[ \t]*(?:\*\*)?[ \t]*(?:[:：]|(?=\n)))/;
+function splitExtra(text) {
+  const m = (text || "").match(EXTRA_RE);
+  if (!m) return [(text || "").trim(), ""];
+  return [text.slice(0, m.index).trim(), text.slice(m.index + m[0].length).trim()];
+}
+function renderReply(text) {
+  const [main, extra] = splitExtra(text);
+  return [...renderMarkdown(main),
+    extra && h("details", { class: "extra" }, h("summary", {}, "拓展"), ...renderMarkdown(extra))].filter(Boolean);
+}
+
+function renderMarkdown(text) {
+  const blocks = [];
+  let list = null;
+  for (const line of text.split("\n")) {
+    const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+    const num = line.match(/^\s*(\d+)[.)、]\s+(.*)$/);
+    if (bullet || num) {
+      const tag = bullet ? "UL" : "OL";
+      if (!list || list.tagName !== tag) {
+        list = h(tag.toLowerCase(), num ? { start: num[1] } : {});
+        blocks.push(list);
+      }
+      list.append(h("li", {}, ...renderInline(bullet ? bullet[1] : num[2])));
+      continue;
+    }
+    list = null;
+    if (!line.trim()) continue;
+    const head = line.match(/^#{1,6}\s+(.*)$/);
+    if (head) blocks.push(h("p", { class: "md-h" }, ...renderInline(head[1])));
+    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) blocks.push(h("hr"));
+    else blocks.push(h("p", {}, ...renderInline(line)));
+  }
+  return blocks;
+}
+
+// 朗读前去掉格式符号，免得被读出来（和服务端 tts.speakable 一致）
+const stripMarkdown = (text) =>
+  text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^[ \t]*(#{1,6}|>+|[-+•*])[ \t]+/gm, "")
+    .replace(/(^|[^\w])(_{1,3})(?=\S)(.+?)(?<=\S)\2(?!\w)/g, "$1$3")
+    .replace(/[*`]+|~~/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+
+// 「朗读」：和语音对话一样流式合成，收到第一小段声音就开始播；再点一次停止
+let reading = null; // { btn, label, turn, ctrl }
+
+function stopReading() {
+  if (!reading) return;
+  const r = reading;
+  reading = null;
+  r.ctrl.abort();
+  if (r.btn) r.btn.textContent = r.label;
+  stopPlayback();
+}
+
+async function readAloud(text, btn) {
+  unlockAudio();
+  if (reading) {
+    const same = reading.btn && reading.btn === btn;
+    stopReading();
+    if (same) return;
+  }
+  const plain = stripMarkdown(splitExtra(text)[0]); // 拓展段不读
+  if (state.status.tts !== "server") return replayMessage({text:plain});
+  stopPlayback();
+  const turn = ++speech.turn;
+  const r = (reading = { btn, label: btn?.textContent, turn, ctrl: new AbortController() });
+  if (btn) btn.textContent = "⏹ 停止";
+  let got = false;
+  pcm.streaming = true;
+  try {
+    const res = await fetch("/api/tts/stream", { ...jsonBody("POST", { text: plain }), signal: r.ctrl.signal });
+    if (!res.ok) throw new Error("server tts unavailable");
+    await readEvents(res, (ev) => {
+      if (ev.type === "cached") {
+        got = true;
+        enqueueSpeech({ url: ev.audio_url }, turn);
+      } else if (ev.type === "pcm") {
+        got = true;
+        playPcm(ev.data, ev.rate, turn);
+      } else if (ev.type === "error" && !got) {
+        throw new Error(ev.detail);
+      }
+    });
+  } catch {
+    // 服务端合成失败时退回设备朗读；用户自己点了停止就不读了
+    if (!got && !r.ctrl.signal.aborted && reading === r) enqueueSpeech({text:plain}, turn);
+  } finally {
+    if (turn === speech.turn) {
+      pcm.streaming = false;
+      checkIdle();
+    }
+  }
+  await playbackIdle();
+  if (reading === r) {
+    reading = null;
+    if (btn) btn.textContent = r.label;
+  }
+  resumeAfterReplay(turn);
+}
+
+// ---------- 对话：流式发送 ----------
+
+const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 160;
+
+async function readEvents(res, onEvent) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      if (chunk.startsWith("data: ")) onEvent(JSON.parse(chunk.slice(6)));
+    }
+  }
+}
+
+function setSending(on) {
+  state.sending = on;
+  updateActionBtn();
+}
+
+// 发一条消息（文字、截图、语音输入可以一起发）：先显示自己的消息，AI 回答边生成边显示；失败时可以重试
+async function sendText(text, image = null, audio = null, { check = true, spoken = false } = {}) {
+  if (state.sending) return toast("等 AI 回答完再发");
+  const images = Array.isArray(image) ? image : image ? [image] : []; // 一次最多 3 张截图
+  const first = !$("#messages .msg");
+  setSending(true);
+  let convId;
+  try {
+    convId = await ensureConversation(); // 新对话：发第一条消息时才创建
+  } catch (err) {
+    setSending(false);
+    return toast(err.message, 5000);
+  }
+  let userEl = appendMessage({ role: "user", text, image_urls: images.map((f) => URL.createObjectURL(f)),
+    audio_url: audio ? URL.createObjectURL(audio) : null });
+  captionYou(text, images); // 首页上也显示这一问
+  captionAi("");
+  const homeTurn = $("#vs-ai")?.closest?.(".vs-turn");
+  let saved = null; // 服务器存好的这条消息
+  let heard = audio ? h("div", { class: "muted" }, "识别中…") : null;
+  if (heard) userEl.append(heard);
+  const aiEl = h("div", { class: "msg assistant" }, h("span", { class: "muted" }, "思考中…"));
+  $("#messages").append(aiEl);
+  scrollToBottom();
+
+  const form = new FormData();
+  form.append("text", text);
+  images.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
+  if (audio) form.append("audio", audio, "speech.wav");
+  if (!check) form.append("check", "false");
+  if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
+  if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
+  let reply = "";
+  try {
+    const res = await fetch(`/api/conversations/${convId}/messages/stream`, { method: "POST", body: form });
+    if (res.status === 401) return (location.href = "/login");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `请求失败（${res.status}）`);
+    }
+    await readEvents(res, (ev) => {
+      if (ev.type === "user") {
+        saved = ev.message;
+        userEl.dataset.messageId = saved.id;
+        if (homeTurn) bindCaptionMessage(homeTurn, saved);
+      } else if (ev.type === "correction" && saved) {
+        const el = buildMessage({ ...saved, text: ev.text, correction: ev.correction });
+        userEl.replaceWith(el);
+        userEl = el;
+        heard = null;
+      } else if (ev.type === "delta") {
+        reply += ev.text;
+        const stick = nearBottom();
+        aiEl.replaceChildren(h("div", { class: "md" }, ...renderReply(reply)));
+        captionAi(reply);
+        if (stick) scrollToBottom();
+      } else if (ev.type === "transcript" && heard) {
+        heard.textContent = ev.text || "（没识别出文字，AI 照样听了原声）";
+        heard.className = ev.text ? "" : "muted";
+      } else if (ev.type === "done") {
+        aiEl.replaceWith(buildMessage(ev.message));
+        if (homeTurn) bindCaptionMessage(homeTurn, ev.message);
+        captionAi(ev.message.text, ev.message.markers);
+        if (spoken) readAloud(ev.message.text); // 说话转文字问的：回答读出来；打字问的不出声
+        if (ev.message.markers?.length) { // 打字时 Iris 也能放原声：算新的一轮，免得被当成已打断的
+          const turn = ++speech.turn;
+          ev.message.markers.forEach((mk) => handleMarker(mk, turn));
+        }
+        state.pending = true;
+        setTopbar();
+      } else if (ev.type === "error") {
+        if (!reply) throw new Error(ev.detail);
+        toast(`回答中断了：${ev.detail}`, 5000); // 已生成的部分会保存
+      }
+    });
+    if (first) {
+      refreshTitleLater(convId);
+      loadConversations();
+    }
+  } catch (err) {
+    aiEl.remove();
+    if (!reply && isNoSpeech(err)) {
+      userEl.remove(); // 没人说话：这条语音不留，重说就行
+      $("#vs-ai")?.closest(".vs-turn")?.remove();
+    } else if (!reply) {
+      heard?.remove();
+      markFailed(userEl, text, image, audio, check);
+      failTurn(err, () => { userEl.remove(); sendText(text, image, audio, { check, spoken }); });
+    }
+    if (currentPage !== "home" || reply) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
+  } finally {
+    setSending(false);
+  }
+}
+
+function markFailed(userEl, text, image, audio, check = true) {
+  userEl.classList.add("failed");
+  userEl.append(h("button", {
+    class: "retry-btn",
+    onclick: () => { userEl.remove(); sendText(text, image, audio, { check }); },
+  }, "发送失败，点这里重试"));
+}
+
+// 第一轮回答后 AI 会在后台起标题，过几秒取回来
+function refreshTitleLater(convId) {
+  setTimeout(async () => {
+    if (state.convId !== convId) return;
+    const conv = await api(`/api/conversations/${convId}`).catch(() => null);
+    if (conv && state.convId === convId) {
+      state.title = conv.title;
+      setTopbar();
+      loadConversations();
+    }
+  }, 6000);
+}
+
+// ---------- 对话：选中文字后追问、朗读 ----------
+
+function currentSelection() {
+  const sel = window.getSelection();
+  const text = sel.toString().trim();
+  if (!text || text.length > 300 || !sel.rangeCount) return null;
+  const node = sel.anchorNode;
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  if (!el?.closest("#messages .msg")) return null;
+  return { text, rect: sel.getRangeAt(0).getBoundingClientRect() };
+}
+
+function updateSelBar() {
+  const bar = $("#sel-bar");
+  const s = currentPage === "chat" && !voiceOpen() && currentSelection();
+  if (!s) return bar.classList.add("hidden");
+  bar.dataset.text = s.text;
+  bar.classList.remove("hidden");
+  const left = Math.min(Math.max(8, s.rect.left + s.rect.width / 2 - bar.offsetWidth / 2), window.innerWidth - bar.offsetWidth - 8);
+  bar.style.left = `${left}px`;
+  bar.style.top = `${Math.min(s.rect.bottom + 10, window.innerHeight - 150)}px`;
+}
+let selTimer;
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(updateSelBar, 250);
+});
+// 按下按钮时不让浏览器清掉选区
+$("#sel-bar").addEventListener("pointerdown", (e) => e.preventDefault());
+$("#sel-bar").addEventListener("click", (e) => {
+  const act = e.target.closest("button")?.dataset.act;
+  const text = $("#sel-bar").dataset.text;
+  if (!act || !text) return;
+  $("#sel-bar").classList.add("hidden");
+  if (act === "ask") {
+    window.getSelection().removeAllRanges();
+    sendText(`“${text}” 在这里是什么意思？怎么用？`);
+  } else {
+    readAloud(text);
+  }
+});
+
+// ---------- 记录过的 GAP：从资料页、历史里跳过去 ----------
+
+function openGapFromRecord(g) {
+  $("#gap-search").value = "";
+  gapState.category = "";
+  gapState.pending = { gapId: g.gap_id };
+  showTab("gaps");
+}
+
+// ---------- 登录 ----------
+
+async function logout(allDevices) {
+  const ok = await chooseDialog(allDevices
+    ? "退出所有设备？\n\n所有手机、电脑上的登录都会失效，包括这一台，大家都要重新输入访问密码。"
+    : "退出登录？", [{ label: allDevices ? "全部退出" : "退出", value: true, class: "btn-danger" }, { label: "取消", value: null }]);
+  if (!ok) return;
+  sleepIris();
+  stopPlayback();
+  if (hc.rec) await stopDictation(false);
+  hc.refs.length = 0;
+  renderRefs();
+  $("#hc-input").value = "";
+  try {
+    await api(state.status.accounts ? '/api/account/logout' : `/api/logout${allDevices ? "?all_devices=true" : ""}`, { method: "POST" });
+  } catch (err) { toast(err.message, 4000); return; }
+  try { localStorage.setItem('accountChanged', String(Date.now()) + Math.random()); } catch {}
+  location.replace("/login");
+}
+
+// ---------- 库状态：日历 ----------
+
+const cal = { month: null };
+const DAY_DOT = { done: "done", pending: "pending", failed: "pending", running: "running" };
+
+function describeDay(d) {
+  if (d.status === "running") return "正在整理…";
+  if (d.status === "failed") return `整理失败${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  if (d.status === "pending") return `还有 ${d.pending} 条消息没整理${d.gaps ? ` · 已入库 ${d.gaps} 个 GAP` : ""}`;
+  return d.gaps ? `已入库 ${d.gaps} 个 GAP` : "已整理，这天没有新的 GAP";
+}
+
+async function loadLibrary(month = cal.month) {
+  const res = await api(`/api/library/calendar${month ? `?month=${month}` : ""}`).catch((err) => toast(err.message, 4000));
+  if (!res) return;
+  cal.month = res.month;
+  const [y, m] = res.month.split("-").map(Number);
+  $("#cal-title").textContent = `${y} 年 ${m} 月`;
+  const byDay = new Map(res.days.map((d) => [d.day, d]));
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // 周一开头
+  const cells = ["一", "二", "三", "四", "五", "六", "日"].map((w) => h("div", { class: "cal-w" }, w));
+  for (let i = 0; i < lead; i++) cells.push(h("div", { class: "cal-cell blank" }));
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const key = `${res.month}-${String(d).padStart(2, "0")}`;
+    const info = byDay.get(key);
+    cells.push(h("button", {
+      type: "button", class: `cal-cell ${info ? DAY_DOT[info.status] : ""}${key === res.today ? " today" : ""}`,
+      disabled: info ? null : "", title: info ? describeDay(info) : null, onclick: () => info && showDayInfo(info),
+    }, h("span", { class: "cal-d" }, d), info && h("span", { class: "cal-n" }, info.status === "running" ? "…" : info.gaps)));
+  }
+  $("#calendar").replaceChildren(...cells);
+  $("#cal-detail").replaceChildren();
+}
+
+function shiftMonth(delta) {
+  const [y, m] = cal.month.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  loadLibrary(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+}
+$("#cal-prev").addEventListener("click", () => shiftMonth(-1));
+$("#cal-next").addEventListener("click", () => shiftMonth(1));
+
+function showDayInfo(d) {
+  const red = d.status === "pending" || d.status === "failed";
+  $("#cal-detail").replaceChildren(h("div", { class: "card day-card" },
+    h("b", {}, d.title), h("div", { class: "muted" }, describeDay(d)),
+    d.error && h("div", { class: "muted" }, `原因：${d.error}`),
+    h("div", { class: "actions" },
+      red && h("button", { class: "primary", onclick: () => retryDay(d) }, d.status === "failed" ? "重新整理" : "现在整理"),
+      h("button", { onclick: () => openDay(d.conversation_id) }, "查看这天的对话"),
+      d.gaps > 0 && h("button", { onclick: () => showPage("gaps") }, "去 GAP 库"))));
+}
+
+async function retryDay(d) {
+  try {
+    await api(`/api/days/${d.day}/organize`, { method: "POST" });
+  } catch (err) {
+    return toast(err.message, 4000);
+  }
+  toast("开始整理，好了日历会变绿");
+  for (const wait of [1500, 5000, 15000]) setTimeout(() => currentPage === "library" && loadLibrary(), wait);
+  loadLibrary();
+}
+
+// ---------- 历史：按天 ----------
+
+let historyRequest = 0;
+async function loadHistory() {
+  const request = ++historyRequest, epoch = navigationEpoch;
+  state.dayTitle = null;
+  $("#day-view").classList.add("hidden");
+  $("#day-list").classList.remove("hidden");
+  const days = await api("/api/days").catch((err) => toast(err.message, 4000));
+  if (!days || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
+  $("#day-list").replaceChildren(...days.map((d) => h("li", { onclick: () => openDay(d.conversation_id) },
+    h("div", {}, h("span", { class: `cal-dot ${DAY_DOT[d.status]}` }), ` ${d.title}${d.day === state.day ? "（今天）" : ""}`),
+    h("div", { class: "sub" }, describeDay(d)))));
+  if (!days.length) $("#day-list").append(h("div", { class: "empty" }, "还没聊过。回到 Iris，点一下她就能开始。"));
+}
+
+// 往天的会话只能查看；今天的回到打字页
+async function openDay(convId) {
+  if (convId === state.convId) { historyRequest++; return showPage("chat"); }
+  if (currentPage !== "history") showPage("history");
+  const request = ++historyRequest, epoch = navigationEpoch;
+  const conv = await api(`/api/conversations/${convId}`).catch(err => {
+    if (request === historyRequest && epoch === navigationEpoch) toast(err.message,4000);
+  });
+  if (!conv || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
+  $("#day-list").classList.add("hidden");
+  const view = $("#day-view");
+  view.classList.remove("hidden");
+  state.dayTitle = conv.title; // 顶栏标题就是这一天；它和功能栏里的其他页面同级，返回拉出功能栏
+  setTopbar();
+  view.replaceChildren(
+    h("p", { class: "muted day-note" }, "往天的对话只能查看"),
+    h("div", { class: "day-messages" },
+      ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
+}
+
+// ---------- 设置：一条一条的分组列表（大厂 App 那样）；复杂的（账号、人设、关于我）点进去编辑 ----------
+
+const VERSION_SOURCES = { user: "我改的", ai: "Iris 整理时更新", restore: "退回" };
+const SETTINGS_VIEWS = { account: "账号", agent: "人设与教学原则", profile: "关于我", trash: "垃圾箱" };
+// view：现在看的是哪个子页（null = 列表）；drafts：没保存的修改，离开子页也先留着，回来接着改
+const setUI = { view: null, mem: null, edge: null, drafts: {}, epoch: 0 };
+const MEM_FIELDS = { agent: ["agent"], profile: ["profile_user", "profile_ai"] };
+
+const chevron = () => h("span", { class: "set-chev", "aria-hidden": "true" });
+// 一行：左边名字（下面可带一行小字），右边是当前值 / 开关 / 箭头
+function setRow({ label, sub, value, onclick, control, danger }) {
+  return h("button", { type: "button", class: `set-row${danger ? " danger" : ""}`, onclick, role: control ? "switch" : null,
+    "aria-checked": control ? String(control.on) : null },
+    h("span", { class: "set-text" }, h("span", { class: "set-label" }, label), sub && h("span", { class: "set-sub" }, sub)),
+    value != null && h("span", { class: "set-value" }, value),
+    control ? h("span", { class: "set-switch", "aria-hidden": "true" }) : !danger && chevron());
+}
+const setGroup = (title, ...rows) => h("section", { class: "set-group" }, title && h("h4", {}, title), h("div", { class: "set-card" }, ...rows));
+// 开关：点了马上变样子，再去真正改设置；改失败就弹回来
+function setSwitch(label, sub, on, apply) {
+  const row = setRow({ label, sub, control: { on }, onclick: async () => {
+    const next = row.getAttribute("aria-checked") !== "true";
+    row.setAttribute("aria-checked", String(next));
+    haptic("tick");
+    if ((await apply(next)) === false) row.setAttribute("aria-checked", String(!next));
+  } });
+  return row;
+}
+
+async function loadSettings() {
+  const epoch = ++setUI.epoch;
+  setUI.view = null;
+  const [mem, edge] = await withSkeleton($("#settings"), 6, Promise.all([api("/api/memory").catch((err) => (toast(err.message, 4000), null)),
+    nativeEdgeSupported ? irisPlugin().edge().catch(() => null) : null]));
+  if (!mem || epoch !== setUI.epoch || currentPage !== "settings") return;
+  Object.assign(setUI, { mem, edge });
+  renderSettings();
+  // 安卓 App 里：显示装的是哪个版本
+  if (!appVersion) irisPlugin()?.appInfo?.().then((r) => {
+    if (r?.version) { appVersion = r.version; $("#app-version") && ($("#app-version").textContent = appVersionText()); }
+  }).catch(() => {});
+}
+
+function renderSettings(dir = 0) {
+  const view = setUI.view;
+  const box = $("#settings");
+  box.replaceChildren(view ? renderSettingsSub(view) : renderSettingsList());
+  setTopbar();
+  if (dir) subSlide(box.firstChild, dir);
+}
+
+function renderSettingsList() {
+  const st = state.status, edge = setUI.edge;
+  const name = st.username || "";
+  return h("div", { class: "set-list" },
+    st.auth && h("div", { class: "set-card set-account" }, setRow({
+      label: h("span", { class: "set-who" }, h("span", { class: "set-avatar", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
+        h("span", {}, name || "已登录")),
+      onclick: () => openSettingsView("account") })),
+    setGroup("Iris",
+      setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
+      setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
+    setGroup("通话",
+      setSwitch("显示字幕和回答卡片", "关掉时只听不看，练听力", state.captions, (on) => {
+        state.captions = on;
+        try { localStorage.setItem("captions", on ? "1" : "0"); } catch {}
+      }),
+      edge && setSwitch("边缘条", "回到桌面时留在屏幕右边，向内滑可截图问", edge.enabled, async (on) => {
+        try {
+          await irisPlugin().edge({ enabled: on });
+          if (on && !(await irisPlugin().overlay()).granted) await irisPlugin().requestOverlay();
+          setUI.edge = { ...setUI.edge, enabled: on };
+        } catch (err) { toast(err.message, 4000); return false; }
+      })),
+    setGroup("外观", // 深浅主题在功能栏左下角（太阳 / 月亮）
+      setRow({ label: "Iris 醒来的样子", value: IRIS_STYLES.find(([k]) => k === irisStyle())?.[1], onclick: pickIrisStyle })),
+    setGroup("对话", setRow({ label: "垃圾箱", sub: "移入后保留七天，可恢复单条消息", onclick: () => openSettingsView("trash") })),
+    h("p", { id: "app-version", class: "muted app-version" }, appVersionText()));
+}
+let appVersion = "";
+const appVersionText = () => `Saturn English${appVersion ? ` ${appVersion}` : ""}`;
+
+// 底部弹出的单选：打勾的是现在用的，点一下就换、收起
+function pickFrom(title, options, current, apply) {
+  showSheet(h("h3", { class: "sheet-title" }, title), h("div", { class: "set-card" }, ...options.map(([key, name, sub]) =>
+    h("button", { type: "button", class: "set-row", "aria-pressed": String(key === current), onclick: () => {
+      haptic("tick");
+      apply(key);
+      closeSheet();
+      if (currentPage === "settings" && !setUI.view) renderSettings();
+    } }, h("span", { class: "set-text" }, h("span", { class: "set-label" }, name), sub && h("span", { class: "set-sub" }, sub)),
+      h("span", { class: "set-check", "aria-hidden": "true" })))));
+}
+const pickIrisStyle = () => pickFrom("Iris 醒来的样子", IRIS_STYLE_INFO, irisStyle(), (key) => {
+  try { localStorage.setItem("irisStyle", key); } catch {}
+  Iris.setStyle(key);
+});
+const IRIS_STYLE_INFO = [["lamp", "雾中的光", "雾不收拢，深处亮起一盏光，跟着对话明暗、靠近"], ["ball", "凝成一团", "雾聚成一个球"]];
+
+function openSettingsView(view) {
+  setUI.view = view;
+  renderSettings(1);
+}
+// 退回列表。有没保存的修改先问一句
+async function settingsBack() {
+  const view = setUI.view;
+  if (!view) return false;
+  const dirty = (MEM_FIELDS[view] || []).filter((k) => k in setUI.drafts);
+  if (dirty.length) {
+    const act = await chooseDialog("修改还没保存", [{ label: "保存", value: "save", class: "primary" },
+      { label: "不保存", value: "drop", class: "btn-danger" }, { label: "继续编辑", value: null }]);
+    if (!act || setUI.view !== view) return false;
+    if (act === "save" && !(await saveMemory(view))) return false;
+    for (const k of dirty) delete setUI.drafts[k];
+  }
+  setUI.view = null;
+  renderSettings(-1);
+  return true;
+}
+
+function renderSettingsSub(view) {
+  if (view === "trash") return renderTrash();
+  if (view === "account") return renderAccountView();
+  const mem = setUI.mem;
+  const field = (key, { label, hint, rows, placeholder }) => {
+    const ta = h("textarea", { class: "set-input", rows: String(rows), "aria-label": label, placeholder },
+      setUI.drafts[key] ?? mem[key] ?? "");
+    ta.addEventListener("input", () => {
+      if (ta.value === (mem[key] ?? "")) delete setUI.drafts[key]; else setUI.drafts[key] = ta.value;
+      setTopbar();
+    });
+    return h("section", { class: "set-group" }, label && h("h4", {}, label), ta, hint && h("p", { class: "set-hint" }, hint));
+  };
+  if (view === "agent") return h("div", { class: "set-sub-page" },
+    field("agent", { rows: 16, hint: "相当于 agent.md：每次对话 Iris 都会完整读到。保存后下一句起生效。" }),
+    h("div", { class: "set-card" },
+      setRow({ label: "历史版本", onclick: () => showMemVersions("agent") }),
+      setRow({ label: "恢复默认", sub: "换成最初的内容，保存后才生效", onclick: () => {
+        const ta = $("#settings textarea");
+        ta.value = mem.agent_default;
+        ta.dispatchEvent(new Event("input"));
+        toast("已换成默认内容，点保存才生效");
+      } })));
+  return h("div", { class: "set-sub-page" },
+    field("profile_user", { label: "我写的", rows: 5, placeholder: "比如：目标是明年出国交流；别纠正我的口音，除非影响理解",
+      hint: "Iris 每次都会读到；整理时不会改动这部分。" }),
+    field("profile_ai", { label: "Iris 观察到的", rows: 9,
+      hint: "每次结束、整理完自动更新，约 500 字。写得不对可以直接改。" }),
+    h("div", { class: "set-card" }, setRow({ label: "历史版本", sub: "Iris 观察到的，保留最近 30 版", onclick: () => showMemVersions("profile_ai") })));
+}
+
+function renderTrash() {
+  const list = h("div", {}, h("p", { class: "muted" }, "正在读取…"));
+  const box = h("div", { class: "set-sub-page" },
+    h("p", { class: "set-hint" }, "每条消息自移入起保留七天，到期自动清除。已提炼的 GAP 保留。"), list);
+  api('/api/trash').then(({messages}) => {
+    if (!list.isConnected) return;
+    list.replaceChildren(...messages.map(m => {
+      const row = h('div', {class:'trash-entry', 'data-trash-id':m.id},
+        h('div', {class:'trash-meta'}, `${m.role==='user'?'我':'Iris'} · ${m.created_at.replace('T',' ').slice(0,16)}`),
+        h('p', {}, m.text || (m.image_urls.length ? '一条图片消息' : '一条语音或播放指令')),
+        ...m.image_urls.map(src=>h('img',{src,alt:'消息图片'})),
+        m.audio_url && h('audio',{src:m.audio_url,controls:'',preload:'none'}),
+        h('div',{class:'trash-meta'}, `剩余 ${Math.max(1,Math.ceil(m.remaining_seconds/86400))} 天 · 到期 ${m.expires_at.replace('T',' ').slice(0,16)}`));
+      const restore = h('button',{type:'button',onclick:async()=>{
+        restore.disabled=true;
+        try {
+          const result=await api(`/api/trash/${m.id}/restore`,{method:'POST'});
+          row.remove(); if (!list.children.length) list.append(h('p',{class:'muted'},'垃圾箱是空的'));
+          if (result.conversation_id===state.convId && !state.sending) {
+            const conv=await api(`/api/conversations/${state.convId}`);
+            if (conv.id===state.convId && !state.sending) {
+              $('#messages').replaceChildren(...conv.messages.map(message=>buildMessage(message)));
+              renderStream(conv.messages);
+            }
+          }
+          toast('已恢复到原来的位置');loadDrawerHistory();
+        } catch(err){restore.disabled=false;toast(err.message,4000);}
+      }},'恢复');
+      row.append(restore); return row;
+    }));
+    if (!messages.length) list.append(h('p',{class:'muted'},'垃圾箱是空的'));
+  }).catch(err=>{if(list.isConnected)list.replaceChildren(h('p',{class:'muted'},err.message));});
+  return box;
+}
+
+function renderAccountView() {
+  const st = state.status, name = st.username || "";
+  return h("div", { class: "set-sub-page" },
+    h("div", { class: "set-profile" }, h("span", { class: "set-avatar big", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
+      h("b", {}, name || "已登录")),
+    h("div", { class: "set-card" },
+      setRow({ label: "退出登录", danger: true, onclick: () => logout(false) }),
+      !st.accounts && setRow({ label: "退出所有设备", sub: "所有手机、电脑上的登录都会失效", danger: true, onclick: () => logout(true) })));
+}
+
+// 子页右上角的“保存”：只有改过才出现
+function settingsTopAction() {
+  const view = setUI.view;
+  if (!(MEM_FIELDS[view] || []).some((k) => k in setUI.drafts)) return null;
+  return h("button", { class: "ghost top-btn top-save", onclick: () => saveMemory(view) }, "保存");
+}
+async function saveMemory(view) {
+  try {
+    for (const k of MEM_FIELDS[view].filter((key) => key in setUI.drafts)) {
+      const r = await api(`/api/memory/${k}`, jsonBody("PUT", { content: setUI.drafts[k] }));
+      setUI.mem[k] = r.content;
+      delete setUI.drafts[k];
+    }
+    haptic("tick");
+    toast("已保存");
+    setTopbar();
+    return true;
+  } catch (err) {
+    toast(err.message, 4000);
+    return false;
+  }
+}
+
+async function showMemVersions(key) {
+  const list = await api(`/api/memory/${key}/versions`).catch((err) => toast(err.message, 4000));
+  if (!list) return;
+  showSheet(h("h3", { class: "sheet-title" }, key === "agent" ? "人设的历史版本" : "Iris 观察到的 · 历史版本"),
+    !list.length && h("p", { class: "muted" }, "还没有历史版本"),
+    ...list.map((v) => h("details", { class: "set-version" },
+      h("summary", {}, `${v.created_at.slice(0, 16).replace("T", " ")} · ${VERSION_SOURCES[v.source] || v.source}`),
+      h("pre", { class: "ver-text" }, v.content || "（空）"),
+      h("button", { type: "button", onclick: async () => {
+        const r = await api(`/api/memory/versions/${v.id}/restore`, { method: "POST" }).catch((err) => toast(err.message, 4000));
+        if (!r) return;
+        setUI.mem[r.key] = r.content;
+        delete setUI.drafts[r.key];
+        closeSheet();
+        toast("已退回到这一版");
+        if (currentPage === "settings" && setUI.view) renderSettings();
+      } }, "退回到这一版"))));
+}
+
+// ===== 页面里的下一层 =====
+// 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；返回键、‹、从左往右划都退回上一层。
+// 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
+function subLevel() {
+  if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, action: settingsTopAction() };
+  if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
+  return null;
+}
+// 进出下一层时内容的过渡：进去从右边推进来，退回从左边回来（Material 的“同轴切换”）
+function subSlide(el, dir) {
+  window.scrollTo(0, 0);
+  if (!el || reduceMotion) return;
+  el.animate([{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
+    { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+}
+// 从左往右划：这一层跟着手指往右退，过了三分之一（或甩一下）就退回上一层（和系统的返回手势一个意思）
+const subSwipe = { id: null };
+$("#main").addEventListener("pointerdown", (e) => {
+  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
+  Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
+}, true);
+addEventListener("pointermove", (e) => {
+  const s = subSwipe;
+  if (s.id !== e.pointerId) return;
+  const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+  if (!s.axis) {
+    if (Math.hypot(dx, dy) < 10) return;
+    s.axis = dx > Math.abs(dy) ? "x" : "y";
+    if (s.axis === "y") return void (s.id = null);
+  }
+  const now = performance.now();
+  s.v = (Math.max(0, dx) - s.dx) / Math.max(8, now - s.t);
+  s.dx = Math.max(0, dx); s.t = now;
+  const page = $(`#page-${currentPage}`);
+  page.style.transform = `translateX(${s.dx}px)`;
+  page.style.opacity = String(1 - Math.min(0.6, s.dx / innerWidth));
+});
+const endSubSwipe = async (e) => {
+  const s = subSwipe;
+  if (s.id !== e.pointerId) return;
+  s.id = null;
+  if (s.axis !== "x") return;
+  window.TapControl?.claim(e.pointerId);
+  const page = $(`#page-${currentPage}`);
+  const from = { transform: page.style.transform, opacity: page.style.opacity };
+  const reset = () => { page.style.transform = page.style.opacity = ""; };
+  const snapBack = () => page.animate([from, { transform: "none", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" }).finished.then(reset);
+  if (!(e.type === "pointerup" && (s.dx > innerWidth / 3 || s.v > 0.5))) return snapBack();
+  const sub = subLevel();
+  // 先让这一层顺着手势滑出去，再换成上一层（上一层从左边回来）
+  await page.animate([from, { transform: `translateX(${innerWidth * 0.4}px)`, opacity: 0 }], { duration: 140, easing: "ease-in", fill: "forwards" }).finished;
+  const done = await sub?.back();
+  page.getAnimations().forEach((a) => a.cancel());
+  if (done === false) { Object.assign(page.style, from); return snapBack(); } // 选了“继续编辑”
+  reset();
+};
+addEventListener("pointerup", endSubSwipe);
+addEventListener("pointercancel", endSubSwipe);
+
+// ---------- 启动 ----------
+
+(async function init() {
+  state.status = await api("/api/status");
+  $("#mock-banner").classList.toggle("hidden", !state.status.mock);
+  try { state.captions = localStorage.getItem("captions") !== "0"; } catch {}
+  Iris.mount($("#iris-stage"));
+  Iris.setStyle(irisStyle());
+  applyTheme();
+  applyInsets();
+  Iris.onRecallTap(recallAsk);
+  await listenToBubble();
+  await loadToday().catch((err) => toast(err.message, 5000));
+  showPage("home");
+  welcomeBack();
+  firstRunIntro();
+  listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
+  listenToEdge();
+})();
