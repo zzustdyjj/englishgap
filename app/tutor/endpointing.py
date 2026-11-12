@@ -1,6 +1,7 @@
 """Endpoint choices are measurable configuration, never evidence of proficiency."""
 from dataclasses import dataclass
 import math
+import re
 from statistics import median
 
 
@@ -24,6 +25,24 @@ def choose_endpoint_policy(profile,capabilities):
     # Deliberately no inferred level, persistent preference, automatic hint or GAP.
     candidate=capabilities.get('semantic_vad') and capabilities.get('semantic_validated')
     return EndpointPolicy(mode='semantic_candidate' if candidate else 'current')
+
+
+def continuation_wait_ms(transcript):
+    """A small grace period, not a grammar checker or a semantic end detector.
+
+    Measured from provider speech_stopped; ASR/model latency consumes the budget.
+    Only obvious trailing hesitation gets extra time. Never delay every short or
+    grammatically imperfect learner utterance, and never infer a GAP from this.
+    """
+    text = transcript.strip().lower()
+    if not text or text.endswith(('?', '？')):
+        return 0
+    text = re.sub(r'[\s.,，。!！…;；:：]+$', '', text)
+    if re.search(r'(?:\b(?:um|uh|erm)|[嗯呃]+|我想说的是|我想说|就是说|因为|然后)$', text):
+        return 1400
+    if len(text.split()) >= 3 and re.search(r'\b(?:to|and|because|if|the|a|an)\s*$', text):
+        return 1400
+    return 0
 
 
 def summarize_trials(trials):

@@ -1,0 +1,85 @@
+"""Local mock only: real DOM and player ownership, no microphone/model requests."""
+import os
+from playwright.sync_api import sync_playwright
+
+BASE=os.environ.get('BASE','http://127.0.0.1:8796')
+if not BASE.startswith(('http://127.0.0.1:', 'http://localhost:')):
+    raise SystemExit('Only localhost mock is allowed')
+
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(channel='msedge',args=['--autoplay-policy=no-user-gesture-required'])
+    page=browser.new_page(viewport={'width':400,'height':860},has_touch=True,is_mobile=True)
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(BASE);page.wait_for_function("typeof liveVoice !== 'undefined' && currentPage==='home'")
+    page.evaluate("""() => {
+      state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
+      hf.lastFrameAt=Date.now();state.status.tts='server';
+      liveVoiceEvent({type:'speech_start',turn:'one'});
+      liveVoiceEvent({type:'speech_stop',turn:'one'});
+      liveVoiceEvent({type:'cancelled',turn:'one'});
+      liveVoiceEvent({type:'speech_start',turn:'two'});
+      liveVoiceEvent({type:'transcript',turn:'one',text:'First actual utterance',
+        user:{id:90001,role:'user',text:'First actual utterance',markers:[]}});
+    }""")
+    assert page.evaluate("liveTurns.get('one').userEl.isConnected"), '迟到的真实转写不能丢在已删除节点上'
+    assert page.evaluate("hf.state==='capturing' && !state.sending"), '旧转写不能重置新输入'
+    page.evaluate("liveVoiceEvent({type:'speech_stop',turn:'two'});liveVoiceEvent({type:'continuation_wait',turn:'two'});")
+    assert page.evaluate("hf.state==='continuing'"), '额外等候应与处理状态区分'
+    page.evaluate("liveVoiceEvent({type:'responding',turn:'two'})")
+    assert page.evaluate("hf.state==='waiting' && state.sending")
+    page.evaluate("liveVoiceEvent({type:'turn_error',turn:'two',detail:'识别暂时失败，可以继续说'})")
+    assert page.evaluate("hf.on && !state.sending && hf.state==='listening'"), '单句失败不能挂断通话'
+    page.evaluate("hf.muted=true;liveVoiceEvent({type:'reconnecting'});")
+    assert page.evaluate("hf.on && hf.connecting && hf.muted"), '重连仍保持麦克风所属通话和静音意图'
+    page.evaluate("liveVoiceEvent({type:'ready',reconnected:true,audio_control:true})")
+    assert page.evaluate("hf.on && !hf.connecting && hf.muted")
+    print('PASS cancelled late transcript, continuation states, recoverable failure and reconnect mute')
+
+    page.evaluate("""() => {
+      hf.muted=false;liveVoiceEvent({type:'speech_start',turn:'old-plan'});
+      stopPlayback(); // local barge-in confirmed; provider speech_started is still in flight
+      liveVoiceEvent({type:'tutor_step',turn:'old-plan',plan_id:'stale',step_id:'0',revision:0,kind:'wait'});
+    }""")
+    assert page.evaluate("!liveTurns.get('old-plan').planActive"), '本机已打断后，迟到的工具步骤不能复活'
+
+    result=page.evaluate("""() => {
+      liveVoiceEvent({type:'speech_start',turn:'error-audio'});
+      liveVoiceEvent({type:'speech_stop',turn:'error-audio'});
+      liveVoiceEvent({type:'pcm',turn:'error-audio',rate:24000,data:btoa(String.fromCharCode(1,0).repeat(24000))});
+      const before=pcm.sources.size;
+      liveVoiceEvent({type:'turn_error',turn:'error-audio',detail:'Interrupted'});
+      return {before,after:pcm.sources.size,playing:speech.playing};
+    }""")
+    assert result['before']>0 and result['after']==0 and not result['playing'], ('error left scheduled audio alive',result)
+
+    result=page.evaluate("""() => {
+      stopPlayback();const turn=++speech.turn;hf.on=false;
+      const played=[];const original=player.play;
+      player.play=()=>{played.push(player.src);return Promise.resolve()};
+      enqueueSpeech({url:'/audio/first.wav'},turn);const ended=player.onended;
+      enqueueSpeech({url:'/audio/second.wav'},turn);
+      ended();ended();
+      const stillSecond=speech.playing;
+      // A PCM chunk cannot play on top of an active file.
+      playPcm(btoa(String.fromCharCode(1,0).repeat(2400)),24000,turn);
+      const sources=pcm.sources.size;
+      stopPlayback();player.play=original;
+      return {stillSecond,sources,played:played.length};
+    }""")
+    assert result['stillSecond'] and result['played']==2, ('duplicate ended advanced a newer item',result)
+    assert result['sources']==0, ('PCM overlapped file playback',result)
+
+    pauses=page.evaluate("""async () => {
+      stopPlayback();const play=player.play,pause=player.pause;let rejectOld,pauses=0;
+      player.pause=()=>{pauses++};player.src='/audio/old.wav';
+      player.play=()=>new Promise((resolve,reject)=>{rejectOld=reject});
+      enqueueSpeech({url:'/audio/old.wav',start:0,end:1},++speech.turn);
+      stopPlayback();player.play=()=>Promise.resolve();
+      enqueueSpeech({url:'/audio/new.wav'},++speech.turn);pauses=0;
+      rejectOld(new Error('old play failed'));await Promise.resolve();await Promise.resolve();
+      const count=pauses;stopPlayback();player.play=play;player.pause=pause;return count;
+    }""")
+    assert pauses==0, '旧片段迟到的 play rejection 不得暂停新一轮'
+    assert not errors,errors
+    print('PASS playback callback ownership and PCM/file exclusion')
+    browser.close()
