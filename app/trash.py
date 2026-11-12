@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 
 def _invalidate(db, msg):
+    from .gap_learning.evidence import invalidate_sources
+    invalidate_sources(db, [msg.id], 'deleted' if msg.deleted_at else 'restore')
     conv = db.get(Conversation, msg.conversation_id)
     if conv:
         conv.summary = conv.summary_upto = None

@@ -61,6 +61,12 @@ def observe(user_id, reply_id, ctx=None, heard=None, control=False):
 
 
 def schedule(user_id, reply_id, *, ctx=None, heard=None, control=False):
+    from ..gap_learning.opportunities import complete_turn
+    from ..gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        with SessionLocal() as db:
+            complete_turn(db,user_id,reply_id)
+            db.commit()
     if not coaching.enabled() or llm.is_mock():
         return
     # Preserve request-time date/scope even if completion/queueing crosses midnight.

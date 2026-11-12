@@ -80,6 +80,8 @@ def purge_message_audio(db,message_ids):
     """Purge derived evidence with its source when trash retention expires, or a conversation is removed."""
     from .models import AudioAnalysis,WordAlignment,TranscriptConfirmation,LearningEvidence,TutorPlanRecord
     ids=set(message_ids);paths=set()
+    from ..gap_learning.evidence import purge_sources
+    purge_sources(db,ids)
     from . import coaching
     if coaching.enabled():
         from .coaching_models import CoachingObservation

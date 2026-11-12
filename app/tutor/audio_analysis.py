@@ -108,7 +108,13 @@ def confirm_transcript(db,analysis_id,resolved,confirmation_message_id):
         return old
     result=TranscriptConfirmation(analysis_id=analysis_id,source_message_id=src.id,
             confirmation_message_id=confirmation.id,original_transcript=src.text,resolved_transcript=resolved)
-    db.add(result);db.flush();return result
+    db.add(result);db.flush()
+    from ..gap_learning.evidence import invalidate_sources
+    invalidate_sources(db,[src.id],'edited')
+    from ..gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        src.record_batch_id=None
+    return result
 
 
 def words(text):return re.findall(r"[a-z]+(?:'[a-z]+)?|[\u4e00-\u9fff]",text.casefold())

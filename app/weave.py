@@ -147,6 +147,10 @@ def apply_reviews(db: Session, conv: Conversation, batch: RecordBatch, reviews: 
     - 专门复习（drill）：直接答对 / 提示后答对 / 没答对
     - 织入聊天（chat）：自己用对了是最强的证据；又犯了同样的错算没想起来（纠错要在那句上标出了问题才算）
     结果并进本次记录的 results；作答前的进度存进 batch.before，撤销记录时恢复。"""
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.recording import apply_reviews as apply_learning
+        return apply_learning(db, conv, batch, reviews, gaps, pending, results)
     by_id = {g.id: g for g in gaps}
     drill = set(drill_ids or [])
     before = dict(batch.before or {})

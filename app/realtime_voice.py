@@ -325,6 +325,9 @@ class Bridge:
                 conv = self.api._get_conv(db, self.conv_id)
                 msg = Message(conversation_id=conv.id, role='user', text=turn.transcript,
                               audio_path=voice.write_wav(audio,16000) if audio else None)
+                from .gap_learning.rollout import enabled as gap_learning_enabled
+                if gap_learning_enabled() and turn.input_incomplete:
+                    msg.kind='incomplete'
                 db.add(msg); self.api._set_title(conv, turn.transcript); db.commit()
                 from .tutor import coaching
                 if coaching.enabled():

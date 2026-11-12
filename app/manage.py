@@ -22,6 +22,9 @@ class UnitClash(Exception):
 def delete_gap(db: Session, gap: Gap):
     """删除 GAP；单元下已没有 GAP 时一并删除单元。"""
     unit = gap.unit
+    from .gap_learning.models import GapEvidence, GapLearningState, ReviewOpportunity
+    for cls in (GapEvidence, GapLearningState, ReviewOpportunity):
+        db.query(cls).filter(cls.gap_id==gap.id).delete(synchronize_session=False)
     db.delete(gap)
     db.flush()
     db.expire(unit, ["gaps"])
@@ -35,11 +38,16 @@ def undo_batch(db: Session, batch: RecordBatch):
     """撤销一次记录：删掉本次的遭遇；本次新建、且没有别的遭遇的 GAP 删掉；
     已有 GAP 的复习进度恢复到记录前（之后复习过的保持现状，以免抹掉复习进度）。
     这段消息变回“未记录”，可以继续聊完再记。"""
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    learning_ids=set()
+    if gap_learning_enabled():
+        from .gap_learning.scheduling import invalidate_batch
+        learning_ids=invalidate_batch(db,batch.id)
     encounters = db.query(Encounter).filter(Encounter.record_batch_id == batch.id).all()
     before = batch.before or {}
     # 这次记录里判出的“对话中复习”一起撤掉，复习进度下面按快照恢复
     for attempt in db.query(ReviewAttempt).filter(ReviewAttempt.record_batch_id == batch.id).all():
-        if attempt.verdict != "used" and (g := db.get(Gap, attempt.gap_id)) is not None:
+        if attempt.gap_id not in learning_ids and attempt.verdict != "used" and (g := db.get(Gap, attempt.gap_id)) is not None:
             g.review_count = max(0, g.review_count - 1)
         db.delete(attempt)
     db.flush()
@@ -58,10 +66,13 @@ def undo_batch(db: Session, batch: RecordBatch):
         snap = before.get(str(gap.id))
         if snap is None:  # 本次新建的
             if not gap.encounters:
-                delete_gap(db, gap)
+                from .gap_learning.models import GapEvidence
+                from .gap_learning.evidence import valid_row
+                if not any(valid_row(db,r) for r in db.scalars(select(GapEvidence).where(GapEvidence.gap_id==gap.id))):
+                    delete_gap(db, gap)
         else:
             db.expire(gap, ["reviews"])
-            if not any(r.created_at >= batch.created_at for r in gap.reviews):
+            if gap.id not in learning_ids and not any(r.created_at >= batch.created_at for r in gap.reviews):
                 schedule.restore(gap, snap)
     db.query(Message).filter(Message.record_batch_id == batch.id).update({Message.record_batch_id: None})
     db.delete(batch)
@@ -189,6 +200,8 @@ def delete_conversations(db: Session, ids: list[int]) -> int:
     # 正常关系隐藏垃圾箱消息；整段会话的旧清理入口仍须处理所有子行。
     messages = list(db.scalars(select(Message).where(Message.conversation_id.in_([c.id for c in convs]))))
     paths = {p for m in messages for p in (*m.images, m.audio_path) if p}
+    from .gap_learning.evidence import purge_sources
+    purge_sources(db,[m.id for m in messages if not m.deleted_at],archive=True)
     from .tutor.audio import purge_message_audio
     paths.update(purge_message_audio(db,{m.id for m in messages}))
     for m in messages:

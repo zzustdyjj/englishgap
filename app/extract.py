@@ -271,6 +271,15 @@ def refresh_status(gap: Gap, strength: str, merged: bool = False) -> bool:
     - 观察中：遇到强证据，或在不同对话中累计出现，升级为学习中
     - 学习中又在别的对话里遇到（又问、又犯）：算一次没想起来，稳定度下降"""
     before = gap.status
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        # Legacy callers (e.g. extra errors in a dedicated review) may add an
+        # observation, but only the validated event ledger can score a lapse.
+        occasions={e.conversation_id for e in gap.encounters}
+        if gap.status=='observing' and (strength=='strong' or len(occasions)>=UPGRADE_CONVERSATIONS):
+            gap.status='active';schedule.reset(gap)
+            gap.stability=2.0
+        return before!='active' and gap.status=='active'
     if gap.status == "solved":
         gap.status = "active"
     elif gap.status == "observing":
@@ -350,6 +359,10 @@ def _conversation_unit(data: dict, units: list[Unit]) -> Unit | None:
 def apply_items(db: Session, conv: Conversation, batch: RecordBatch, items: list, candidates: list[Unit],
                 image_map: dict[int, str], audio_map: dict[int, str],
                 conversation_units: list[Unit] | None = None) -> list[dict]:
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.recording import apply_items as apply_learning
+        return apply_learning(db, conv, batch, items, candidates, image_map, audio_map)
     results: list[dict] = []
     touched: set[tuple[int, str]] = set()  # 本批已处理的 (单元, GAP 类型)，避免重复留观察
     before: dict[str, dict] = {}  # 已有 GAP 在本批之前的复习进度，撤销记录时恢复
@@ -497,6 +510,12 @@ def record_misheard(db: Session, conv: Conversation, msg: Message) -> list[dict]
     batch = RecordBatch(conversation_id=conv.id)
     db.add(batch)
     db.flush()
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.recording import record_misheard as observe
+        results=observe(db,conv,msg,batch)
+        batch.results=results;db.commit()
+        return results
     results = apply_items(db, conv, batch, items, [], {}, audio_map)
     db.commit()
     return results
@@ -629,21 +648,48 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
     review_gaps = weave.judge_list(db, conv, candidates, drill_ids)  # 学生可能在对话里自己用上了以前的 GAP
     if review_gaps:
         parts.append({"type": "text", "text": weave.prompt_block(review_gaps, drill_ids) + "\n" + EXTRACT_REVIEW_RULES})
-    messages = [{"role": "system", "content": EXTRACT_SYSTEM}, {"role": "user", "content": parts}]
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    new_learning = gap_learning_enabled()
+    extra_rules = ''
+    if new_learning:
+        from .gap_learning.prompts import RECORD_RULES, source_block
+        from .gap_learning.evidence import digest, text_of
+        learning_sources={m.id:digest(text_of(db,m)) for m in earlier+pending if not m.deleted_at}
+        extra_rules = RECORD_RULES
+        parts.append({"type": "text", "text": source_block(db, earlier + pending)})
+    messages = [{"role": "system", "content": EXTRACT_SYSTEM + extra_rules}, {"role": "user", "content": parts}]
     try:
         data = llm.parse_json(llm.complete(messages, model=model))
     except llm.LLMError:  # 输出很长时偶尔会写坏 JSON：再要一次
         data = llm.parse_json(llm.complete(messages, model=model))
     items = data.get("items") or []
+    if new_learning:
+        allowed_sources={m.id for m in pending if m.role=='user'}
+        for mid,fingerprint in learning_sources.items():
+            source=db.get(Message,mid)
+            if source is None:
+                raise llm.LLMError('学习来源已变化，请稍后重新整理')
+            db.refresh(source)
+            if source.deleted_at or digest(text_of(db,source))!=fingerprint:
+                raise llm.LLMError('学习来源已变化，请稍后重新整理')
+        items=[item for item in items if isinstance(item,dict)
+               and isinstance(item.get('learning'),dict)
+               and item['learning'].get('source_id') in allowed_sources]
     if missed := _uncovered(cands, items, data.get("skipped")):
         log.warning("会话 %s 整理时漏了当场标出的候选：%s", conv.id, "、".join(missed))
 
-    items = _ensure_misheard_items(pending, items, audio_map)
+    if not new_learning:
+        items = _ensure_misheard_items(pending, items, audio_map)
 
     batch = RecordBatch(conversation_id=conv.id)
     db.add(batch)
     db.flush()
     results = apply_items(db, conv, batch, items, candidates, image_map, audio_map, conversation_units)
+    if new_learning:
+        from .gap_learning.recording import record_misheard as observe_misheard
+        for msg in pending:
+            if msg.role=='assistant' and msg.misheard:
+                results+=observe_misheard(db,conv,msg,batch)
     if review_gaps:
         results = weave.apply_reviews(db, conv, batch, data.get("reviews") or [], review_gaps, pending, results,
                                       drill_ids)

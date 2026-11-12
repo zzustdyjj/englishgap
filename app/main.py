@@ -976,6 +976,16 @@ def _drill_block(db: Session, conv: Conversation, live: bool = False) -> str:
     last_ai = next((m for m in reversed(talk) if m.role == "assistant"), None)
     asked = [db.get(Gap, i) for i in markers.review_ids(last_ai.text if last_ai else "")]
     drilling = bool(asked) or any(REVIEW_INTENT.search(m.text or "") for m in talk[-2:] if m.role == "user")
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.opportunities import PRACTICE, DECLINE
+        from .gap_learning.models import ReviewOpportunity
+        last_user=next((m for m in reversed(talk) if m.role=='user'),None)
+        explicit=bool(last_user and PRACTICE.search(last_user.text or '') and not DECLINE.search(last_user.text or ''))
+        incidental=bool(last_ai and db.scalar(select(ReviewOpportunity.id).where(ReviewOpportunity.output_id==last_ai.id)))
+        drilling=explicit or (bool(asked) and not incidental and not (last_user and DECLINE.search(last_user.text or '')))
+        if not drilling:
+            return ''
     for g in asked:  # 正在问的那条一定要在单子里（带答案）
         if g is not None and g not in picked:
             picked.insert(0, g)
@@ -1020,10 +1030,16 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     from .tutor import coaching
     tutor_on = db is not None and feature_enabled(db, 'teaching_policy')
     policy = teaching_policy(None, tutor_intent or TurnIntent())
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if db is not None and gap_learning_enabled():
+        from .gap_learning.opportunities import prompt_block
+        weave_context=prompt_block(db,conv,tutor_context,blocked=bool(tutor_intent and not policy.allow_weave))
+    else:
+        weave_context=(weave.rules(weave.targets(db, conv)) if db is not None and (not tutor_on or tutor_intent is None or policy.allow_weave) else "")
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
-              + (weave.rules(weave.targets(db, conv)) if db is not None and (not tutor_on or tutor_intent is None or policy.allow_weave) else "")
+              + weave_context
               + (_drill_block(db, conv, live=live) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
         system += f"\n\n## 今天早些时候聊过的（摘要）\n{conv.summary}"
@@ -1879,8 +1895,13 @@ def review_next(ahead: bool = False, db: Session = Depends(get_db)):
 
 def _finish_attempt(db: Session, gap: Gap, attempt: ReviewAttempt) -> dict:
     attempt.before = schedule.snapshot(gap)
-    schedule.apply(gap, attempt.verdict)
-    gap.review_count += 1
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.scheduling import apply_attempt
+        apply_attempt(db,gap,attempt)
+    else:
+        schedule.apply(gap, attempt.verdict)
+        gap.review_count += 1
     db.add(attempt)
     db.flush()
     return attempt_out(attempt)
@@ -1957,12 +1978,18 @@ def dispute_attempt(attempt_id: int, body: DisputeIn, db: Session = Depends(get_
     gap = attempt.gap
     if gap.reviews[-1].id != attempt.id or not attempt.before:
         raise HTTPException(400, "只能纠正这张卡最近一次的判定")
-    schedule.restore(gap, attempt.before)
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if not gap_learning_enabled():
+        schedule.restore(gap, attempt.before)
     attempt.verdict = body.verdict
     attempt.disputed = body.verdict != attempt.ai_verdict
     attempt.dispute_reason = (body.reason or "").strip() or None
     attempt.dispute_reviewed = False
-    schedule.apply(gap, body.verdict)
+    if gap_learning_enabled():
+        from .gap_learning.scheduling import apply_attempt
+        apply_attempt(db,gap,attempt)
+    else:
+        schedule.apply(gap, body.verdict)
     if body.verdict == "pass" and attempt.feedback:  # 判为通过：AI 当时指出的“新错误”不成立，撤掉观察
         review.undo_new_errors(db, attempt.feedback.get("observation_ids") or [])
         attempt.feedback = {**attempt.feedback, "observation_ids": []}

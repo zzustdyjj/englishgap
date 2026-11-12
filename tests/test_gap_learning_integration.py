@@ -1,0 +1,98 @@
+from datetime import datetime,timedelta
+import pytest
+from sqlalchemy import select
+from test_gap_recording import db,source,apply,item
+from test_gap_scheduling import result
+from app import main,extract,manage,trash
+from app.models import Message,Gap,RecordBatch,ReviewAttempt
+from app.gap_learning.models import GapEvidence
+
+
+def test_http_prompt_and_completion_finalize_opportunity(db):
+    from app.tutor.coaching import request_context
+    from app.gap_learning.models import ReviewOpportunity
+    from app.tutor.coaching_observer import schedule
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    g.due_at=datetime.now()-timedelta(days=1)
+    for e in g.encounters:e.created_at=datetime.now()-timedelta(days=2)
+    a2,u2=source(db,'I rode my bike to the laboratory this morning.',prior='How was your morning?',cid=u.conversation_id)
+    history=main._chat_history(db.get(main.Conversation,u.conversation_id),tutor_context=request_context(u2))
+    assert '纯拓展不自动加入复习' in history[0]['content']
+    row=db.scalars(select(ReviewOpportunity).where(ReviewOpportunity.source_id==u2.id)).first()
+    assert row
+    reply=Message(conversation_id=u.conversation_id,role='assistant',text=f'[复习:{g.id}] Did you get there?')
+    db.add(reply);db.commit()
+    schedule(u2.id,reply.id)
+    db.refresh(row);assert row.state=='emitted'
+
+
+def test_frozen_voice_and_ordinary_prompts_unchanged(db,monkeypatch):
+    from app.tutor.coaching import request_context
+    a,u=source(db)
+    monkeypatch.delenv('GAP_LEARNING_DEV')
+    prompt=main._chat_history(db.get(main.Conversation,u.conversation_id),tutor_context=request_context(u))[0]['content']
+    assert '纯拓展不自动加入复习' not in prompt
+
+
+def test_dedicated_attempt_and_dispute_replay(db):
+    from app.gap_learning import scheduling
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    attempt=ReviewAttempt(gap_id=g.id,mode='text',answer_text='The battery died.',verdict='pass',ai_verdict='pass')
+    main._finish_attempt(db,g,attempt)
+    assert g.review_count==1
+    s=g.stability
+    attempt.verdict='fail';scheduling.apply_attempt(db,g,attempt)
+    assert g.review_count==1 and g.lapses==1 and g.stability<s
+
+
+def test_audio_not_heard_is_unassessed(db):
+    from app.gap_learning import scheduling
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id']);g.category='听力'
+    a2,u2=source(db,'The battery stopped working.',prior='What did you hear?',cid=u.conversation_id)
+    ev=result(db,g,u2,a2,day=2);ev.evidence.heard_without_text=False
+    before=g.stability;scheduling.apply_result(db,g,ev)
+    assert g.stability==before
+
+
+def test_unfinished_utterance_never_becomes_gap(db):
+    a,u=source(db,'I was enjoying');u.kind='incomplete'
+    assert apply(db,a,u)==[]
+
+
+def test_archive_keeps_learning_and_trash_purge_removes_evidence(db):
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    gid=g.id
+    row_ids=list(db.scalars(select(GapEvidence.id).where(GapEvidence.source_id==u.id)))
+    manage.delete_conversations(db,[u.conversation_id])
+    rows=[db.get(GapEvidence,rid) for rid in row_ids]
+    assert rows and all(r.archived for r in rows)
+    a2,u2=source(db);g2=db.get(Gap,apply(db,a2,u2,key='different#含义')[0]['gap_id'])
+    trash.move(db,u2.id)
+    u2.deleted_at=datetime.now()-timedelta(days=8);db.commit()
+    trash.purge_expired(db)
+    assert not db.scalars(select(GapEvidence).where(GapEvidence.source_id==u2.id)).first()
+
+
+def test_record_batch_cannot_reuse_old_source(db,monkeypatch):
+    a,u=source(db);apply(db,a,u)
+    old=u.id
+    a2,u2=source(db,'还有别的表达吗？',cid=u.conversation_id)
+    batch=RecordBatch(conversation_id=u.conversation_id);db.add(batch);db.flush()
+    u.record_batch_id=batch.id;db.flush()
+    monkeypatch.setattr(extract.llm,'complete',lambda *args,**kw:__import__('json').dumps({'items':[item(a,u,key='other#含义')]}))
+    # The model must not create a new event based on already organized input.
+    before=db.query(GapEvidence).count()
+    extract.record(db,db.get(main.Conversation,u.conversation_id))
+    assert db.query(GapEvidence).count()==before
+
+
+def test_misheard_button_observes_without_pretending_failed_test(db):
+    a,u=source(db)
+    a.misheard=True
+    results=extract.record_misheard(db,db.get(main.Conversation,a.conversation_id),a)
+    assert len(results)==1
+    g=db.get(Gap,results[0]['gap_id'])
+    assert g.category=='听力' and g.status=='observing' and g.lapses==0
+    count=db.query(GapEvidence).count()
+    extract.record_misheard(db,db.get(main.Conversation,a.conversation_id),a)
+    assert db.query(GapEvidence).count()==count
