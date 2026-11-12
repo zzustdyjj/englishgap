@@ -658,10 +658,16 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
         extra_rules = RECORD_RULES
         parts.append({"type": "text", "text": source_block(db, earlier + pending)})
     messages = [{"role": "system", "content": EXTRACT_SYSTEM + extra_rules}, {"role": "user", "content": parts}]
+    def complete_record():
+        parsed=llm.parse_json(llm.complete(messages, model=model))
+        if new_learning:
+            from .gap_learning.prompts import validate_payload
+            validate_payload(parsed)
+        return parsed
     try:
-        data = llm.parse_json(llm.complete(messages, model=model))
+        data = complete_record()
     except llm.LLMError:  # 输出很长时偶尔会写坏 JSON：再要一次
-        data = llm.parse_json(llm.complete(messages, model=model))
+        data = complete_record()
     items = data.get("items") or []
     if new_learning:
         allowed_sources={m.id for m in pending if m.role=='user'}

@@ -20,7 +20,9 @@ def db(monkeypatch,tmp_path):
 
 
 def source(db, text='这里 died 是什么意思？', prior='My battery died.', cid=None):
-    cid = cid or new_conv()
+    if cid is None:
+        conv=Conversation(title='Synthetic GAP test',source='chat')
+        db.add(conv);db.flush();cid=conv.id
     a = Message(conversation_id=cid, role='assistant', text=prior)
     u = Message(conversation_id=cid, role='user', text=text)
     db.add_all([a, u]); db.flush()
@@ -93,3 +95,16 @@ def test_enroll_after_previous_batch(db):
     assert apply(db,a,u,intent='exploration')==[]
     a2,u2=source(db,'刚才那个我想记住',prior='Earlier we discussed die for a battery.',cid=u.conversation_id)
     assert len(apply(db,a2,u2,intent='enroll'))==1
+
+
+@pytest.mark.parametrize('text', ['为什么电池在天冷时掉电快？','这场展会明天几点开始？'])
+def test_fact_question_not_inferred_as_translation_request(db,text):
+    a,u=source(db,text)
+    assert apply(db,a,u,intent='difficulty')==[]
+
+
+def test_self_contained_expression_request_does_not_need_english_answer_in_source(db):
+    from app.gap_learning.evidence import validate_evidence
+    a,u=source(db,'昨天讲过，但我想不起来电动车没电怎么说了。')
+    raw=item(a,u)['learning'];raw['context_ids']=[];raw['target']='run out of battery'
+    assert validate_evidence(db,raw) is not None

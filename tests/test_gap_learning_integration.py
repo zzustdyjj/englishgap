@@ -96,3 +96,24 @@ def test_misheard_button_observes_without_pretending_failed_test(db):
     count=db.query(GapEvidence).count()
     extract.record_misheard(db,db.get(main.Conversation,a.conversation_id),a)
     assert db.query(GapEvidence).count()==count
+
+
+def test_specific_practice_does_not_inject_unrelated_due_queue(db):
+    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    g.due_at=datetime.now()-timedelta(days=1)
+    a2,u2=source(db,'这个 freezing 带我练一下',prior='You could say I am freezing.',cid=u.conversation_id)
+    assert main._drill_block(db,db.get(main.Conversation,u.conversation_id))==''
+
+
+def test_missing_learning_fields_retries_instead_of_silently_losing_gap(db,monkeypatch):
+    import json
+    a,u=source(db)
+    valid=item(a,u)
+    incomplete={k:v for k,v in valid.items() if k!='learning'}
+    calls=[]
+    def respond(*args,**kw):
+        calls.append(1)
+        return json.dumps({'items':[incomplete if len(calls)==1 else valid]})
+    monkeypatch.setattr(extract.llm,'complete',respond)
+    out=extract.record(db,db.get(main.Conversation,u.conversation_id))
+    assert len(calls)==2 and len(out)==1

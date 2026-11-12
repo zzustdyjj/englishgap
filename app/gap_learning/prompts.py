@@ -1,6 +1,15 @@
 RECORD_RULES = '''
 ## 开发版 GAP 证据规则（优先于旧版的追问计数、强制记录及掌握规则）
 只有用户真实困难或明确要求记住/练习的英语目标进入 items。纯拓展不要入库；
+用户用中文问生活事实不意味着他不会用英语表达！“为什么电池天冷掉电快”
+是科学问题，“展会明天几点开始”是事实问题，两者 items=[]；
+不能把它们改写成“用户想知道英语怎么说”或推测隐含词义困惑。
+即使之前AI说了英文，仍按用户真实问题区分内容求助与语言求助。
+“这个 freezing 带我练一下”是明确 enroll，必须记录这个英语目标，
+不必等他说错或问两遍；“只练这次不用记”则不进入后续复习。
+用户说“昨天讲过但想不起来”不能因此跳过：给出了匹配的旧GAP就输出
+reviews 的明确困难；没有提供匹配旧GAP则在 items 记录实际求助目标，
+不要假定数据库里已经有它。不得臆造一个未提供的 gap_id。
 请求“记住我的偏好/语速”不是英语目标。深入追问不等于忘记，追问次数不代表掌握。
 同一问题连续追问合一条；不同义项/理解与听力困难不能因词相同合并。
 每个 item 必须增加 learning 对象：
@@ -26,3 +35,21 @@ def source_block(db,messages):
     from .evidence import text_of
     return '\n消息来源（只用这些ID，不猜）:\n'+'\n'.join(
         f'[{m.id}] {m.role}: {text_of(db,m)}' for m in messages if not m.deleted_at)
+
+
+def validate_payload(data):
+    from pydantic import ValidationError
+    from .contracts import EvidenceDraft
+    from ..llm import LLMError
+    try:
+        if not isinstance(data,dict):
+            raise ValueError('Expected an object')
+        for group in ('items','reviews'):
+            rows=data.get(group) or []
+            if not isinstance(rows,list):raise ValueError('Expected a list')
+            for row in rows:
+                if not isinstance(row,dict):raise ValueError('Expected an evidence record')
+                EvidenceDraft.model_validate(row.get('learning'))
+    except (ValidationError,ValueError,TypeError) as error:
+        raise LLMError('整理结果缺少可靠来源字段，未写入学习记录') from error
+    return data

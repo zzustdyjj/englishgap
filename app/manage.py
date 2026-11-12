@@ -97,6 +97,10 @@ def _merge_schedule(target: Gap, source: Gap):
 
 def merge_gaps(db: Session, source: Gap, target: Gap) -> Gap:
     """把 source 并入 target（同一单元、同一类型），遭遇和复习记录都移过去。"""
+    from .gap_learning.rollout import enabled as gap_learning_enabled
+    if gap_learning_enabled():
+        from .gap_learning.scheduling import merge_evidence
+        merge_evidence(db,source,target)
     _merge_schedule(target, source)
     target.skills = target.skills + [s for s in source.skills if s not in target.skills]
     target.recall_question = target.recall_question or source.recall_question
@@ -115,6 +119,9 @@ def merge_gaps(db: Session, source: Gap, target: Gap) -> Gap:
 
     if target.status == "observing":
         extract.refresh_status(target, "weak")
+    if gap_learning_enabled():
+        from .gap_learning.scheduling import rebuild
+        rebuild(db,target.id)
     return target
 
 

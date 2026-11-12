@@ -981,6 +981,10 @@ def _drill_block(db: Session, conv: Conversation, live: bool = False) -> str:
         from .gap_learning.opportunities import PRACTICE, DECLINE
         from .gap_learning.models import ReviewOpportunity
         last_user=next((m for m in reversed(talk) if m.role=='user'),None)
+        if last_user and re.search(r'(这个|这句|这个词|that|this).*?(练|practi)|练一下',last_user.text or '',re.I):
+            # A request to practise the current explanation must not be hijacked
+            # by the unrelated due-card queue.
+            return ''
         explicit=bool(last_user and PRACTICE.search(last_user.text or '') and not DECLINE.search(last_user.text or ''))
         incidental=bool(last_ai and db.scalar(select(ReviewOpportunity.id).where(ReviewOpportunity.output_id==last_ai.id)))
         drilling=explicit or (bool(asked) and not incidental and not (last_user and DECLINE.search(last_user.text or '')))
@@ -1705,7 +1709,9 @@ def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
     if patch.answer is not None:
         gap.answer = patch.answer.strip()
     if patch.status is not None and patch.status != gap.status:
-        if patch.status == "active":
+        from .gap_learning.scheduling import manual_status
+        manual=manual_status(db,gap,patch.status)
+        if patch.status == "active" and not manual:
             schedule.reset(gap)
         if patch.status == "solved":
             db.add(ReviewAttempt(gap_id=gap.id, mode="manual", verdict="solved"))

@@ -1,0 +1,482 @@
+[
+  {
+    "id": "battery_meaning",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "My battery died on the way."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "这里 died 是什么意思？"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "battery_expression",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Tell me about your morning."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "电动车快到实验室的时候没电了，用英语怎么说？"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "still_confused",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Here die means stop working."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "还是不懂这个用法，能举个例子吗？"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "distinction",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "My phone died."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "died 和 dead 在这个场景有什么区别？我分不清。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "expansion",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "My battery died means the battery stopped working."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "懂了，还有其他更口语的说法吗？"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "enroll_expansion",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "You can also say the battery is flat."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "这个 flat 我也想记住，以后带我练。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "practice_expansion",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "You could say I'm freezing."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "这个 freezing 带我练一下。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "once_only",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "We can also say the battery is flat."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "只练这次 flat，不用记到复习里。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "speech_preference",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "How can I help?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "记住我喜欢慢一点说。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "name_preference",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "How should I address you?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "记住我的名字叫小马。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "slower",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "The exhibition was crowded."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "慢一点。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "replay",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "The exhibition was crowded."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "再说一遍，刚才外面太吵。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "audio_failure",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "The exhibition was crowded."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "耳机刚才没声音，再放一下。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "content_science",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "My battery died in the cold."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "为什么电池在天冷时掉电快？"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "quoted_error",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "What are you reading?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "别人写了 Wait me a minute，这个为什么不对？"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "grammar_followup",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Wait for me uses for before a person."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "wait 后面什么时候可以不加 for？我不清楚。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "unprompted_error",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "What did you do yesterday?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "Yesterday I go to the laboratory."
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "valid_variant",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Tell me your plans."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "I'm going to university next year."
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "heard_word",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "I said: It was freezing."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "你刚才说的 freezing 我没听出来，这个词什么意思？"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "unclear_reference",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "We discussed died, dead, exhausted and flat."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "那个是什么意思？"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "acknowledgement",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Freezing means very cold."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "哦，懂了。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "parrot",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Say: My battery died."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "My battery died."
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "explicit_forgot",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Can you describe the problem with your battery?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "昨天讲过，但我想不起来电动车没电怎么说了。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "no_reply",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Did you get to the laboratory?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "我们聊点别的吧。"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "request_fact",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "You mentioned an exhibition."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "这场展会明天几点开始？"
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "expression_goal",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "What happened on your commute?"
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "我想表达赶上末班车，但是不知道怎么说。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "confusable_words",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "The exhibition is in the hall."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "exhibition 和 conference 有什么区别，我总是混淆。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "pronunciation_unasked",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "Tell me about today."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "I went to the laboratory today."
+      }
+    ],
+    "expected_enroll": false
+  },
+  {
+    "id": "mark_future",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "We can call it a pop-up store."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "pop-up store 帮我记下来，之后再复习。"
+      }
+    ],
+    "expected_enroll": true
+  },
+  {
+    "id": "already_understood",
+    "messages": [
+      {
+        "id": 1,
+        "role": "assistant",
+        "text": "A pop-up store is a temporary shop."
+      },
+      {
+        "id": 2,
+        "role": "user",
+        "text": "明白了，挺有意思，我们继续聊刚才的活动吧。"
+      }
+    ],
+    "expected_enroll": false
+  }
+]

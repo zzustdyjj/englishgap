@@ -17,7 +17,7 @@ def result(db,gap,u,a,outcome='independent',day=0,scene='commute',episode=None):
 
 
 def test_shadowing_does_not_prove_mastery(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling
     before=g.stability
     a2,u2=source(db,'My battery died.',prior='My battery died.',cid=u.conversation_id)
@@ -27,7 +27,7 @@ def test_shadowing_does_not_prove_mastery(db):
 
 
 def test_same_episode_counts_once(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling
     a2,u2=source(db,'My phone died while I was taking a picture.',prior='What happened to your phone?',cid=u.conversation_id)
     ev=result(db,g,u2,a2,day=2)
@@ -38,7 +38,7 @@ def test_same_episode_counts_once(db):
 
 
 def test_alternative_expression_is_not_failure(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling
     a2,u2=source(db,'There was no charge left.',prior='What happened?',cid=u.conversation_id)
     before=g.stability
@@ -48,7 +48,7 @@ def test_alternative_expression_is_not_failure(db):
 
 
 def test_mastery_requires_three_days_two_contexts(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling
     for day in [2,4,6]:
         a2,u2=source(db,'My phone died on the way to work.',prior='What happened on your commute?',cid=u.conversation_id)
@@ -60,7 +60,7 @@ def test_mastery_requires_three_days_two_contexts(db):
 
 
 def test_corrected_source_preserves_later_success(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling,evidence
     successes=[]
     for day in [2,4]:
@@ -75,7 +75,7 @@ def test_corrected_source_preserves_later_success(db):
 
 
 def test_restore_and_purge_evidence(db):
-    a,u=source(db);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
+    a,u=source(db);u.created_at=datetime(2026,11,1,12);g=db.get(Gap,apply(db,a,u)[0]['gap_id'])
     from app.gap_learning import scheduling,evidence
     a2,u2=source(db,'My phone died on the way to work.',prior='What happened?',cid=u.conversation_id)
     scheduling.apply_result(db,g,result(db,g,u2,a2,day=2))

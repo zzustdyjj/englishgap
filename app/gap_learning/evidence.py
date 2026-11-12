@@ -38,13 +38,17 @@ def validate_evidence(db, draft) -> ValidatedEvidence | None:
     text = text_of(db, src)
     if norm(d.quote) not in norm(text):
         return None
+    if (d.intent=='difficulty' and re.search('[一-鿿]',text) and not re.search('[A-Za-z]',text)
+            and not re.search(r'英语|英文|词|短语|表达|意思|用法|听懂|听出来|怎么说|语法|这句|那句|这里|这个|不懂|不明白|想不起来',text)):
+        return None  # Speaking Chinese is not itself evidence of a translation need.
     context = []
     for mid in dict.fromkeys(d.context_ids):
         msg = db.get(Message, mid)
         if not msg or msg.deleted_at or msg.conversation_id != src.conversation_id:
             return None
         context.append(msg)
-    if not context and not any(token in norm(text) for token in norm(d.target).split('#')[0].split()):
+    explicit_expression=re.search(r'怎么说|如何表达|想表达|用英语|用英文|how (do|can|should) (i|you) say',text,re.I)
+    if not context and not explicit_expression and not any(token in norm(text) for token in norm(d.target).split('#')[0].split()):
         return None  # An unresolved deictic reference must not invent a target.
     if d.intent == 'enroll':
         if re.search(r'(语速|偏好|喜欢.*说|叫我|我的名字|speech rate|preference)',text,re.I):

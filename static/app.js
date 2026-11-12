@@ -1856,7 +1856,7 @@ function failTurn(err, retry, ai = $("#vs-ai")) {
   } }, h("span", {}, err instanceof TypeError ? "网络断了，没发出去" : "Iris 这次没回上来"), h("b", {}, "重试")));
   ai.dataset.raw = "";
 }
-// 第一次用（一句话都还没聊过）：Iris 先自我介绍一下怎么用。只显示，不存；聊过一次就不再出现
+// 第一次用（一句话都还没聊过）：Iris 先自我介绍一下怎么用。只显示，不存；聊过一次就之后会低频回顾
 async function firstRunIntro() {
   if ($("#vs-captions .vs-turn") || PREVIEW_NEW_DAY) return;
   const days = await api("/api/days").catch(() => null);
@@ -2949,11 +2949,11 @@ function renderSpokenReply(m, el) {
 
 // ---------- GAP 渲染（列表与复习共用） ----------
 
-const STATUS_NAMES = { active: "学习中", observing: "观察中", solved: "已解决" };
+const STATUS_NAMES = { active: "学习中", observing: "观察中", solved: "较稳定" };
 
 // 对话里顺带复习的结果：下次什么时候复习
 function describeNext(g) {
-  if (g.status === "solved") return "已解决 🎉";
+  if (g.status === "solved") return "较稳定 🎉";
   if (!g.due_at) return "";
   const days = Math.round((new Date(g.due_at) - new Date(new Date().toDateString())) / 86400000);
   return days <= 1 ? "明天再复习" : `${days} 天后复习`;
@@ -3101,7 +3101,7 @@ $("#gap-search").addEventListener("input", renderGaps);
 function renderUnitRow({ unit, gaps }) {
   const solved = gaps.every((g) => g.status === "solved");
   const cat = gaps[0].category;
-  // 右边只写类别；已解决的整行变淡、点变灰（不再和类别混在一个位置）
+  // 右边只写类别；较稳定的整行变淡、点变灰（不再和类别混在一个位置）
   return h("button", { type: "button", class: `gap-row${solved ? " solved" : ""}`, onclick: () => openUnitSheet(unit.id) },
     h("i", { class: "gap-dot", style: `background:${solved ? "#8c8590" : CAT_COLORS[cat] || "#8c8590"}` }),
     h("span", { class: "gap-word" }, unit.display),
@@ -3252,7 +3252,7 @@ async function patchUnit(unit, body, message) {
 function renderGapDetail(g, several = false) {
   const [actionName, nextStatus] = {
     observing: ["加入复习", "active"],
-    active: ["标为已解决", "solved"],
+    active: ["标为较稳定", "solved"],
     solved: ["重新学习", "active"],
   }[g.status];
   const editArea = h("div");
@@ -3277,7 +3277,7 @@ function renderGapDetail(g, several = false) {
 }
 
 function describeReview(r) {
-  if (r.verdict === "solved") return "标为已解决";
+  if (r.verdict === "solved") return "标为较稳定";
   if (r.mode === "self") return r.verdict === "pass" ? "想起来了" : "没想起来";
   if (r.mode === "chat") return { pass: "✅ 自己用对了", used: "📝 自己用对了", fail: "❌ 又没用对" }[r.verdict] || r.verdict;
   if (r.mode === "drill") return { pass: "✅ 直接答对", partial: "🟡 提示后答对", fail: "❌ 没答对" }[r.verdict] || r.verdict;
@@ -3347,7 +3347,7 @@ const VERDICTS = { pass: "✅ 通过", partial: "🟡 基本通过", fail: "❌ 
 const ANSWERABLE = ["不会用", "说错写错", "听不出"]; // 默认要作答、由 AI 判卷的卡片
 
 function describeDue(gap) {
-  if (gap.status === "solved") return "已解决 🎉";
+  if (gap.status === "solved") return "较稳定 🎉";
   if (!gap.due_at) return "今天";
   const days = Math.round((new Date(gap.due_at) - new Date(new Date().toDateString())) / 86400000);
   return days <= 0 ? "今天" : days === 1 ? "明天" : `${days} 天后`;
@@ -3410,7 +3410,7 @@ async function loadReview(ahead = false) {
       h("div", { class: "actions" },
         h("button", { class: "btn-bad", onclick: () => submitSelf(gap, "forgot", next) }, "没想起来"),
         h("button", { class: "btn-ok", onclick: () => submitSelf(gap, "remembered", next) }, "想起来了"),
-        h("button", { onclick: () => markSolved(gap, next) }, "已解决")));
+        h("button", { onclick: () => markSolved(gap, next) }, "较稳定")));
   };
   const showAnswerBox = () => area.replaceChildren(renderAnswerBox(gap, area, next, showSelfRate));
 
@@ -3503,13 +3503,13 @@ function renderJudgement(res, next) {
 
 async function submitSelf(gap, result, next) {
   const res = await api(`/api/review/${gap.id}/self`, jsonBody("POST", { result }));
-  toast(res.gap.status === "solved" ? `连续答对 ${res.gap.solve_streak} 次，「${gap.unit.display}」已解决 🎉` : `下次复习：${describeDue(res.gap)}`);
+  toast(res.gap.status === "solved" ? `「${gap.unit.display}」已经较稳定，之后会低频回顾` : `下次复习：${describeDue(res.gap)}`);
   next();
 }
 
 async function markSolved(gap, next) {
   await api(`/api/gaps/${gap.id}`, jsonBody("PATCH", { status: "solved" }));
-  toast(`「${gap.unit.display}」已解决，不再出现`);
+  toast(`「${gap.unit.display}」较稳定，之后会低频回顾`);
   next();
 }
 
