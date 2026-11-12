@@ -45,7 +45,7 @@ Interfaces: prompt_block(db,ctx)、schedule(user_id,reply_id,ctx,heard)；新能
 
 - [x] 固定合成案例核对模型抽取与按需讲解；不复制真实数据库、不往用户学习库发测试输入。
 - [x] 全量 pytest、账户/缓存/WS 分流和相关浏览器检查；一次独立整体审查，修复重要问题。
-- [ ] 本地提交，新目录可回退发布，核对实际 3 开发账户及普通账户；编写验收说明及限制。
+- [x] 本地提交，新目录可回退发布，核对实际 3 开发账户及普通账户；编写验收说明及限制。
 
 ## 审查重点
 
@@ -67,3 +67,4 @@ Interfaces: prompt_block(db,ctx)、schedule(user_id,reply_id,ctx,heard)；新能
 - Ruling: 不确定的自由要求仍可影响当前回答；后台语速/提示/清除设置增加保守校验，拒绝实测过度推断。
 - Review: 一次独立整体审查发现四项 P2，全部有复现/回归并修复；没有额外委托实现。
 - Verification: 最终 277 passed；账户灰度含新账户和切换通过；修改前后两组浏览器检查通过；真实合成模型到观察落库及自动降档通过，真人教学质量未验收。
+- Task 3 complete：业务提交 12cadb9，以 /opt/englishgap/releases/20261112-coaching-12cadb9/code 发布。服务器新增 19 项隔离测试通过；公网 3 开发、8 普通逐账号核对，最新备份 accounts-20261112-213858-832694。验收与恢复见对应实现文档。
