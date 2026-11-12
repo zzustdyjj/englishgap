@@ -46,7 +46,11 @@ def test_cancelled_reply_still_saves_late_asr(monkeypatch):
         {'type':'conversation.item.input_audio_transcription.completed','item_id':'one','transcript':'Do not lose my sentence.'},
     ])
     async def recv():
-        try:return json.dumps(next(events))
+        try:
+            event=next(events)
+            # Outside the continuation window: this is a distinct utterance.
+            if event.get('item_id')=='two':await asyncio.sleep(2.5)
+            return json.dumps(event)
         except StopIteration:raise EOFError
     async def send_json(ev):sent.append(ev)
     monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text:False)

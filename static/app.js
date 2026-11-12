@@ -2309,6 +2309,21 @@ function liveVoiceEvent(ev) {
   }
   const item=liveTurns.get(ev.turn);if(!item)return;
   const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
+  if(ev.type==='speech_resume'){
+    if(current()){
+      liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');
+      item.aiEl.replaceChildren(h('span',{class:'muted'},'还在听，你可以接着说'));
+    }
+    return;
+  }
+  if(ev.type==='input_preview'){
+    if(!item.user&&ev.text){
+      item.heard.textContent=ev.text;
+      const line=item.homeTurn?.querySelector('.vs-line.you');
+      if(line){line.replaceChildren(h('span',{},ev.text));line.dataset.raw=ev.text;}
+    }
+    return;
+  }
   if(item.done&&!['transcript','correction'].includes(ev.type)&&!(ev.type==='cancelled'&&ev.input_pending===false)&&!(ev.type==='discard'&&!item.user))return;
   if(ev.type==='continuation_wait'){
     if(current()){hfSetState('continuing');setVoiceBusy(false);item.aiEl.replaceChildren(h('span',{class:'muted'},'还在听，你可以接着说'));}

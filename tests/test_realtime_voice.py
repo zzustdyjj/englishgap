@@ -19,8 +19,9 @@ class Provider:
     async def send(self, raw):
         event = json.loads(raw)
         if event['type'] == 'session.update':
-            assert event['session']['modalities'] == ['text']
-            assert event['session']['turn_detection']['type'] in ('server_vad','semantic_vad_ec')
+            if 'turn_detection' in event['session']:
+                assert event['session']['modalities'] == ['text']
+                assert event['session']['turn_detection']['type'] in ('server_vad','semantic_vad_ec')
             self.events.put_nowait({'type':'session.updated','session':event['session']})
         if event['type'] == 'input_audio_buffer.append':
             self.frames += 1

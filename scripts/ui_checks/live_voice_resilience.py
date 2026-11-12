@@ -13,6 +13,17 @@ with sync_playwright() as pw:
     page.goto(BASE);page.wait_for_function("typeof liveVoice !== 'undefined' && currentPage==='home'")
     page.evaluate("""() => {
       state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
+      liveVoiceEvent({type:'speech_start',turn:'merged'});
+      liveVoiceEvent({type:'speech_stop',turn:'merged'});
+      liveVoiceEvent({type:'input_preview',turn:'merged',text:'Many people were enjoying.'});
+      window.beforeResumeCount=document.querySelectorAll('.vs-turn').length;
+      liveVoiceEvent({type:'speech_resume',turn:'merged'});
+      liveVoiceEvent({type:'input_preview',turn:'merged',text:'Many people were enjoying the fresh air.'});
+    }""")
+    assert page.evaluate("document.querySelectorAll('.vs-turn').length===window.beforeResumeCount && hf.state==='capturing'"), '续说不应创建第二条字幕或停止收听'
+    assert page.evaluate("liveTurns.get('merged').homeTurn.textContent.includes('enjoying the fresh air') && !liveTurns.get('merged').user"), '合并预览在保存前不能伪装为已保存消息'
+    page.evaluate("""() => {
+      state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
       hf.lastFrameAt=Date.now();state.status.tts='server';
       liveVoiceEvent({type:'speech_start',turn:'one'});
       liveVoiceEvent({type:'speech_stop',turn:'one'});
