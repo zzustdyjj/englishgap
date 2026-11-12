@@ -29,6 +29,10 @@ class EffectivePreferences:
 
 
 def validate_values(values):
+    from . import coaching
+    if isinstance(values,dict) and 'explanation_depth' in values and coaching.enabled():
+        coaching.preference_values(values)
+        return
     if not isinstance(values, dict) or not values or len(values) > 6:
         raise ValueError('Empty or invalid preferences')
     for key, value in values.items():
@@ -87,6 +91,9 @@ def resolve_preferences(db, ctx) -> EffectivePreferences:
 def restore_previous(db,operation_id,scope,fields,ctx):
     """An explicit undo is another operation, not mutation of the historical request."""
     validate_values({field:None for field in fields})
+    from . import coaching
+    if coaching.enabled():
+        return coaching.restore_previous(db,operation_id,scope,fields,ctx)
     key=ctx.scope_key(scope)
     operation_id='undo:'+operation_id
     old=db.scalar(select(PreferenceOperation).where(PreferenceOperation.operation_id==operation_id))

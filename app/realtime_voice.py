@@ -70,6 +70,7 @@ class Turn:
     utterance: Utterance | None = None
     input_job: object = None
     input_incomplete: bool = False
+    coaching_heard: dict | None = None
 
 
 class Bridge:
@@ -299,6 +300,9 @@ class Bridge:
             from .tutor.planner import CONTROL_RULES
             instructions += CONTROL_RULES+'\n此前操作（只供理解改口，不自动恢复）：'+self.tutor.last_context
             instructions += '\n程序确认的实际播放位置（null则没有可靠目标，不猜）：'+json.dumps(heard,ensure_ascii=False)
+            from .tutor import coaching
+            if coaching.enabled():
+                instructions += '\n本版本偏好另外支持 explanation_depth=brief/detailed/contrast。句子短但解释详细时分别更新 sentence_style 和 explanation_depth；用 update_preference 明确执行语速、长期或通话要求。'
         from .voice_turn_policy import RULES
         instructions += RULES+'\n当前客户端实际正在播报：'+json.dumps(self.playback_active)
         return instructions
@@ -322,6 +326,10 @@ class Bridge:
                 msg = Message(conversation_id=conv.id, role='user', text=turn.transcript,
                               audio_path=voice.write_wav(audio,16000) if audio else None)
                 db.add(msg); self.api._set_title(conv, turn.transcript); db.commit()
+                from .tutor import coaching
+                if coaching.enabled():
+                    ctx=coaching.request_context(msg,self.call_id,self.device_id,turn.id)
+                    turn.coaching_heard=coaching.heard_context(db,ctx)
                 if getattr(turn,'practice',None)=='shadowing':
                     from .tutor.evidence import LearningEvent,record_learning_event
                     record_learning_event(db,LearningEvent('shadow:'+turn.id,'shadowed',msg.id))
@@ -338,6 +346,13 @@ class Bridge:
     async def receive_transcript(self, turn, transcript):
         try:
             await self.save_input(turn, transcript)
+            from .tutor import coaching
+            if coaching.enabled() and not turn.cancelled and turn.user:
+                # Refresh teaching context before this generation; only local DB work,
+                # never wait for the background assessment model.
+                instructions=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)
+                if instructions is not None and self.current is turn:
+                    self.context_revision+=1;self.instructions=instructions
             if turn.input_incomplete and not turn.done:
                 await self.settle(turn,'turn_error','有一段没能识别完整，已保留听到的内容，请再说一次')
             else:await self.request_response()
@@ -414,7 +429,10 @@ class Bridge:
             with SessionLocal() as db:
                 from .tutor.preferences import resolve_preferences
                 from .tutor.features import feature_enabled
-                if feature_enabled(db,'preferences'):
+                from .tutor import coaching
+                if coaching.enabled():
+                    playback_rate=coaching.effective(db,self.tutor.context(turn)).values.get('speech_rate',1.0)
+                elif feature_enabled(db,'preferences'):
                     playback_rate=resolve_preferences(db,self.tutor.context(turn)).values.get('speech_rate',1.0)
         def sentence_saved(index, text, pcm):
             from .tutor.audio import save_sentence
@@ -480,6 +498,11 @@ class Bridge:
                 if mk in previous: previous.remove(mk)
                 else: await self.send('marker',turn,**mk)
             await self.send('done',turn,user=user,assistant=assistant,cancelled=turn.cancelled)
+            if not turn.cancelled and not turn.input_incomplete:
+                from .tutor.coaching_observer import schedule
+                from .tutor.coaching import request_context
+                ctx=self.tutor.context(turn) if self.tutor else None
+                schedule(user['id'],assistant['id'],ctx=ctx,heard=turn.coaching_heard)
             self.context=assistant['text']
         turn.done=True
         self.trace('reply_done',turn)
@@ -712,7 +735,8 @@ class Bridge:
             self.device_id = device_id
             with SessionLocal() as db:
                 from .tutor.features import feature_enabled
-                self.audio_control = feature_enabled(db,'audio_control')
+                from .tutor import coaching
+                self.audio_control = feature_enabled(db,'audio_control') or coaching.enabled()
             if self.audio_control:
                 from .tutor.live import LiveTutor
                 self.tutor=LiveTutor(self)
@@ -748,9 +772,14 @@ class Bridge:
                 session_config['tools']=[TURN_TOOL]
                 if self.audio_control:
                     from .tutor.planner import TOOL
-                    session_config['tools'].append(TOOL)
+                    if coaching.enabled():
+                        from copy import deepcopy
+                        teaching_tool=deepcopy(TOOL)
+                        teaching_tool['parameters']['properties']['steps']['items']['properties']['clear_fields']['items']['enum'].append('explanation_depth')
+                    else:teaching_tool=TOOL
+                    session_config['tools'].append(teaching_tool)
                     with SessionLocal() as db:
-                        if feature_enabled(db,'voice_evidence'):
+                        if feature_enabled(db,'voice_evidence') or coaching.enabled():
                             from .tutor.analysis_tool import TOOL as ANALYSIS_TOOL
                             session_config['tools'].append(ANALYSIS_TOOL)
                 await cloud.send(json.dumps({'type':'session.update','session':session_config}))

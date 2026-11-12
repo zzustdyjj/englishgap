@@ -547,6 +547,14 @@ def _batches_out(db: Session, conv: Conversation) -> list[dict]:
     ]
 
 
+@app.get("/api/tutor/coaching")
+def coaching_state(db: Session = Depends(get_db)):
+    from .tutor import coaching
+    if not coaching.enabled():
+        raise HTTPException(404, "Not found")
+    return coaching.estimate(coaching.records(db))
+
+
 @app.post("/api/conversations/{conv_id}/messages")
 def send_message(
     conv_id: int,
@@ -562,7 +570,9 @@ def send_message(
     f_corr = _pool.submit(correct.check, user_msg.text if check else None, context)
 
     try:
-        reply = llm.complete(_chat_history(conv))
+        from .tutor.coaching import begin_context
+        coaching_ctx = begin_context(conv.id, user_msg)
+        reply = llm.complete(_chat_history(conv, tutor_context=coaching_ctx))
     except llm.LLMError as e:
         db.rollback()
         raise HTTPException(502, str(e))
@@ -572,6 +582,8 @@ def send_message(
     db.add(ai_msg)
     db.commit()
     _schedule_title(conv)
+    from .tutor.coaching_observer import schedule
+    schedule(user_msg.id, ai_msg.id, ctx=coaching_ctx)
     return {"user": message_out(user_msg), "assistant": message_out(ai_msg)}
 
 
@@ -642,7 +654,9 @@ def send_message_stream(
     user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
     db.commit()
     listen_now = _listen_state(listen, pos)
-    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos, listen=listen_now)
+    from .tutor.coaching import begin_context
+    coaching_ctx = begin_context(conv.id, user_msg)
+    history = _chat_history(conv, live_audio_id=user_msg.id if audio_path else None, listen_pos=pos, listen=listen_now, tutor_context=coaching_ctx)
     user_out, user_id, typed = message_out(user_msg), user_msg.id, user_msg.text
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL) if audio_path else None
     model = config.VOICE_MODEL if audio_path else None
@@ -721,6 +735,9 @@ def send_message_stream(
                     s.add(ai_msg)
                     s.commit()
                     _schedule_title(conv2)
+                    if finished:
+                        from .tutor.coaching_observer import schedule
+                        schedule(user_id, ai_msg.id, ctx=coaching_ctx)
                     done = _sse({"type": "done", "message": message_out(ai_msg)})
                 else:  # 一个字都没生成：撤回这条用户消息，前端可以重试
                     s.query(Message).filter(Message.id == user_id).delete()
@@ -1000,6 +1017,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     db = object_session(conv)
     from .tutor.features import feature_enabled
     from .tutor.policy import TurnIntent, teaching_policy, prompt_rules
+    from .tutor import coaching
     tutor_on = db is not None and feature_enabled(db, 'teaching_policy')
     policy = teaching_policy(None, tutor_intent or TurnIntent())
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
@@ -1015,7 +1033,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
             system += RULES + '\n以上复习候选仅在用户自然闲聊、当前没有求助或播放要求时使用；未知意图先接话，不硬塞复习。'
         else:
             system += prompt_rules(policy)
-    if db is not None and feature_enabled(db, 'preferences'):
+    if db is not None and feature_enabled(db, 'preferences') and not coaching.enabled():
         from datetime import timezone
         from .tutor.contracts import RequestContext
         from .tutor.preferences import resolve_preferences
@@ -1025,6 +1043,17 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
                     user.text if user else '', user.id if user else None, conv.id, None, 'http', None,
                     datetime.now(timezone.utc))
         system += build_adaptation_rules(resolve_preferences(db, ctx))
+    if db is not None and coaching.enabled():
+        user = next((m for m in reversed(conv.messages) if m.role == 'user' and m.deleted_at is None), None)
+        from .tutor.contracts import RequestContext
+        from datetime import timezone
+        ctx = tutor_context or (coaching.request_context(user) if user else RequestContext(
+            uuid.uuid4().hex, '', None, conv.id, None, 'http', None, datetime.now(timezone.utc)))
+        if current_audio and tutor_context is None:
+            # Uploaded audio is a new, not-yet-saved turn, never the prior one.
+            from dataclasses import replace
+            ctx = replace(ctx, turn_id=uuid.uuid4().hex, user_text='', source_message_id=None)
+        system += coaching.prompt_block(db, ctx)
     history: list[dict] = [{"role": "system", "content": system}]
     shown = memory.visible_messages(conv)  # 太长时较早的部分只给摘要
     with_images = [m.id for m in shown if m.role == "user" and m.images]
@@ -1078,7 +1107,9 @@ def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depend
     audio_path = _save_wav(audio)
 
     # 先组装历史（不含本轮），再并行：转写本轮原话 + 听原声生成回复
-    history = _chat_history(conv, current_audio=audio_path, voice_mode=True)
+    from .tutor.coaching import begin_context
+    coaching_ctx = begin_context(conv.id)
+    history = _chat_history(conv, current_audio=audio_path, voice_mode=True, tutor_context=coaching_ctx)
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
     f_reply = _pool.submit(llm.complete, history, config.VOICE_MODEL)
     try:
@@ -1102,6 +1133,8 @@ def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depend
     _set_title(conv, transcript)
     db.commit()
     _schedule_title(conv)
+    from .tutor.coaching_observer import schedule
+    schedule(user_msg.id, ai_msg.id, ctx=coaching_ctx)
     return {"user": message_out(user_msg), "assistant": message_out(ai_msg)}
 
 
@@ -1249,8 +1282,10 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
     image_paths = _save_images(images or [])  # 通话中挂上的截图（跟这句话一起问）
     audio_path = _save_wav(audio)
     listen_now = _listen_state(listen, pos)
+    from .tutor.coaching import begin_context
+    coaching_ctx = begin_context(conv.id)
     history = _chat_history(conv, current_audio=audio_path, voice_mode=True, listen_pos=pos, current_images=image_paths,
-                            listen=listen_now)
+                            listen=listen_now, tutor_context=coaching_ctx)
     context = _last_ai_text(conv)
     out: queue.Queue = queue.Queue()  # 各线程产生的事件，按到达顺序发给前端
     f_text = _pool.submit(llm.complete, _transcribe_messages(audio_path), config.VOICE_MODEL)
@@ -1332,6 +1367,8 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
             _set_title(conv2, transcript)
             s.commit()
             _schedule_title(conv2)
+            from .tutor.coaching_observer import schedule
+            schedule(user_msg.id, ai_msg.id, ctx=coaching_ctx)
             done = _sse({"type": "done", "user": message_out(user_msg), "assistant": message_out(ai_msg)})
         yield done
 

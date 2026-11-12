@@ -73,7 +73,8 @@ class LiveTutor:
                 with SessionLocal() as db:
                     from .features import feature_enabled
                     value=validate_plan(db,raw,ctx)
-                    if any(s.kind=='update_preference' for s in value.draft.steps) and not feature_enabled(db,'preferences'):
+                    from . import coaching
+                    if any(s.kind=='update_preference' for s in value.draft.steps) and not (feature_enabled(db,'preferences') or coaching.enabled()):
                         raise ValueError('Preferences are disabled')
                     db.commit();return value
             plan=await asyncio.to_thread(validate)
@@ -148,7 +149,10 @@ class LiveTutor:
                 from .preferences import resolve_preferences
                 from .features import feature_enabled
                 with SessionLocal() as db:
-                    if feature_enabled(db,'preferences'):
+                    from . import coaching
+                    if coaching.enabled():
+                        cmd['rate']=coaching.effective(db,self.ctx).values.get('speech_rate',1.0)
+                    elif feature_enabled(db,'preferences'):
                         cmd['rate']=resolve_preferences(db,self.ctx).values.get('speech_rate',1.0)
             if cmd['kind']=='update_preference':
                 with SessionLocal() as db:

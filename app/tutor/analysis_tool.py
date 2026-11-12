@@ -33,7 +33,8 @@ TOOL={'type':'function','name':'analyze_audio','description':'仅在用户明确
 def execute(raw,ctx):
     args=AnalysisArgs.model_validate(raw)
     with SessionLocal() as db:
-        if not feature_enabled(db,'voice_evidence'):raise ValueError('Audio evidence is disabled')
+        from . import coaching
+        if not (feature_enabled(db,'voice_evidence') or coaching.enabled()):raise ValueError('Audio evidence is disabled')
         if args.purpose=='confirm_transcript':
             row=confirm_transcript(db,args.analysis_id,args.candidate,ctx.source_message_id);db.commit()
             return '已保留原始转写，并另外记下你确认的内容：'+row.resolved_transcript
