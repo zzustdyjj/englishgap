@@ -121,9 +121,9 @@ def event(gap, kind: str, now: datetime | None = None):
         gap.status = "solved"
 
 
-def apply(gap, verdict: str):
+def apply(gap, verdict: str, now: datetime | None = None):
     """复习卡片的判定（pass / partial / fail）换算成一次回忆。"""
-    event(gap, {"pass": "pass", "partial": "hinted"}.get(verdict, "fail"))
+    event(gap, {"pass": "pass", "partial": "hinted"}.get(verdict, "fail"), now=now)
 
 
 # ---------- 挑题 ----------

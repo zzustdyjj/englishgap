@@ -1,101 +1,120 @@
-# MindGap
+# Saturn English
 
-围绕真实 GAP 的个人英语学习工具：**你只管说，脏活累活交给 Iris。** 设计见 [docs/设计方案_v1_语音优先的Iris.md](docs/设计方案_v1_语音优先的Iris.md)，最初的理念见 [docs/Personal_English_Agent_理念与需求说明.md](docs/Personal_English_Agent_理念与需求说明.md)。
+**让英语学习自然发生在每一次对话里。**
 
-- **打开就是沉睡的 Iris**：一团流动的渐变液体，里面沉着今天说过的词。点一下她醒来，直接开口说（免按键），说完停一下自动发送，她说话时开口可以打断。你说的词像墨滴一样落进液体，说错的词带一点微光。字幕默认不显示（练听力），点一下屏幕可以打开。
-- **一天一个会话**（凌晨 4 点为界）：中途离开回来接着聊；点「结束」或说“结束”并确认后，后台用整理模型（可以是 DeepSeek）读完整段对话，把 GAP 分类入库，判定复习结果，更新你的画像。不发通知，在「库状态」日历里看：绿色已入库，红色还没整理或整理失败。
-- **GAP 分类**：类别（单词 / 表达 / 语法 / 发音 / 听力 / 语用）+ 卡在哪（不懂 / 说不出 / 说错 / 不地道 / 分不清）。以美式标准口语为准。
-- **复习**：说“考考我”，Iris 一条条问，旁边浮出卡片（答完才展开答案）；平时聊天里也会自然地给你用上旧 GAP 的机会。每条 GAP 有自己的记忆稳定度：聊天中自己用对了涨得最多，被问到答对其次，提示后答对再次，答错或又犯了就下降。
-- **长期记忆**：Iris 的人设和教学原则（相当于 agent.md）、你自己写的画像、Iris 观察到的画像，每次对话都会读到，都能在「设置」里改、看历史版本。
-- 打字、截图、引用资料（文章、小说、报纸照片、课程录音）在 ⌨ 打字页里，和语音是同一个会话。GAP 库、资料、库状态、历史、设置在左上角 ☰ 里。导出 Excel 每个类别一张表。
+Saturn English 是一位把学习融入日常交流的 AI 英语私教。你可以聊今天的经历、讨论感兴趣的话题，也可以随手问一句没听懂的英语。AI 在交流中发现薄弱点，结合语境解释、自动记录，再在后续聊天中创造练习机会。
 
-## 运行
+不用中断聊天去记笔记，不用聊完再整理错题，也不用另排复习计划。你把精力留给理解、回想和表达，AI 负责持续跟进。
 
-需要 Python 3.11+。这台电脑用 conda 环境 `englishgap`（见 [docs/新会话说明.txt](docs/新会话说明.txt)）：
+## 下载与开始使用
+
+- **[下载 Android 安装包 · Saturn English 1.0.9](https://github.com/zzustdyjj/englishgap/releases/download/v1.0.9/SaturnEnglish-1.0.9.apk)**
+- [版本说明与校验文件](https://github.com/zzustdyjj/englishgap/releases/tag/v1.0.9)
+- [全部发布版本](https://github.com/zzustdyjj/englishgap/releases)
+
+这是早期测试版，支持 Android 6.0 及以上。下载后按系统提示允许本次安装；已经安装过同签名版本的用户可以直接覆盖安装，保留登录与本机设置。
+
+1. 打开 App，用账号、密码和确认密码自行注册。
+2. 保存注册时提供的恢复码，忘记密码时用它重置。
+3. 开始聊天。语音使用需要麦克风权限，文字和图片也可以直接提问。
+4. 如需在其他应用中截图问，开启边缘条权限，向内滑出菜单后点“截图问”。系统授权完成后会返回 App，挂上截图并开启收音。
+
+每个账号拥有独立的聊天、GAP 库、学习资料和学习画像；同一账号可在多台设备登录。当前 APK 连接项目测试服务器，需要联网；语音、图片和提问会发送到服务器，并由配置的模型服务处理。
+
+## 从一次纠错，到下一次自己会用
+
+学生说出 “Wait me a minute.”，AI 结合语境解释这里需要 `for`，并把这次问题记为一条 **GAP——表达或理解中暴露出的具体薄弱点**。
+
+之后聊到和朋友约饭，AI 创造新的使用机会，让学生自己表达 “Can you wait for me at the gate?”。系统结合独立用对、提示后答对或再次出错等表现，调整后续复习间隔。
+
+同一个问题反复出现，会合并到同一条记录持续跟踪，连同原句与场景一起保存。
+
+## 当前功能
+
+- **多种输入**：语音与文字聊天、截图提问、学习资料与音频学习。
+- **即时反馈**：原句纠错、表达解释与语音回复。
+- **个人 GAP 库**：单词、表达、语法、发音、听力和语用分类；自动整理与重复问题合并。
+- **持续练习**：聊天中复习、主动要求出题、听力原声片段与按表现调整的复习调度。
+- **长期记忆**：可编辑的教学原则、自述画像与 AI 观察画像。
+- **学习展示**：土星全景与近景展示、历史对话、资料管理与笔记导出。
+- **消息管理**：消息旁长按菜单、单条消息移入垃圾箱，七天内可恢复。
+- **Android 能力**：原生收音、后台通话、常驻边缘条与截图问；可用性仍受设备权限和系统后台策略影响。
+
+## 版本与更新方式
+
+App 使用 **Capacitor / Android WebView + 原生 Java 能力**，前端页面和 Python 后端运行在服务器上。
+
+- 网页和后端的常规更新通常无需重新安装 APK。
+- 原生收音、系统权限、边缘菜单等 Android 改动需要更新 APK。
+- GitHub Releases 的 `v1.0.9` 标签对应此安装包的源码；`main` 包含后续开发与维护内容，不代表服务器已部署全部改动。
+- 本地 `release/` 是打包输出目录，不参与 Git 提交。GitHub Releases 中的安装包需要单独上传。
+
+## 本地运行
+
+需要 Python 3.11+。以下为 Windows PowerShell 示例：
 
 ```powershell
-conda activate englishgap
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env          # 然后编辑 .env，配置模型
-python -m uvicorn app.main:app --port 8001
+Copy-Item .env.example .env
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 ```
 
-电脑浏览器打开 <http://127.0.0.1:8001>。（8000 留给同事的 englishlogo，两个可以同时开。）
+浏览器打开 <http://127.0.0.1:8001>。默认 `LLM_MODEL=mock` 使用模拟回复，便于验证流程，不调用真实模型。
 
-**手机访问**：手机和电脑连同一个 WiFi，打开 `http://<电脑的局域网 IP>:8000`（在 PowerShell 运行 `ipconfig` 查看 IPv4 地址）。第一次启动时，Windows 防火墙会询问是否允许 Python 访问网络，选择允许“专用网络”。
+在 `.env` 中配置实际模型后重启服务：
 
-**手机不在同一网络时（公网访问）**：在 `.env` 里设置 `ACCESS_PASSWORD`，然后双击 `tunnel.bat`。它会启动服务，并用 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) 生成一个 `https://xxx.trycloudflare.com` 网址，手机在任何网络下打开它、输入密码即可。需要先安装 cloudflared（`winget install Cloudflare.cloudflared`）。每次启动网址都会变化；关闭窗口即停止公网访问。
+| 配置 | 用途 |
+| --- | --- |
+| `LLM_MODEL`、`LLM_API_KEY`、`LLM_API_BASE` | 主对话模型；图片提问需要模型支持看图 |
+| `VOICE_MODEL` | 支持音频输入的语音模型 |
+| `TTS_PROVIDER`、`TTS_MODEL`、`TTS_API_KEY` | 回复语音合成；本地演示可使用 `browser` |
+| `ORGANIZE_MODEL`、`ORGANIZE_API_KEY` | 可选的对话整理模型 |
+| `ACCOUNTS_ENABLED=1` | 开启独立账户与用户数据隔离 |
+| `DATA_DIR` | 数据库与上传文件的存储根目录 |
+| `NIGHTLY_ORGANIZE=off` | 关闭定时整理，适用于本地调试 |
 
-## 配置模型
+密钥只配置在本地或服务器环境中。`.env`、`data/`、APK 输出和 Android 签名文件均由 `.gitignore` 排除，不随源码公开。
 
-编辑 `.env`。模型名使用 [LiteLLM](https://docs.litellm.ai/docs/providers) 格式 `<厂商>/<模型>`，**模型必须支持看图**。
+## Android 开发
 
-| 厂商 | 配置示例 |
-|---|---|
-| 演示模式 | `LLM_MODEL=mock`（默认，AI 回复为假数据，用于试流程） |
-| Claude | `LLM_MODEL=anthropic/claude-sonnet-5-5`，`LLM_API_KEY=sk-ant-...` |
-| 通义千问 | `LLM_MODEL=openai/qwen-vl-max`，`LLM_API_KEY=sk-...`，`LLM_API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1` |
-| 其他 OpenAI 兼容接口 | `LLM_MODEL=openai/<模型名>` + `LLM_API_KEY` + `LLM_API_BASE` |
-| 整理模型（可选） | `ORGANIZE_MODEL=deepseek/deepseek-chat`，`ORGANIZE_API_KEY=sk-...`；不填就用 `LLM_MODEL` |
-
-修改后重启服务生效。
-
-## 测试
+需要 JDK 21、Android SDK 和 Node.js。仓库已包含原生工程，无需再次执行 `cap add android`。
 
 ```powershell
-python -m pytest -q
+cd mobile
+npm ci
+# 按自己的部署地址修改 capacitor.config.json 的 server.url
+npx cap sync android
+cd android
+.\gradlew.bat assembleDebug
 ```
 
-测试使用演示模式，不调用真实模型。
+正式包使用自己的签名密钥，并通过被 Git 忽略的 `mobile/android/keystore.properties` 配置，或用环境变量 `SATURN_SIGNING_PROPERTIES` 指定配置文件。自行构建的不同签名 APK 不能直接覆盖官方安装包。
 
-## 目录
+## 检查与代码结构
 
-```text
-app/
-  main.py        接口：今天的会话、对话（流式）、语音、结束与整理、库状态、长期记忆、GAP、导出
-  prompts.py     各环节的提示词（调教 AI 行为主要改这里）
-  agent_default.md  Iris 的人设和教学原则（默认版，用户可以在设置里改）
-  daily.py       一天一个会话（凌晨 4 点为界）
-  organize.py    结束后的异步整理：识别 GAP、判定复习、更新画像
-  taxonomy.py    GAP 分类：类别 + 卡在哪，和旧 gap_type 的换算
-  memory.py      长期记忆：人设、画像（含历史版本）、长会话压缩成摘要
-  markers.py     Iris 回复里的暗号：[复习:编号]、[播放:编号]、[确认结束?]
-  notes_xlsx.py  导出 Excel：每个类别一张表
-  extract.py     整理流程：提炼 语言单元 → GAP → 遭遇，判重与升级
-  correct.py     纠错：把错误和不地道之处直接标在用户原句上
-  manage.py      GAP 管理：合并、改名、撤销记录
-  schedule.py    记忆模型（稳定度、难度）和挑题
-  review.py      复习作答的 AI 判卷
-  voice.py       语音对话的分句与录音保存
-  tts.py         语音合成（含流式）
-  templating.py  模板引擎：内置模板、AI 补全字段、网页 / Markdown / Excel 输出
-  materials.py   学习资料：字幕 / PDF / Word 解析、音频转写、AI 备课、原句定位
-  clips.py       从音频资料里截原句的原声片段（词级时间戳识别），听力卡复习时播放
-  weave.py       对话里的复习：织入聊天、“考考我”专门复习，整理时判定结果
-  llm.py         模型适配层（LiteLLM）与演示模式
-  models.py      数据模型
-static/          手机优先的单页前端（原生 JS）：iris.js Iris 的液体和词语，app.js 主体，templates.js 模板与导出，materials.js 学习资料
-mobile/          安卓外壳（Capacitor），还没打包，见 docs/安卓App打包说明.md
-prototypes/      独立的演示页（Iris 意识流原型）
-data/            本地数据库与上传的文件（不进 git）
+```powershell
+python scripts/check.py
 ```
 
-## 已知限制
+统一检查使用 mock 和临时数据目录，包含 Python 测试、Node 回归、JS 语法、账户隔离和静态资源检查；运行 Node 检查需要安装 Node.js。界面与真机检查见 [scripts/ui_checks/README.md](scripts/ui_checks/README.md)。
 
-- 单用户，没有账号体系；手机访问需要 tunnel.bat 生成的 https 地址。
-- 模板还原的是笔记的结构（有哪些部分、顺序、名称、强调），分栏、颜色等版式还原不了。
-- 导出暂不支持 Word 和 Anki，等有用户反馈再做。
-- 学习资料由用户自己提供（文稿、字幕、音频或录屏），系统不访问、不下载视频网站的内容；音频和录屏限 30 分钟、200MB。声音在浏览器里提取（电脑版 Edge 已验证 mp4、mov、webm、mkv、m4a、mp3），原音频按 1 分钟一段保留；记录 GAP 时用 `fun-asr-realtime` 找到原句并截出原声（约 0.02 元/分钟，只识别涉及的那一分钟），删除资料时原音频和片段一起删除。
-- PDF / Word 只读文字：扫描版 PDF（整页是图片）和老的 .doc 读不了。
-- 一段对话可以挂多份资料，只有最近附上的那份把原文全文发给模型，更早的只发备课笔记；资料越长，每轮对话越贵、越慢。
+| 目录 | 内容 |
+| --- | --- |
+| `app/` | FastAPI 接口、账户、模型调用、GAP 提取与复习、资料和数据存储 |
+| `static/` | 对话界面、语音状态、学习资料、土星展示与账户页面 |
+| `mobile/` | Capacitor 配置、Android 原生录音、边缘条和截图交接 |
+| `tests/` | 后端与前端逻辑回归 |
+| `scripts/` | 检查、部署与素材工具 |
+| `docs/` | 设计、维护说明与历史交接记录；旧记录中的版本状态可能已过时 |
 
-## 测试服务器
+维护入口：[代码结构与维护](docs/代码结构与维护.md)。
 
-只用于内部测试真实流程（手机、真实网络），共用一个访问密码、一份数据。和同事的 englishlogo 在同一台阿里云上，但完全隔离。
+## 已知限制与反馈
 
-- 访问：`https://47.96.26.185:8000`（Let's Encrypt 的 IP 证书，和同事的站点共用，服务器每天自动续期），输入 `.env` 里的访问密码。
-- 结构：Nginx 监听内网 `172.17.173.148:8000`（同事的服务占着 `127.0.0.1:8000`，所以不能监听全部地址）→ uvicorn（systemd 服务 `englishgap`，只监听 127.0.0.1:8001）。阿里云安全组要放行 TCP 8000。
-- 目录：代码 `/opt/englishgap/app`，数据 `/opt/englishgap/data`，备份 `/opt/englishgap/backups`（每天 4:30，保留 14 天）。
-- 更新：本机执行 `bash scripts/deploy.sh`（需要 SSH 别名 `mindgap`）。只发布已提交的版本；服务器先备份，再换代码、重启，启动失败自动换回旧版本。
-- 看日志：`ssh mindgap journalctl -u englishgap -f`
-- 同事的 mindgap 在 `/opt/mindgap`、443 端口、服务名 `mindgap`，这边的脚本都不碰它。
+当前版本仍在早期测试，语音端点判断、误打断、耳机音频和不同厂商的后台策略还在打磨。效果与响应时间也会受到模型服务和网络影响。
+
+部分手机的“屏幕共享保护”会遮蔽相册等应用，导致截图问拿到黑图；可改为在 App 中选取图片，或从相册分享图片。系统明确禁止捕获的内容不会被绕过。
+
+发现问题可在 [Issues](https://github.com/zzustdyjj/englishgap/issues) 中说明手机型号、App 版本、操作步骤和大致发生时间。问题附件请使用可公开的示例。

@@ -3,9 +3,9 @@ import base64
 import hashlib
 import json
 import queue
+import re
 import threading
 import uuid
-from .tenant import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -14,27 +14,29 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
-import re
 
 from . import (auth, clips, config, correct, daily, extract, llm, manage, markers, materials, memory, notes_xlsx, organize,
                record_all, review, schedule, taxonomy, templating, tts, voice, weave)
+from .assets import frontend_build
+from .tenant import ThreadPoolExecutor
 from .db import SessionLocal, get_db, init_db
-from .api import trash as trash_api
+from .schemas import (AttachIn, ConversationIn, ConversationPatch, DeleteConversationsIn, DisputeIn, GapPatch,
+                      LinkIn, MaterialPatch, MisheardIn, OpenerIn, SelfReviewIn, TTSIn, UnitMerge, UnitPatch)
+from .serializers import message_out, gap_out, attempt_out, _image_url
+from .api import memory as memory_api, templates as templates_api, trash as trash_api
 from . import trash
-from .models import (Conversation, Encounter, Gap, Material, MemoryVersion, Message, RecordBatch, ReviewAttempt, Template,
-                     TemplateVersion, Unit)
-from .prompts import (VIDEOS_RULES, WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES, TEMPLATE_DESIGN_SYSTEM,
-                      TEMPLATE_REVISE_SYSTEM, TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
+from .template_store import resolve_spec as _resolve_spec
+from .uploads import save_audio_chunks, save_images
+from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Unit
+from .prompts import (VIDEOS_RULES, WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES,
+                      TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
                       LISTEN_MATERIAL_RULES)
 
-MaterialMode = Literal["ask", "discuss", "listen"]  # 附资料时选的用法：我来问 | 陪我聊 | 精听（贴链接的音频资料，带进度条）
 
 # 对话只有一种：截图、打字、语音输入、资料随时混用；voice 表示切到了“语音对话”（回复会被读出来）
-Mode = Literal["chat", "voice"]
 DEFAULT_TITLES = {"chat": "新对话", "voice": "语音对话", "screenshot": "截图提问", "text": "文字对话"}
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 约 5 分钟 16kHz 录音
 MAX_HISTORY_IMAGES = 2  # 每次只把最近几条带截图的消息的原图发给模型，更早的截图靠 AI 当时的回答
@@ -43,7 +45,7 @@ MAX_IMAGES_PER_MESSAGE = 3  # 一次最多引用 3 张截图
 MAX_MATERIAL_IMAGE_BYTES = 10 * 1024 * 1024  # 图片资料每张上限（前端会先缩小到 2000 像素左右）
 ALLOWED_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
 
-from . import accounts, tenant, voice_rollout
+from . import accounts, tenant, voice_rollout, maintenance_rollout
 
 
 def _initialize_learning():
@@ -65,6 +67,8 @@ else:
 organize.start_nightly()
 trash.start_cleanup()
 app = FastAPI(title="Personal English Agent")
+app.include_router(memory_api.router)
+app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
@@ -110,8 +114,7 @@ async def require_password(request: Request, call_next):
 
 # 前端代码的版本：启动时按文件内容算一次。App 从后台切回来时比一下，变了就刷新页面
 # （App 一直挂在后台的话，WebView 不会重新加载页面，部署了新版也看不到）
-BUILD = hashlib.md5(b"".join(p.read_bytes() for p in sorted((config.BASE_DIR / "static").glob("*.*"))
-                             if p.suffix in (".js", ".css", ".html"))).hexdigest()[:12]
+BUILD = frontend_build(config.BASE_DIR / "static")
 
 
 @app.get("/api/version")
@@ -182,138 +185,6 @@ def status(request: Request, db: Session = Depends(get_db)):
     }
 
 
-# ---------- 序列化 ----------
-
-def _image_url(path: str | None) -> str | None:
-    return f"/uploads/{path}" if path else None
-
-
-def message_out(m: Message) -> dict:
-    return {
-        "id": m.id,
-        "role": m.role,
-        # Iris 回复里的暗号（[复习:12] 等）去掉后给前端，另放在 markers 里
-        "text": markers.strip(m.text) if m.role == "assistant" else m.text,
-        "markers": markers.parse(m.text) if m.role == "assistant" else [],
-        "image_url": _image_url(m.image_path),
-        "image_urls": [_image_url(p) for p in m.images],
-        "audio_url": _image_url(m.audio_path),
-        "recorded": m.record_batch_id is not None,
-        "batch_id": m.record_batch_id,
-        "misheard": m.misheard,
-        "material": _attached_material(m) if m.role == "material" else None,
-        "correction": m.correction,
-        "kind": m.kind,
-        "created_at": m.created_at.isoformat(),
-    }
-
-
-def _attached_material(m: Message) -> dict:
-    mat = m.material
-    if mat is None:  # 资料已删除
-        return {"id": None, "title": m.text, "status": "deleted", "progress": None, "mode": m.material_mode or "ask"}
-    return {"id": mat.id, "title": mat.title, "status": mat.status, "progress": mat.progress,
-            "mode": m.material_mode or "ask"}
-
-
-def _mastery(g: Gap) -> str:
-    """掌握程度：在对话里自己用对过 → 新场景用对；复习中独立作答通过过 → 独立说出；否则取最近一次遭遇的程度。"""
-    if any(r.mode == "chat" and r.verdict in ("pass", "used") for r in g.reviews):
-        return "新场景用对"
-    if any(r.mode in ("text", "voice", "drill") and r.verdict == "pass" for r in g.reviews):
-        return "独立说出"
-    return g.encounters[-1].level if g.encounters else "已解释"
-
-
-def attempt_out(r: ReviewAttempt) -> dict:
-    return {
-        "id": r.id,
-        "mode": r.mode,
-        "answer_text": r.answer_text,
-        "audio_url": _image_url(r.audio_path),
-        "verdict": r.verdict,
-        "ai_verdict": r.ai_verdict,
-        "feedback": r.feedback,
-        "disputed": r.disputed,
-        "dispute_reason": r.dispute_reason,
-        "conversation_id": r.conversation_id,
-        "created_at": r.created_at.isoformat(),
-    }
-
-
-def _unit_label(db: Session | None, unit_id: int | None) -> str | None:
-    unit = db.get(Unit, unit_id) if db is not None and unit_id else None
-    return f"{unit.display}（{unit.sense}）" if unit and unit.sense else unit.display if unit else None
-
-
-def _conversation_exists(db: Session | None, conv_id: int | None) -> bool:
-    return bool(db is not None and conv_id and db.get(Conversation, conv_id))
-
-
-def _material_ref(e: Encounter) -> dict | None:
-    if e.material is None:
-        return None
-    pos = materials.segment_label(e.material.segments, e.material_seg) if e.material_seg is not None else None
-    return {"id": e.material.id, "title": e.material.title, "seg": e.material_seg, "pos": pos}
-
-
-def gap_out(g: Gap) -> dict:
-    u = g.unit
-    return {
-        "id": g.id,
-        "unit": {
-            "id": u.id,
-            "type": u.unit_type,
-            "key": u.key,
-            "display": u.display,
-            "sense": u.sense,
-            "note": u.note,
-            "extra": u.extra,
-            "ignored": u.ignored,
-            "possible_dup_of": u.possible_dup_of,
-            "possible_dup_display": _unit_label(object_session(g), u.possible_dup_of),
-            "gap_types": [x.gap_type for x in u.gaps],
-        },
-        "gap_type": g.gap_type,
-        "category": g.category or taxonomy.guess_category(u.unit_type, g.gap_type),
-        "label": g.label or taxonomy.guess_label(g.gap_type),
-        "skills": g.skills,
-        "recall_question": g.recall_question,
-        "answer": g.answer,
-        "status": g.status,
-        "review_count": g.review_count,
-        "streak": g.streak,
-        "solve_streak": schedule.SOLVE_STREAK,
-        "due_at": g.due_at.isoformat() if g.due_at else None,
-        "stability": g.stability,
-        "difficulty": g.difficulty,
-        "mastery": _mastery(g),
-        "created_at": g.created_at.isoformat(),
-        "updated_at": g.updated_at.isoformat(),
-        "reviews": [attempt_out(r) for r in g.reviews[-10:]],
-        "encounters": [
-            {
-                "id": e.id,
-                "conversation_id": e.conversation_id if _conversation_exists(object_session(g), e.conversation_id) else None,
-                "material": _material_ref(e),
-                "strength": e.strength,
-                "evidence_kind": e.evidence_kind,
-                "scene": e.scene,
-                "source_text": e.source_text,
-                "question": e.question,
-                "attempts": e.attempts,
-                "clarified": e.clarified,
-                "level": e.level,
-                "image_url": _image_url(e.image_path),
-                "audio_url": _image_url(e.audio_path),
-                "clip_url": _image_url(e.clip_path),
-                "created_at": e.created_at.isoformat(),
-            }
-            for e in g.encounters
-        ],
-    }
-
-
 def _get_conv(db: Session, conv_id: int) -> Conversation:
     conv = db.get(Conversation, conv_id)
     if conv is None:
@@ -329,12 +200,6 @@ def _get_gap(db: Session, gap_id: int) -> Gap:
 
 
 # ---------- 对话 ----------
-
-class ConversationIn(BaseModel):
-    # voice：一进来就是语音对话；旧版的 screenshot / text 当作 chat
-    source: Literal["chat", "voice", "screenshot", "text"] = "chat"
-    material_id: int | None = None  # 从资料页开始：先附上这份资料
-    material_mode: MaterialMode = "ask"
 
 
 @app.post("/api/conversations")
@@ -352,11 +217,6 @@ def create_conversation(body: ConversationIn | None = None, db: Session = Depend
     return {"id": conv.id, "title": conv.title, "source": conv.source}
 
 
-class ConversationPatch(BaseModel):
-    source: Mode | None = None
-    title: str | None = None
-
-
 @app.patch("/api/conversations/{conv_id}")
 def update_conversation(conv_id: int, body: ConversationPatch, db: Session = Depends(get_db)):
     """切换语音对话 / 打字（下次打开回到这个方式），或改标题。"""
@@ -367,11 +227,6 @@ def update_conversation(conv_id: int, body: ConversationPatch, db: Session = Dep
         conv.title, conv.auto_titled = body.title.strip()[:200], True
     db.commit()
     return {"id": conv.id, "title": conv.title, "source": conv.source}
-
-
-class AttachIn(BaseModel):
-    material_id: int
-    mode: MaterialMode = "ask"
 
 
 def _attachable_material(db: Session, material_id: int) -> Material:
@@ -600,18 +455,7 @@ def _correction_of(f) -> dict | None:
 
 
 def _save_images(images: list[UploadFile | None]) -> list[str]:
-    files = [i for i in images if i is not None and i.filename]
-    if len(files) > MAX_IMAGES_PER_MESSAGE:
-        raise HTTPException(400, f"一次最多 {MAX_IMAGES_PER_MESSAGE} 张截图")
-    paths = []
-    for image in files:
-        ext = ALLOWED_IMAGE_TYPES.get(image.content_type or "")
-        if ext is None:
-            raise HTTPException(400, "只支持 PNG / JPEG / WebP / GIF 图片")
-        path = f"{uuid.uuid4().hex}{ext}"
-        (config.UPLOAD_DIR / path).write_bytes(image.file.read())
-        paths.append(path)
-    return paths
+    return save_images(images, limit=MAX_IMAGES_PER_MESSAGE)
 
 
 def _add_user_message(db: Session, conv: Conversation, text: str, image: UploadFile | None,
@@ -1225,6 +1069,9 @@ _tts_pool = ThreadPoolExecutor(max_workers=3)  # 逐句合成，和模型调用�
 def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None, deltas=None, on_sentence=None) -> bool:
     """生成回复并按句切开、逐句流式合成。往 out 里放 sentence / pcm / audio_fail / reply_done / tts_done / error。
     stop 被设置后不再生成、不再合成（比如发现用户其实没说话）。返回是否在服务器上合成语音（否则前端用设备自带的朗读）。"""
+    if maintenance_rollout.enabled():
+        from .speech_pipeline import _spoken_reply as ordered_reply
+        return ordered_reply(history, out, stop, deltas, on_sentence)
     stop = stop or threading.Event()
     use_tts = tts.enabled()
     to_speak: queue.Queue = queue.Queue()  # 待合成的句子
@@ -1400,10 +1247,6 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
-class OpenerIn(BaseModel):
-    gap_id: int | None = None  # 首页点了漂浮的这条 GAP：Iris 寒暄一句就问它
-
-
 def _recall_turn(g: Gap) -> dict:
     enc = g.encounters[-1] if g.encounters else None
     mine = f" | 当时我说的：{enc.attempts[-1]['text'][:80]}" if enc and enc.attempts else ""
@@ -1480,10 +1323,6 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
                              headers={"Cache-Control": "no-cache"})
 
 
-class MisheardIn(BaseModel):
-    value: bool = True
-
-
 @app.post("/api/messages/{message_id}/misheard")
 def mark_misheard(message_id: int, body: MisheardIn, db: Session = Depends(get_db)):
     """在 AI 的语音回复上标记“没听懂”，下次点“记录”时作为听不出的强证据。"""
@@ -1504,11 +1343,6 @@ def delete_conversation(conv_id: int, db: Session = Depends(get_db)):
     """删一段对话和它的截图、录音文件；已记录的 GAP 和文字上下文保留。"""
     manage.delete_conversations(db, [_get_conv(db, conv_id).id])
     return {"ok": True}
-
-
-class DeleteConversationsIn(BaseModel):
-    ids: list[int]
-    record_first: bool = False  # 先把其中未记录的内容整理进 GAP，再删
 
 
 @app.post("/api/conversations/delete")
@@ -1576,10 +1410,6 @@ def undo_record(batch_id: int, db: Session = Depends(get_db)):
 MAX_TTS_CHARS = 5000
 
 
-class TTSIn(BaseModel):
-    text: str
-
-
 def _tts_cache_name(text: str) -> str:
     """同样的文字、模型、音色只合成一次。"""
     return "tts-" + hashlib.sha1(f"{config.TTS_MODEL}|{config.TTS_VOICE}|{text}".encode()).hexdigest()[:20] + ".wav"
@@ -1635,6 +1465,8 @@ def text_to_speech_stream(body: TTSIn):
             for chunk in tts.stream_long(text):
                 pcm.extend(chunk)
                 yield _sse({"type": "pcm", "rate": tts.PCM_RATE, "data": base64.b64encode(chunk).decode()})
+            if not pcm and maintenance_rollout.enabled():
+                raise tts.TTSError("语音合成失败：没有返回声音")
         except tts.TTSError as e:
             yield _sse({"type": "error", "detail": str(e)})
             return
@@ -1680,16 +1512,6 @@ def list_gaps(
     db: Session = Depends(get_db),
 ):
     return [gap_out(g) for g in _query_gaps(db, start, end, skill, status, category=category)]
-
-
-class GapPatch(BaseModel):
-    recall_question: str | None = None
-    answer: str | None = None
-    status: Literal["observing", "active", "solved"] | None = None
-    gap_type: Literal["看不懂", "不会用", "说错写错", "听不出", "分不清"] | None = None
-    skills: list[Literal["读", "听", "说", "写"]] | None = None
-    category: Literal["单词", "表达", "语法", "发音", "听力", "语用"] | None = None
-    label: Literal["不懂", "说不出", "说错", "不地道", "分不清"] | None = None
 
 
 @app.patch("/api/gaps/{gap_id}")
@@ -1795,50 +1617,6 @@ def home_recall(days: int = 3, limit: int = 14, db: Session = Depends(get_db)):
     return [{"gap_id": g.id, "text": recall_text(g), "category": g.category} for g in gaps]
 
 
-# ---------- 长期记忆 ----------
-
-def _memory_key(key: str) -> str:
-    if key not in memory.KEYS:
-        raise HTTPException(404, "没有这份记忆")
-    return key
-
-
-@app.get("/api/memory")
-def get_memory(db: Session = Depends(get_db)):
-    """agent（Iris 的人设和教学原则）、profile_user（我写的画像）、profile_ai（AI 观察到的画像）。"""
-    return {**{k: memory.get(db, k) for k in memory.KEYS}, "agent_default": memory.DEFAULT_AGENT}
-
-
-class MemoryIn(BaseModel):
-    content: str
-
-
-@app.put("/api/memory/{key}")
-def put_memory(key: str, body: MemoryIn, db: Session = Depends(get_db)):
-    doc = memory.save(db, _memory_key(key), body.content)
-    db.commit()
-    return {"key": doc.key, "content": doc.content}
-
-
-def _version_out(v: MemoryVersion) -> dict:
-    return {"id": v.id, "key": v.key, "content": v.content, "source": v.source, "created_at": v.created_at.isoformat()}
-
-
-@app.get("/api/memory/{key}/versions")
-def memory_versions(key: str, db: Session = Depends(get_db)):
-    return [_version_out(v) for v in memory.versions(db, _memory_key(key))]
-
-
-@app.post("/api/memory/versions/{version_id}/restore")
-def restore_memory(version_id: int, db: Session = Depends(get_db)):
-    v = db.get(MemoryVersion, version_id)
-    if v is None:
-        raise HTTPException(404, "这个版本不存在")
-    doc = memory.save(db, v.key, v.content, source="restore")
-    db.commit()
-    return {"key": doc.key, "content": doc.content}
-
-
 # ---------- 语言单元 ----------
 
 def _get_unit(db: Session, unit_id: int) -> Unit:
@@ -1846,14 +1624,6 @@ def _get_unit(db: Session, unit_id: int) -> Unit:
     if unit is None:
         raise HTTPException(404, "单元不存在")
     return unit
-
-
-class UnitPatch(BaseModel):
-    display: str | None = None
-    sense: str | None = None
-    note: str | None = None
-    ignored: bool | None = None
-    not_duplicate: bool = False  # 用户确认“不是重复”
 
 
 @app.patch("/api/units/{unit_id}")
@@ -1873,10 +1643,6 @@ def update_unit(unit_id: int, patch: UnitPatch, db: Session = Depends(get_db)):
     unit.updated_at = datetime.now()
     db.commit()
     return {"ok": True}
-
-
-class UnitMerge(BaseModel):
-    into: int
 
 
 @app.post("/api/units/{unit_id}/merge")
@@ -1916,10 +1682,6 @@ def _finish_attempt(db: Session, gap: Gap, attempt: ReviewAttempt) -> dict:
     db.add(attempt)
     db.flush()
     return attempt_out(attempt)
-
-
-class SelfReviewIn(BaseModel):
-    result: Literal["remembered", "forgot"]
 
 
 @app.post("/api/review/{gap_id}/self")
@@ -1975,11 +1737,6 @@ def review_answer(
     return {"attempt": out, "gap": gap_out(gap), "new_errors": new_errors}
 
 
-class DisputeIn(BaseModel):
-    verdict: Literal["pass", "partial", "fail"]
-    reason: str | None = None
-
-
 @app.post("/api/review/attempts/{attempt_id}/dispute")
 def dispute_attempt(attempt_id: int, body: DisputeIn, db: Session = Depends(get_db)):
     """用户认为 AI 判错了：按用户的判定重新计算进度，并把这条存为待审核的争议案例。"""
@@ -2000,7 +1757,7 @@ def dispute_attempt(attempt_id: int, body: DisputeIn, db: Session = Depends(get_
         from .gap_learning.scheduling import apply_attempt
         apply_attempt(db,gap,attempt)
     else:
-        schedule.apply(gap, body.verdict)
+        schedule.apply(gap, body.verdict, now=attempt.created_at if maintenance_rollout.enabled() else None)
     if body.verdict == "pass" and attempt.feedback:  # 判为通过：AI 当时指出的“新错误”不成立，撤掉观察
         review.undo_new_errors(db, attempt.feedback.get("observation_ids") or [])
         attempt.feedback = {**attempt.feedback, "observation_ids": []}
@@ -2130,10 +1887,6 @@ def create_material(
     return _material_brief(db, m)
 
 
-class LinkIn(BaseModel):
-    url: str
-
-
 VIDEO_LINK = re.compile(r"https?://[^\s]+")
 
 
@@ -2178,14 +1931,7 @@ def create_audio_material(
     limit = materials.MAX_AUDIO_MINUTES * 60 // materials.AUDIO_CHUNK_SECONDS
     if not chunks or len(chunks) > limit:
         raise HTTPException(400, f"音频不能超过 {materials.MAX_AUDIO_MINUTES} 分钟")
-    paths = []
-    for c in chunks:
-        data = c.file.read(MAX_AUDIO_BYTES + 1)
-        if not data.startswith(b"RIFF") or len(data) > MAX_AUDIO_BYTES:
-            raise HTTPException(400, "音频分段格式不对")
-        path = f"mat-{uuid.uuid4().hex}.wav"
-        (config.UPLOAD_DIR / path).write_bytes(data)
-        paths.append(path)
+    paths = save_audio_chunks(chunks, max_bytes=MAX_AUDIO_BYTES)
     m = Material(title=title, source_note=source_note.strip(), link=link.strip(), kind="audio",
                  segments=[], audio_chunks=paths, status="transcribing", progress={"done": 0, "total": len(paths)})
     db.add(m)
@@ -2206,16 +1952,7 @@ def create_image_material(
     title = _check_material_info(title.strip() or "图片资料")
     if not images or len(images) > materials.MAX_IMAGES:
         raise HTTPException(400, f"一份资料最多 {materials.MAX_IMAGES} 张图片")
-    paths = []
-    for img in images:
-        ext = ALLOWED_IMAGE_TYPES.get(img.content_type or "")
-        data = img.file.read(MAX_MATERIAL_IMAGE_BYTES + 1)
-        if ext is None or len(data) > MAX_MATERIAL_IMAGE_BYTES:
-            _unlink(paths)
-            raise HTTPException(400, "只支持 10MB 以内的 PNG / JPEG / WebP / GIF 图片")
-        path = f"mat-img-{uuid.uuid4().hex}{ext}"
-        (config.UPLOAD_DIR / path).write_bytes(data)
-        paths.append(path)
+    paths = save_images(images, limit=materials.MAX_IMAGES, prefix="mat-img-")
     m = Material(title=title, source_note=source_note.strip(), link=link.strip(), kind="image",
                  segments=[], images=paths, status="transcribing", progress={"done": 0, "total": len(paths)})
     db.add(m)
@@ -2236,12 +1973,6 @@ def retry_material(material_id: int, db: Session = Depends(get_db)):
     else:
         materials.start_prepare(m.id)
     return {"ok": True}
-
-
-class MaterialPatch(BaseModel):
-    title: str | None = None
-    source_note: str | None = None
-    link: str | None = None
 
 
 @app.patch("/api/materials/{material_id}")
@@ -2276,173 +2007,6 @@ def delete_material(material_id: int, db: Session = Depends(get_db)):
 def _unlink(paths: list[str]):
     for p in paths:
         (config.UPLOAD_DIR / p).unlink(missing_ok=True)
-
-
-# ---------- 模板 ----------
-
-def _template_out(t: Template) -> dict:
-    return {"id": str(t.id), "name": t.name, "builtin": False, "spec": t.spec,
-            "updated_at": t.updated_at.isoformat(), "versions": len(t.versions)}
-
-
-def _get_template(db: Session, ref: str) -> Template:
-    t = db.get(Template, int(ref)) if ref.isdigit() else None
-    if t is None:
-        raise HTTPException(404, "模板不存在（内置模板不能修改，请先复制一份）")
-    return t
-
-
-def _resolve_spec(db: Session, ref: str) -> tuple[str, dict]:
-    if ref in templating.BUILTIN_TEMPLATES:
-        b = templating.BUILTIN_TEMPLATES[ref]
-        return b["name"], templating.normalize_spec(b["spec"])
-    t = _get_template(db, ref)
-    return t.name, templating.normalize_spec(t.spec)
-
-
-def _save_version(t: Template, spec: dict, note: str):
-    t.spec = spec
-    t.updated_at = datetime.now()
-    t.versions.append(TemplateVersion(spec=spec, note=note))
-
-
-@app.get("/api/templates")
-def list_templates(db: Session = Depends(get_db)):
-    builtins = [{"id": k, "name": v["name"], "builtin": True, "spec": templating.normalize_spec(v["spec"])}
-                for k, v in templating.BUILTIN_TEMPLATES.items()]
-    mine = db.scalars(select(Template).order_by(Template.updated_at.desc())).all()
-    return [_template_out(t) for t in mine] + builtins
-
-
-@app.get("/api/templates/options")
-def template_options():
-    """编辑器用：可选的内容来源、样式、分组、排序。"""
-    return {
-        "fields": [{"id": k, "name": v[0], "kind": v[1]} for k, v in templating.FIELDS.items()],
-        "styles": templating.STYLES,
-        "groups": templating.GROUPS,
-        "sorts": templating.SORTS,
-    }
-
-
-class TemplateCopy(BaseModel):
-    source: str  # 要复制的模板（内置或自己的）
-    name: str | None = None
-
-
-@app.post("/api/templates")
-def copy_template(body: TemplateCopy, db: Session = Depends(get_db)):
-    name, spec = _resolve_spec(db, body.source)
-    t = Template(name=(body.name or f"{name}（我的）").strip()[:100], spec=spec)
-    t.versions.append(TemplateVersion(spec=spec, note=f"复制自「{name}」"))
-    db.add(t)
-    db.commit()
-    return _template_out(t)
-
-
-@app.post("/api/templates/import")
-def import_template(
-    text: str = Form(""),
-    name: str = Form(""),
-    image: UploadFile | None = File(None),
-    db: Session = Depends(get_db),
-):
-    """给一份笔记样例（截图或文字），让 AI 照着设计模板。"""
-    content: list[dict] = [{"type": "text", "text": f"用户的笔记样例或要求：\n{text.strip() or '（见截图）'}"}]
-    if image is not None and image.filename:
-        ext = ALLOWED_IMAGE_TYPES.get(image.content_type or "")
-        if ext is None:
-            raise HTTPException(400, "只支持 PNG / JPEG / WebP / GIF 图片")
-        path = f"{uuid.uuid4().hex}{ext}"
-        (config.UPLOAD_DIR / path).write_bytes(image.file.read())
-        content.append(llm.image_part(config.UPLOAD_DIR / path))
-    elif not text.strip():
-        raise HTTPException(400, "请粘贴一份笔记样例，或上传一张截图")
-    system = TEMPLATE_DESIGN_SYSTEM.replace("{SCHEMA}", templating.schema_description())
-    try:
-        data = llm.parse_json(llm.complete([{"role": "system", "content": system}, {"role": "user", "content": content}]))
-    except llm.LLMError as e:
-        raise HTTPException(502, str(e))
-    spec = templating.normalize_spec(data.get("spec"))
-    if not spec["blocks"]:
-        raise HTTPException(502, "AI 没能从样例里设计出模板，换一张更清楚的截图，或用文字描述一下想要的格式")
-    t = Template(name=(name.strip() or str(data.get("name") or "我的模板")).strip()[:100], spec=spec)
-    t.versions.append(TemplateVersion(spec=spec, note="从样例导入"))
-    db.add(t)
-    db.commit()
-    return {"template": _template_out(t), "notes": str(data.get("notes") or "")}
-
-
-class TemplateUpdate(BaseModel):
-    name: str | None = None
-    spec: dict | None = None
-    note: str | None = None
-
-
-@app.put("/api/templates/{ref}")
-def update_template(ref: str, body: TemplateUpdate, db: Session = Depends(get_db)):
-    """改名，或手动调整模板（每次调整存一版）。"""
-    t = _get_template(db, ref)
-    if body.name is not None and body.name.strip():
-        t.name = body.name.strip()[:100]
-    if body.spec is not None:
-        spec = templating.normalize_spec(body.spec)
-        if spec != t.spec:
-            _save_version(t, spec, body.note or "手动调整")
-    t.updated_at = datetime.now()
-    db.commit()
-    return _template_out(t)
-
-
-class TemplateRevise(BaseModel):
-    instruction: str
-
-
-@app.post("/api/templates/{ref}/revise")
-def revise_template(ref: str, body: TemplateRevise, db: Session = Depends(get_db)):
-    """用一句话让 AI 改模板，改完存为新的一版。"""
-    t = _get_template(db, ref)
-    instruction = body.instruction.strip()
-    if not instruction:
-        raise HTTPException(400, "说说想怎么改")
-    system = TEMPLATE_REVISE_SYSTEM.replace("{SCHEMA}", templating.schema_description())
-    prompt = f"当前模板：\n{templating.spec_json(t.spec)}\n\n用户意见：{instruction}"
-    try:
-        data = llm.parse_json(llm.complete([{"role": "system", "content": system}, {"role": "user", "content": prompt}]))
-    except llm.LLMError as e:
-        raise HTTPException(502, str(e))
-    spec = templating.normalize_spec(data.get("spec"))
-    summary = str(data.get("summary") or "").strip()
-    changed = spec != t.spec and bool(spec["blocks"])
-    if changed:
-        _save_version(t, spec, f"AI 修改：{instruction}")
-        db.commit()
-    return {"template": _template_out(t), "summary": summary or ("已修改" if changed else "模板没有变化"), "changed": changed}
-
-
-@app.get("/api/templates/{ref}/versions")
-def template_versions(ref: str, db: Session = Depends(get_db)):
-    t = _get_template(db, ref)
-    return [{"id": v.id, "note": v.note, "created_at": v.created_at.isoformat(), "current": v.spec == t.spec}
-            for v in reversed(t.versions)]
-
-
-@app.post("/api/templates/{ref}/versions/{version_id}/restore")
-def restore_template_version(ref: str, version_id: int, db: Session = Depends(get_db)):
-    t = _get_template(db, ref)
-    v = next((v for v in t.versions if v.id == version_id), None)
-    if v is None:
-        raise HTTPException(404, "版本不存在")
-    _save_version(t, v.spec, f"退回到 {v.created_at:%m-%d %H:%M} 的版本（{v.note}）")
-    db.commit()
-    return _template_out(t)
-
-
-@app.delete("/api/templates/{ref}")
-def delete_template(ref: str, db: Session = Depends(get_db)):
-    db.delete(_get_template(db, ref))
-    db.commit()
-    return {"ok": True}
 
 
 # ---------- 导出 ----------

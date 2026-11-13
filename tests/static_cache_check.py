@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 client = TestClient(app)
-for path in ("/static/saturn.html", "/static/saturn.js", "/static/saturn-art.js",
-             "/static/saturn-near.jpg?v=20261020-lines3"):
+for path in ("/static/saturn.html", "/static/saturn.js", "/static/saturn-art.js", "/static/core/transport.js",
+             "/static/saturn-near-planet.jpg?v=cache-check"):
     response = client.get(path)
     assert response.status_code == 200, path
     assert response.headers.get("cache-control") == "no-cache", (path, response.headers)

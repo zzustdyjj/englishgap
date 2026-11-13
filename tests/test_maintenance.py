@@ -106,3 +106,22 @@ def test_wav_cache_is_only_replaced_after_complete_write(monkeypatch):
     assert path.read_bytes() == b'old-complete-cache'
     assert set(config.UPLOAD_DIR.iterdir()) == before
     path.unlink()
+
+
+def test_sentence_evidence_failure_stops_reply_instead_of_skipping_it(monkeypatch):
+    import queue
+    import threading
+    from app import main
+    monkeypatch.setattr(tts, 'enabled', lambda: True)
+    monkeypatch.setattr(tts, 'stream_pcm', lambda text: iter([b'\x01\x00']))
+    events = queue.Queue()
+    stop = threading.Event()
+    def fail_save(*args):
+        raise OSError('simulated evidence write failure')
+    main._spoken_reply([], events, stop, iter(['First sentence. Second sentence.']), fail_save)
+    received = []
+    while not received or received[-1][0] != 'tts_done':
+        received.append(events.get(timeout=3))
+    assert stop.is_set()
+    assert any(e[0] == 'error' for e in received)
+    assert not any(e[0] == 'pcm' and e[1] == 1 for e in received)

@@ -21,14 +21,7 @@ function h(tag, attrs = {}, ...children) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, options);
-  if (res.status === 401) {
-    location.href = "/login";
-    throw new Error("请先登录");
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `请求失败（${res.status}）`);
-  return data;
+  return window.SaturnTransport.request(path, options);
 }
 const jsonBody = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -407,7 +400,7 @@ function clipRow(markers) {
         unlockAudio();
         stopPlayback();
         const turn = ++speech.turn;
-        await playGapAudio(mk.gap_id, turn);
+        await playGapAudio(mk.gap_id, turn, mk.ordered === true);
         await playbackIdle();
         if (hf.on && turn === speech.turn && (hf.state === "waiting" || hf.state === "speaking")) hfListen();
         return;
@@ -784,6 +777,15 @@ function pcmContext() {
 
 function playPcm(b64, rate, turn, tutorIndex = null) {
   if (turn <= speech.muted || turn !== speech.turn) return;
+  const item = {pcmData:b64, rate, turn, tutorIndex};
+  const tail = speech.queue.findIndex(x => x.afterStream);
+  if (tail < 0) speech.queue.push(item);
+  else speech.queue.splice(tail, 0, item);
+  pumpSpeech();
+}
+
+function schedulePcm(b64, rate, turn, tutorIndex = null) {
+  if (turn <= speech.muted || turn !== speech.turn) return;
   if (speech.playing) {
     speech.queue.push({pcmData:b64,rate,turn,tutorIndex});
     return;
@@ -830,6 +832,7 @@ function pcmLevel() {
   return Math.min(1, Math.sqrt(pcmBuf.reduce((s, x) => s + x * x, 0) / pcmBuf.length) * 5);
 }
 function checkIdle() {
+  pumpSpeech();
   if (isIdle()) {
     liveMetric('audio_ended',speech.turn);
     speech.idleWaiters.splice(0).forEach((resolve) => resolve());
@@ -844,27 +847,40 @@ function speakNow(text, rate, onend) {
   // 有些浏览器读完不触发 onend：按文字长度估一个时间兜底，免得队列卡住
   let finished = false;
   const finish = () => { if (!finished) { finished = true; clearTimeout(timer); onend?.(); } };
-  const timer = setTimeout(finish, 2000 + (text.length * 90) / rate);
+  const fallback = () => {
+    if (speechSynthesis.paused || speechSynthesis.speaking) timer = setTimeout(fallback, 1000);
+    else finish();
+  };
+  let timer = setTimeout(fallback, 2000 + (text.length * 90) / rate);
   u.onend = u.onerror = finish;
   speechSynthesis.speak(u);
 }
 
 function enqueueSpeech(item, turn) {
   if (turn <= speech.muted || turn !== speech.turn) return; // 旧轮次不能重新抢占播放器
-  speech.queue.push({...item, turn});
+  item.turn = turn;
+  item.afterStream = !!item.resume || (item.ordered !== true && !!(item.url || item.pending || item.closeListen));
+  const resumeAt = speech.queue.findIndex(x => x.resume);
+  if (!item.resume && resumeAt >= 0) speech.queue.splice(resumeAt, 0, item);
+  else speech.queue.push(item);
   pumpSpeech();
 }
 
 function pumpSpeech() {
   if (speech.playing) return;
-  while(speech.queue[0]?.pcmData){
-    const frame=speech.queue.shift();playPcm(frame.pcmData,frame.rate,frame.turn,frame.tutorIndex);
+  while (speech.queue.length) {
+    const first = speech.queue[0];
+    if (first.turn <= speech.muted || first.turn !== speech.turn || first.skip) { speech.queue.shift(); first.cancel?.(); continue; }
+    if (first.pcmData != null) {
+      speech.queue.shift(); schedulePcm(first.pcmData,first.rate,first.turn,first.tutorIndex); continue;
+    }
+    if (first.pending || pcm.sources.size || (first.afterStream && pcm.streaming)) return;
+    break;
   }
   const item = speech.queue.shift();
-  if (!item) return checkIdle();
-  if ((item.url || item.start != null || item.resume || item.closeListen) && (pcm.streaming || pcm.sources.size)) {
-    speech.queue.unshift(item); // 精听的片段、继续：等 Iris 这几句话说完
-    return void setTimeout(pumpSpeech, 150);
+  if (!item) {
+    if (isIdle()) speech.idleWaiters.splice(0).forEach(resolve => resolve());
+    return;
   }
   if (item.resume || item.closeListen) {
     item.resume ? Listen.resume() : Listen.close(true);
@@ -933,6 +949,7 @@ function stopPlayback() {
   tutorPlayer?.cancel();
   for(const owner of liveTurns.values())owner.planActive=false;
   speech.muted = speech.turn;
+  speech.queue.forEach(item => item.cancel?.());
   speech.queue = [];
   speech.cleanup?.();speech.cleanup=null;
   speech.playing = false;
@@ -2045,11 +2062,11 @@ const thumbsOf = (files) => (files.length
 function handleMarker(ev, turn) {
   if (turn <= speech.muted) return;
   if (ev.kind === "confirm_end") playbackIdle().then(() => turn === speech.turn && turn > speech.muted && sleepIris());
-  else if (ev.kind === "play") playGapAudio(ev.gap_id, turn);
+  else if (ev.kind === "play") playGapAudio(ev.gap_id, turn, ev.ordered === true);
   // 精听：放资料原声的一段（说完话再放）；[继续] 从停下的地方接着放
-  else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate }, turn);
-  else if (ev.kind === "resume") enqueueSpeech({ resume: true }, turn);
-  else if (ev.kind === "close_listen") enqueueSpeech({ closeListen: true }, turn); // 听完了：回顾完收起进度条
+  else if (ev.kind === "clip" && Listen.audioUrl()) enqueueSpeech({ url: Listen.audioUrl(), start: ev.start, end: ev.end, rate: ev.rate, ordered: ev.ordered === true }, turn);
+  else if (ev.kind === "resume") enqueueSpeech({ resume: true, ordered: ev.ordered === true }, turn);
+  else if (ev.kind === "close_listen") enqueueSpeech({ closeListen: true, ordered: ev.ordered === true }, turn); // 听完了：回顾完收起进度条
   else if (ev.kind === "listen_mini") Listen.collapse(); // 先不听了：缩成一条
   else if (ev.kind === "listen_open") Listen.reopen(ev.material_id); // 接着听 / 打开以前听过的
   else if (ev.kind === "gap") addGapChip(ev);
@@ -2085,9 +2102,25 @@ async function openGapChip(mk) {
   toast(`已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
 }
 
-async function playGapAudio(id, turn) {
-  const card = await api(`/api/gaps/${id}/card`).catch(() => null);
-  if (card?.audio_url) enqueueSpeech({ url: card.audio_url }, turn);
+async function playGapAudio(id, turn, ordered = false) {
+  if (turn <= speech.muted) return;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  // 先占位置，慢请求也不能让后一句抢到原声前面。
+  const item = { pending: true, ordered, cancel: () => { clearTimeout(timer); ctrl.abort(); } };
+  enqueueSpeech(item, turn);
+  try {
+    const card = await api(`/api/gaps/${id}/card`, { signal: ctrl.signal });
+    if (!card?.audio_url) throw new Error("没有原声");
+    item.url = card.audio_url;
+  } catch {
+    item.skip = true;
+    if (turn > speech.muted) toast("这条 GAP 的原声暂时无法播放，可以稍后重试", 4000);
+  } finally {
+    clearTimeout(timer);
+    item.pending = false;
+    pumpSpeech();
+  }
 }
 
 function openGapDetail(unit) {
@@ -3602,6 +3635,7 @@ async function readAloud(text, btn) {
   const r = (reading = { btn, label: btn?.textContent, turn, ctrl: new AbortController() });
   if (btn) btn.textContent = "⏹ 停止";
   let got = false;
+  let completed = false;
   pcm.streaming = true;
   try {
     const res = await fetch("/api/tts/stream", { ...jsonBody("POST", { text: plain }), signal: r.ctrl.signal });
@@ -3609,17 +3643,23 @@ async function readAloud(text, btn) {
     await readEvents(res, (ev) => {
       if (ev.type === "cached") {
         got = true;
+        completed = true; // 缓存接口只发 cached，没有后续 done。
         enqueueSpeech({ url: ev.audio_url }, turn);
       } else if (ev.type === "pcm") {
         got = true;
         playPcm(ev.data, ev.rate, turn);
-      } else if (ev.type === "error" && !got) {
+      } else if (ev.type === "done") {
+        completed = true;
+      } else if (ev.type === "error") {
         throw new Error(ev.detail);
       }
     });
+    if (!completed) throw new Error("语音连接中断");
   } catch {
     // 服务端合成失败时退回设备朗读；用户自己点了停止就不读了
     if (!got && !r.ctrl.signal.aborted && reading === r) enqueueSpeech({text:plain}, turn);
+    else if (got && !r.ctrl.signal.aborted && reading === r && turn > speech.muted)
+      toast("语音中断了，可以点重播；文字内容已保留", 5000);
   } finally {
     if (turn === speech.turn) {
       pcm.streaming = false;
@@ -3639,20 +3679,7 @@ async function readAloud(text, btn) {
 const nearBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 160;
 
 async function readEvents(res, onEvent) {
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n\n")) >= 0) {
-      const chunk = buf.slice(0, i);
-      buf = buf.slice(i + 2);
-      if (chunk.startsWith("data: ")) onEvent(JSON.parse(chunk.slice(6)));
-    }
-  }
+  return window.SaturnTransport.readEvents(res, onEvent);
 }
 
 function setSending(on) {
@@ -3692,7 +3719,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
   if (!check) form.append("check", "false");
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
-  let reply = "";
+  let reply = "", completed = false, reportedError = false;
   try {
     const res = await fetch(`/api/conversations/${convId}/messages/stream`, { method: "POST", body: form });
     if (res.status === 401) return (location.href = "/login");
@@ -3720,10 +3747,11 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         heard.textContent = ev.text || "（没识别出文字，AI 照样听了原声）";
         heard.className = ev.text ? "" : "muted";
       } else if (ev.type === "done") {
+        completed = true;
         aiEl.replaceWith(buildMessage(ev.message));
         if (homeTurn) bindCaptionMessage(homeTurn, ev.message);
         captionAi(ev.message.text, ev.message.markers);
-        if (spoken) readAloud(ev.message.text); // 说话转文字问的：回答读出来；打字问的不出声
+        if (spoken && !reportedError) readAloud(ev.message.text); // 完整的语音提问回复才自动读；中断时保留文字
         if (ev.message.markers?.length) { // 打字时 Iris 也能放原声：算新的一轮，免得被当成已打断的
           const turn = ++speech.turn;
           ev.message.markers.forEach((mk) => handleMarker(mk, turn));
@@ -3732,24 +3760,28 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         setTopbar();
       } else if (ev.type === "error") {
         if (!reply) throw new Error(ev.detail);
-        toast(`回答中断了：${ev.detail}`, 5000); // 已生成的部分会保存
+        // 服务端会继续发迟到的转写、纠错和保存结果，业务错误不能提前取消收尾。
+        if (!reportedError) toast(`回答中断了：${ev.detail}`, 5000);
+        reportedError = true;
       }
     });
+    if (!completed && !reportedError) throw new Error("回答中断了，请重试；已生成的文字已保留");
     if (first) {
       refreshTitleLater(convId);
       loadConversations();
     }
   } catch (err) {
-    aiEl.remove();
     if (!reply && isNoSpeech(err)) {
+      aiEl.remove();
       userEl.remove(); // 没人说话：这条语音不留，重说就行
       $("#vs-ai")?.closest(".vs-turn")?.remove();
     } else if (!reply) {
+      aiEl.remove();
       heard?.remove();
       markFailed(userEl, text, image, audio, check);
       failTurn(err, () => { userEl.remove(); sendText(text, image, audio, { check, spoken }); });
     }
-    if (currentPage !== "home" || reply) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
+    if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
   } finally {
     setSending(false);
   }

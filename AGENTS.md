@@ -15,6 +15,7 @@
 ## 操作边界
 
 - 保留本地提交，不自动 push。修改前核对分支和未提交文件，不覆盖用户文件。
-- 当前工作分支为 `codex/voice-experience-stability`，实际 worktree：`C:\Users\18029\.codex\worktrees\replay-microphone-fix\englishgap`。接手时核实，勿把旧主目录误认为当前部署版本。
+- 主分支整理完成后，统一基线为 `main`，标准目录 `E:\Project\englishgap`；Jev 实验独立位于 `codex/voice-intent-jev` / `E:\Project\englishgap-voice-intent-jev`。启动任务先核实实际分支和 worktree；本地主分支不等于服务器已部署版本。
+- 旧开发分支保存在 `archive/20261113-pre-consolidation/*` 标签；整合过程见 `docs/主分支整合记录_2026-11-13.md`。恢复的维护修复由 `app/maintenance_rollout.py` 认证分流，普通账户保留原行为；不要绕过门控调用新上传或语音实现。
 - 服务器应用为 `englishgap`；不要改 `englishlogo` 或 `/opt/mindgap`。服务器数据留在服务器，不下载真实数据库或输出凭据。
 - 用户允许本轮部署；以后是否部署按当轮授权判断。每次发布保留可回退版本并核对实际运行代码。
