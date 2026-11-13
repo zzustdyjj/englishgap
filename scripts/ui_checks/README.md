@@ -24,6 +24,7 @@ python -m uvicorn app.main:app --port 8001
 
 | 脚本 | 查什么 |
 |---|---|
+| `chat_reading.py` | 本地 mock 8798：新回复不抢历史滚动、流式增长与手动滚动同帧竞争、迟到图片/键盘高度保持阅读位置、点击新回复返回底部、文字页返回先收输入焦点、长消息菜单靠近手指及滚动取消长按 |
 | `message_menu_trash.py` | 仅本地无密码 mock（默认 8798）：深浅主题消息旁菜单、按住不缩放、单条移入/恢复原位、图片和纯播放指令、返回关闭及窄屏边界；`--baseline` 检查旧底部菜单。后端七天期限、账户隔离和迁移见 `tests/test_message_trash.py` |
 | `drawer_back_and_swipe.py` | 返回键一层层退：GAP 卡片 → GAP 库 → 拉出功能栏 → 回 Iris → 首页第一下只提示、第二下才退出；页面上左右划开合功能栏、划过列表不误点 |
 | `drawer_history_gear_exit.py` | 功能栏：历史对话展开、点进某一天、齿轮进设置、首页连按两下退出、页面上跟手拖出功能栏 |

@@ -6,7 +6,7 @@
     overlay.remove(); overlay = null;
     return true;
   }
-  function open(target, actions) {
+  function open(target, actions, {point} = {}) {
     close();
     const selected = window.getSelection();
     if (selected?.rangeCount && selected.getRangeAt(0).intersectsNode(target)) selected.removeAllRanges();
@@ -34,7 +34,9 @@
     menu.style.maxWidth = `${right-left}px`;
     menu.style.maxHeight = `${bottom-top}px`;
     const r = target.getBoundingClientRect(), size = menu.getBoundingClientRect();
-    const y = r.top-size.height-8 >= top ? r.top-size.height-8 : r.bottom+8;
+    const focusY=point ? Math.max(top,Math.min(point.y,bottom)) : null;
+    const y = focusY!==null ? (focusY-size.height-14>=top ? focusY-size.height-14 : focusY+14)
+      : r.top-size.height-8 >= top ? r.top-size.height-8 : r.bottom+8;
     menu.style.left = `${Math.max(left, Math.min(r.left, right-size.width))}px`;
     menu.style.top = `${Math.max(top, Math.min(y, bottom-size.height))}px`;
     menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});

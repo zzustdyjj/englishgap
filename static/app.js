@@ -200,7 +200,7 @@ async function renderToday() {
   }
   watchMaterialChips();
   updateActionBtn();
-  scrollToBottom();
+  messageReader.reset();
 }
 
 // 历史、GAP 里点“查看对话”：今天的回到打字页，往天的在历史页里只读查看
@@ -482,7 +482,7 @@ function appendMessage(m, { autoplay = false, spoken = false } = {}) {
   }
   return el;
 }
-const scrollToBottom = () => window.scrollTo(0, document.body.scrollHeight);
+const scrollToBottom = () => { if (currentPage === 'chat') messageReader.follow(); };
 
 // ---------- 截图 / 文字输入 ----------
 
@@ -1635,6 +1635,9 @@ window.irisBack = () => {
   }
   if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
+  if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) {
+    document.activeElement.blur(); return true;
+  }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
   if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
   if (pageBack()) return true;
@@ -1814,14 +1817,13 @@ function newTurn() {
   state.turnGap = false;
   state.lastReply = "";
   state.lastMarkers = [];
-  box.scrollTop = box.scrollHeight;
+  captionReader.follow();
 }
 function caption(who, ...nodes) {
   const box = $("#vs-captions");
   if (!$("#vs-ai")) newTurn();
-  const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; // 往上翻着看的时候不拽回来
   $(who === "you" ? "#vs-you" : "#vs-ai").replaceChildren(...nodes.filter((n) => n != null && n !== false && n !== ""));
-  if (stick) box.scrollTop = box.scrollHeight;
+  captionReader.follow();
 }
 function captionAi(reply, markers = [], { pending = state.sending, target = null } = {}) {
   if (!target || target === $("#vs-ai")) {
@@ -1979,11 +1981,12 @@ document.addEventListener("pointerdown", (e) => {
   Object.assign(press, { id: e.pointerId, x: e.clientX, y: e.clientY });
   press.bubble = bubble;
   press.timer = setTimeout(() => {
+    if (!bubble.isConnected) return;
     press.id = null;
     window.TapControl?.claim(e.pointerId);
     if (nav.drag?.pointerId === e.pointerId) nav.drag = null; // 这一下是长按，不是拖功能栏
     haptic("tick");
-    bubbleMenu(line.dataset.role === "user" || line.classList.contains("you") ? "you" : "ai", line.dataset.raw || "", bubble, line);
+    bubbleMenu(line.dataset.role === "user" || line.classList.contains("you") ? "you" : "ai", line.dataset.raw || "", bubble, line, {x:press.x,y:press.y});
   }, 450);
 });
 const endPress = (e) => {
@@ -1993,6 +1996,8 @@ const endPress = (e) => {
   press.id = null;
 };
 for (const t of ["pointermove", "pointerup", "pointercancel"]) addEventListener(t, endPress);
+document.addEventListener('scroll', () => { clearTimeout(press.timer); press.id=null; }, true);
+addEventListener('blur', () => { clearTimeout(press.timer); press.id=null; });
 document.addEventListener("contextmenu", (e) => { if (e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
 document.addEventListener("selectstart", (e) => {
   const target = e.target instanceof Element ? e.target : e.target.parentElement;
@@ -2001,7 +2006,7 @@ document.addEventListener("selectstart", (e) => {
     e.preventDefault();
 }, true);
 
-function bubbleMenu(who, raw, anchor, line) {
+function bubbleMenu(who, raw, anchor, line, point) {
   const text = who === "ai" ? stripMarkdown(splitExtra(raw)[0]).trim() : raw.trim();
   const quote = text.length > 60 ? `${text.slice(0, 60)}…` : text;
   const ask = (msg) => { if (state.sending) return toast("等 Iris 回答完再问"); sendText(msg); };
@@ -2021,7 +2026,7 @@ function bubbleMenu(who, raw, anchor, line) {
     ])] : [];
   if (line.dataset.messageId) actions.push({ label: "移入垃圾箱", danger: true, disabled: state.sending,
     hint: state.sending ? "回复结束后可移入垃圾箱" : "只移入这一条，七天内可恢复", run: () => trashMessage(+line.dataset.messageId) });
-  window.MessageActions.open(anchor, actions);
+  window.MessageActions.open(anchor, actions, {point});
 }
 
 async function trashMessage(id) {
@@ -2037,15 +2042,95 @@ async function trashMessage(id) {
   } catch (err) { toast(err.message, 4000); }
 }
 
-// 铺完、字体加载完、输入框开合时，停在最新那一轮
-function streamToBottom() {
-  const box = $("#vs-captions");
-  box.scrollTop = box.scrollHeight;
-  requestAnimationFrame(() => (box.scrollTop = box.scrollHeight));
-  setTimeout(() => (box.scrollTop = box.scrollHeight), 400);
+// Keep a visible message anchored while reading; only follow if the reader was at the end.
+// Installed only by the authenticated developer app.js, not the frozen bundle.
+function readingPosition(box, selector, home) {
+  let following=true, anchor=null, offset=0, top=0, height=0, viewport=0, frame=0, unread=false;
+  let userUntil=0, pointer=null;
+  const surface=home ? box : document.scrollingElement;
+  const button=h('button',{type:'button',class:'chat-latest hidden'},'有新回复 ↓');
+  (home ? $('#home') : document.body).append(button);
+  const visible=()=>currentPage===(home?'home':'chat');
+  const edge=()=>home?box.getBoundingClientRect().top:0;
+  const size=()=>home?box.clientHeight:window.innerHeight;
+  const atEnd=()=>surface.scrollHeight-surface.scrollTop-size()<65;
+  const show=()=>{
+    button.classList.toggle('hidden',!visible()||following||!unread);
+    if(!home)button.style.bottom=`${Math.max(20,innerHeight-$('#composer').getBoundingClientRect().top+12)}px`;
+  };
+  function remember() {
+    top=surface.scrollTop;height=surface.scrollHeight;viewport=size();
+    const y=edge();anchor=[...box.querySelectorAll(selector)].find(el=>el.getBoundingClientRect().bottom>y+1)||null;
+    offset=anchor ? anchor.getBoundingClientRect().top-y : 0;
+  }
+  function update() {
+    frame=0;if(!visible()) {show();return;}
+    if(following) surface.scrollTop=surface.scrollHeight;
+    else if(anchor?.isConnected) surface.scrollTop+=anchor.getBoundingClientRect().top-edge()-offset;
+    else surface.scrollTop=top;
+    remember();show();
+  }
+  function schedule() { if(!frame)frame=requestAnimationFrame(update); }
+  function userScroll(direction) {
+    if(!visible())return;
+    userUntil=performance.now()+1000;
+    if(direction<0 || !atEnd())following=false;
+    remember();
+  }
+  (home?box:window).addEventListener('wheel',e=>userScroll(e.deltaY),{passive:true});
+  box.addEventListener('pointerdown',e=>{pointer={id:e.pointerId,x:e.clientX,y:e.clientY};},{passive:true});
+  window.addEventListener('pointermove',e=>{
+    if(pointer?.id!==e.pointerId)return;
+    const dy=pointer.y-e.clientY;
+    if(Math.abs(dy)>8 && Math.abs(dy)>Math.abs(e.clientX-pointer.x)){userScroll(dy);pointer.y=e.clientY;pointer.x=e.clientX;}
+  },{passive:true});
+  for(const type of ['pointerup','pointercancel'])window.addEventListener(type,()=>{pointer=null;});
+  (home?box:window).addEventListener('scroll',()=>{
+    if(!visible())return;
+    // A layout-induced scroll is not a request to follow the conversation.
+    if(performance.now()>userUntil && (height!==surface.scrollHeight||viewport!==size())){schedule();return;}
+    if(Math.abs(surface.scrollTop-top)>.5){following=atEnd();if(following)unread=false;remember();show();}
+  },{passive:true});
+  const resize=new ResizeObserver(schedule);
+  resize.observe(box);
+  if(!home)resize.observe($('#composer'));
+  let observed=new Set();
+  function watchChildren() {
+    const children=new Set(box.children);
+    for(const child of observed)if(!children.has(child))resize.unobserve(child);
+    for(const child of children)if(!observed.has(child))resize.observe(child);
+    observed=children;
+  }
+  new MutationObserver(()=>{watchChildren();if(!following)unread=true;schedule();}).observe(box,{childList:true,subtree:true,characterData:true});
+  box.addEventListener('load',schedule,true);
+  window.addEventListener('resize',schedule);
+  button.onclick=()=>{following=true;unread=false;update();};
+  watchChildren();remember();
+  return {follow(){schedule();},reset(){following=true;unread=false;anchor=null;schedule();}};
 }
-// 输入框、输入法弹出时对话流变矮：仍然停在最新那一轮
-new ResizeObserver(() => streamToBottom()).observe($("#vs-captions"));
+const readingStyle=document.createElement('style');
+readingStyle.textContent=`#vs-captions,#messages{overflow-anchor:none}
+.chat-latest{position:fixed;right:22px;bottom:110px;z-index:45;border:1px solid var(--border);border-radius:22px;padding:10px 16px;background:var(--card);color:var(--text);box-shadow:0 3px 16px #0002;cursor:pointer}
+#home>.chat-latest{position:absolute;bottom:calc(var(--bar-bottom) + var(--bar-h,58px) + 20px);background:var(--iris-card);color:var(--iris-fg);border-color:var(--iris-line)}
+body:not(.on-chat)> .chat-latest{display:none}`;
+document.head.append(readingStyle);
+const captionReader=readingPosition($('#vs-captions'),'.vs-turn',true);
+const messageReader=readingPosition($('#messages'),'.msg',false);
+function streamToBottom() { captionReader.reset(); }
+// Android supplies --kb through native insets; use visualViewport only as a web fallback.
+function syncChatKeyboard() {
+  const view=window.visualViewport, home=$('#home');
+  const nativeInset=parseFloat(document.documentElement.style.getPropertyValue('--kb'))||0;
+  if(nativeInset>0){home.style.removeProperty('--kb');return;}
+  const editing=document.activeElement?.matches('input,textarea');
+  const inset=view&&editing&&view.scale===1?Math.max(0,innerHeight-view.height-view.offsetTop):0;
+  if(inset>100)home.style.setProperty('--kb',`${inset}px`);else home.style.removeProperty('--kb');
+}
+window.visualViewport?.addEventListener('resize',syncChatKeyboard);
+window.visualViewport?.addEventListener('scroll',syncChatKeyboard);
+document.addEventListener('focusin',syncChatKeyboard);
+document.addEventListener('focusout',()=>requestAnimationFrame(syncChatKeyboard));
+new MutationObserver(syncChatKeyboard).observe(document.documentElement,{attributes:true,attributeFilter:['style']});
 // 首页上你这一问：截图缩略图 + 文字
 function captionYou(text, files = []) {
   newTurn();
@@ -2641,7 +2726,7 @@ function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   $("#hc-input").placeholder = placeholder;
   renderRefs();
   updateBar();
-  if (focus) $("#hc-input").focus();
+  if (focus) $("#hc-input").focus({preventScroll:true});
 }
 function closeComposer() {
   if (hc.rec) stopDictation(false);
