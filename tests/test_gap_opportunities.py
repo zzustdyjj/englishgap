@@ -84,9 +84,13 @@ def test_reconnect_and_two_devices_share_budget(db):
 def test_decline_and_day_pause(db):
     g,u=setup(db)
     _,u=source(db,'今天先别复习',cid=u.conversation_id)
+    # Keep the control message on the simulated day, not the wall-clock day.
+    u.created_at=datetime(2026,11,12,12)
+    db.flush()
     assert reserve(db,g,u) is None
     u=turn(db,u.conversation_id,12)
     assert reserve(db,g,u,now=datetime(2026,11,12,13)) is None
+    assert reserve(db,g,u,now=datetime(2026,11,13,12)) is not None
 
 
 def test_cancelled_unspoken_opportunity_releases_budget(db):
