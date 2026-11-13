@@ -105,9 +105,9 @@ def update_profile(db: Session, conv: Conversation, results: list[dict]):
 
 def visible_messages(conv: Conversation) -> list[Message]:
     """Iris 能看到原话的部分：摘要之后的消息。"""
-    if conv.summary_upto is None:
-        return list(conv.messages)
-    return [m for m in conv.messages if m.id > conv.summary_upto]
+    from .voice_intent_rollout import learning_allowed
+    return [m for m in conv.messages if learning_allowed(m)
+            and (conv.summary_upto is None or m.id > conv.summary_upto)]
 
 
 def needs_compact(conv: Conversation) -> bool:

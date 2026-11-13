@@ -82,7 +82,7 @@ def store(db, ctx, reply_id, raw, heard=None, context_sources=None):
     if not enabled():
         return False
     user, reply = db.get(Message, ctx.source_message_id), db.get(Message, reply_id)
-    if (not user or not reply or user.deleted_at or reply.deleted_at or user.role != 'user'
+    if (not user or not reply or user.deleted_at or reply.deleted_at or user.kind=='incomplete' or user.role != 'user'
             or reply.role != 'assistant' or user.conversation_id != ctx.conversation_id
             or reply.conversation_id != ctx.conversation_id or reply.id <= user.id
             or user.text != ctx.user_text or not observable(user.text)):

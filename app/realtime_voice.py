@@ -107,6 +107,18 @@ class Bridge:
         from .tutor.endpointing import choose_endpoint_policy
         self.endpoint_policy=choose_endpoint_policy({}, {})
 
+    async def handle_input_event(self,event):return False
+
+    async def handle_browser_control(self,control):return False
+
+    def input_waiting(self,turn):return False
+
+    def speech_started_at(self,turn):return turn.started
+
+    def turn_tools(self):
+        from .voice_turn_policy import TOOL
+        return [TOOL]
+
     async def send(self, event_type, turn=None, **payload):
         if self.closed: return
         async with self.lock:
@@ -522,6 +534,7 @@ class Bridge:
     async def provider_events(self):
         while True:
             event=json.loads(await self.cloud.recv()); kind=event.get('type')
+            if await self.handle_input_event(event):continue
             if kind=='error': raise RuntimeError('provider_error')
             if kind=='session.updated':
                 applied=event.get('session',{}).get('turn_detection') or {}
@@ -643,6 +656,7 @@ class Bridge:
                 text=event.get('text','')
                 if len(text)>4096: raise ValueError('Control message too large')
                 control=json.loads(text)
+                if await self.handle_browser_control(control):continue
                 if control.get('type') == 'playback_state':
                     sequence=control.get('sequence');playing=control.get('playing')
                     if type(sequence) is not int or sequence<0 or type(playing) is not bool:
@@ -714,9 +728,9 @@ class Bridge:
             if not self.paused and now-self.last_frame>(10 if self.received else 30): raise RuntimeError('microphone_frames_missing')
             if self.current and not self.current.done:
                 t=self.current
-                if t.stopped and now-max(t.stopped,t.progress_at)>45:
+                if t.stopped and not self.input_waiting(t) and now-max(t.stopped,t.progress_at)>45:
                     await self.settle(t,'turn_error','这句等待太久了，可以直接再说一次',abandon_input=not t.user)
-                if not t.stopped and (now-t.started)*1000>self.endpoint_policy.max_wait_ms: raise RuntimeError('speech_endpoint_timeout')
+                if not t.stopped and (now-self.speech_started_at(t))*1000>self.endpoint_policy.max_wait_ms: raise RuntimeError('speech_endpoint_timeout')
             for job in tuple(self.jobs):
                 if job.done():
                     self.jobs.discard(job)
@@ -780,8 +794,7 @@ class Bridge:
                     'turn_detection':{**self.endpoint_policy.provider_config(),
                                       'create_response':False,'interrupt_response':False},
                 }
-                from .voice_turn_policy import TOOL as TURN_TOOL
-                session_config['tools']=[TURN_TOOL]
+                session_config['tools']=self.turn_tools()
                 if self.audio_control:
                     from .tutor.planner import TOOL
                     if coaching.enabled():
@@ -857,5 +870,10 @@ def install(app, api):
                 if not enabled(account):
                     from .realtime_voice_baseline import Bridge as BaselineBridge
                     bridge_type = BaselineBridge
+                else:
+                    from .voice_intent_rollout import enabled as intent_enabled
+                    if intent_enabled(account):
+                        from .realtime_voice_intent import IntentBridge
+                        bridge_type=IntentBridge
                 await bridge_type(browser,api,conv_id,identity,token).run()
         finally: _connections[identity]-=1

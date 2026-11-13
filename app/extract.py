@@ -556,7 +556,8 @@ def _locate_in(mats: list, quote: str | None):
 
 def _unrecorded(conv: Conversation) -> list[Message]:
     """还没记录的消息。只有 AI 开口（讨论模式的开场白）、用户还没说话时不算，标了“没听懂”的除外。"""
-    pending = [m for m in conv.messages if m.record_batch_id is None and m.role != "material"]
+    from .voice_intent_rollout import learning_allowed
+    pending = [m for m in conv.messages if m.record_batch_id is None and m.role != "material" and learning_allowed(m)]
     return pending if any(m.role == "user" or m.misheard for m in pending) else []
 
 
@@ -628,7 +629,8 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
         ensure_image_text(pending)
     parts, image_map, audio_map = _build_prompt(pending, candidates, text_only=text_only,
                                                 with_audio=model == config.VOICE_MODEL)
-    earlier = [m for m in conv.messages if m.record_batch_id is not None and m.role != "material"][-12:]
+    from .voice_intent_rollout import learning_allowed
+    earlier = [m for m in conv.messages if m.record_batch_id is not None and m.role != "material" and learning_allowed(m)][-12:]
     if earlier:
         lines = "\n".join(f"{'用户' if m.role == 'user' else 'AI'}：{m.text}" for m in earlier)
         parts.insert(0, {"type": "text", "text": "这段对话前面的部分已经记录过，下面只作上下文，用来判断用户是不是在追问、后来有没有弄懂；"
@@ -718,7 +720,7 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
                     clip_ids.append(enc.id)
 
     db.flush()
-    _drop_ungrounded(db, batch, list(conv.messages), mats)
+    _drop_ungrounded(db, batch, [m for m in conv.messages if learning_allowed(m)], mats)
 
     for m in pending:
         m.record_batch_id = batch.id

@@ -31,14 +31,14 @@ def observe(user_id, reply_id, ctx=None, heard=None, control=False):
         return
     with SessionLocal() as db:
         user, reply = db.get(Message, user_id), db.get(Message, reply_id)
-        if (not user or not reply or user.deleted_at or reply.deleted_at
+        if (not user or not reply or user.deleted_at or reply.deleted_at or user.kind=='incomplete'
                 or not coaching.observable(user.text) or db.get(CoachingObservation, user_id)):
             return
         ctx = ctx or coaching.request_context(user)
         if ctx.user_text != user.text:
             return
         previous = list(db.scalars(select(Message).where(Message.conversation_id == user.conversation_id,
-            Message.id < user_id, Message.deleted_at.is_(None), Message.role.in_(['user', 'assistant']))
+            Message.id < user_id, Message.deleted_at.is_(None), Message.kind.is_(None), Message.role.in_(['user', 'assistant']))
             .order_by(Message.id.desc()).limit(6)))
         from .evidence import is_shadowed
         payload = {'history': [{'role': m.role, 'text': m.text[:2000]} for m in reversed(previous)],
@@ -54,7 +54,7 @@ def observe(user_id, reply_id, ctx=None, heard=None, control=False):
         # Model latency must not revive deleted/edited sources or cross accounts.
         for mid, fingerprint in source_hashes.items():
             msg = db.get(Message, mid)
-            if not msg or msg.deleted_at or coaching.digest(msg.text) != fingerprint:
+            if not msg or msg.deleted_at or msg.kind=='incomplete' or coaching.digest(msg.text) != fingerprint:
                 return
         coaching.store(db, ctx, reply_id, raw, heard, source_hashes)
         db.commit()
@@ -73,7 +73,7 @@ def schedule(user_id, reply_id, *, ctx=None, heard=None, control=False):
     from dataclasses import replace
     with SessionLocal() as db:
         user = db.get(Message,user_id)
-        if not user or user.deleted_at:
+        if not user or user.deleted_at or user.kind=='incomplete':
             return
         ctx = replace(ctx,source_message_id=user.id,user_text=user.text) if ctx else coaching.request_context(user)
     key = (tenant.owner(), user_id)

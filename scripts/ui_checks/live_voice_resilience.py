@@ -23,6 +23,26 @@ with sync_playwright() as pw:
     assert page.evaluate("document.querySelectorAll('.vs-turn').length===window.beforeResumeCount && hf.state==='capturing'"), '续说不应创建第二条字幕或停止收听'
     assert page.evaluate("liveTurns.get('merged').homeTurn.textContent.includes('enjoying the fresh air') && !liveTurns.get('merged').user"), '合并预览在保存前不能伪装为已保存消息'
     page.evaluate("""() => {
+      window.intentAcks=[];liveVoice.intentAcknowledge=x=>intentAcks.push(x);
+      liveVoiceEvent({type:'speech_start',turn:'intent',revision:1});
+      liveVoiceEvent({type:'speech_stop',turn:'intent',revision:1});
+      liveVoiceEvent({type:'intent_state',turn:'intent',revision:1,status:'waiting',detail:'我还在听'});
+    }""")
+    assert page.evaluate("hf.state==='continuing' && !state.sending"), '语义等待不能显示忙碌'
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'speech_resume',turn:'intent',revision:2});
+      liveVoiceEvent({type:'intent_admit',turn:'intent',revision:1});
+      liveVoiceEvent({type:'intent_state',turn:'intent',revision:1,status:'preparing'});
+    }""")
+    assert page.evaluate("hf.state==='capturing' && intentAcks.at(-1).allowed===false"), '续说拒绝旧回答，旧状态不能覆盖收听'
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'speech_stop',turn:'intent',revision:2});
+      liveVoiceEvent({type:'intent_state',turn:'intent',revision:2,status:'preparing'});
+      liveVoiceEvent({type:'intent_admit',turn:'intent',revision:2});
+    }""")
+    assert page.evaluate("intentAcks.at(-1).allowed===true"), '当前完整输入允许回答'
+    print('PASS intent waiting, stale admission refusal and current revision admission')
+    page.evaluate("""() => {
       state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
       hf.lastFrameAt=Date.now();state.status.tts='server';
       liveVoiceEvent({type:'speech_start',turn:'one'});

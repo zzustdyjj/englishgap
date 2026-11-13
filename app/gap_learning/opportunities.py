@@ -18,7 +18,7 @@ DECLINE=re.compile(r'别复习|不复习|不要复习|不用复习|先不练|别
 
 def _turn_index(db, source_id):
     messages=list(db.scalars(select(Message).where(
-        Message.id<=source_id,Message.deleted_at.is_(None)).order_by(Message.id)))
+        Message.id<=source_id,Message.deleted_at.is_(None),Message.kind.is_(None)).order_by(Message.id)))
     count=0;pending=None
     for msg in messages:
         if msg.role=='user':
@@ -32,12 +32,12 @@ def _turn_index(db, source_id):
 
 def _paused(db,ctx):
     msg=db.get(Message,ctx.source_id)
-    if not msg or msg.deleted_at or msg.role!='user' or msg.conversation_id!=ctx.conversation_id:
+    if not msg or msg.deleted_at or msg.kind=='incomplete' or msg.role!='user' or msg.conversation_id!=ctx.conversation_id:
         return True
     # Observe explicit controls before checking current content. State is persisted,
     # so reconnecting or switching devices cannot silently erase a refusal.
     recent=db.scalars(select(Message).where(Message.conversation_id==ctx.conversation_id,
-        Message.id<=ctx.source_id,Message.role=='user',Message.deleted_at.is_(None)).order_by(Message.id.desc()).limit(20))
+        Message.id<=ctx.source_id,Message.role=='user',Message.deleted_at.is_(None),Message.kind.is_(None)).order_by(Message.id.desc()).limit(20))
     for m in recent:
         if DECLINE.search(m.text or ''):
             scope='day:'+day_key(m.created_at) if re.search('今天|today',m.text,re.I) else f'conversation:{ctx.conversation_id}'
@@ -129,7 +129,7 @@ def prompt_block(db,conv,ctx=None,blocked=False):
     """No remote call; retain existing private review markers in both transports."""
     base='\n本轮GAP规则：纯拓展不自动加入复习；用户明确想记住/练习才纳入。先完成当前问题，追问不算遗忘。'
     user=db.get(Message,ctx.source_message_id) if ctx and ctx.source_message_id else None
-    if not user or user.deleted_at:
+    if not user or user.deleted_at or user.kind=='incomplete':
         return base+'\n本轮不主动制造复习问题。'
     if db.scalar(select(Message.id).where(Message.conversation_id==conv.id,
             Message.id>user.id,Message.role=='assistant',Message.deleted_at.is_(None)).limit(1)):

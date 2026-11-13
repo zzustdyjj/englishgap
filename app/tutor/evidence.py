@@ -21,7 +21,8 @@ def record_learning_event(db, event: LearningEvent) -> str:
     if not event.event_id or event.kind not in {'explained', 'shadowed', 'hinted', 'independent_pass', 'spontaneous', 'fail'}:
         raise ValueError('Invalid learning event')
     msg = db.get(Message, event.source_message_id)
-    if msg is None or msg.deleted_at is not None:
+    from ..voice_intent_rollout import learning_allowed
+    if msg is None or msg.deleted_at is not None or not learning_allowed(msg):
         raise ValueError('Source message unavailable')
     if event.gap_id is not None and db.get(Gap, event.gap_id) is None:
         raise ValueError('GAP unavailable')

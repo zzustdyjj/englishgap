@@ -8,6 +8,7 @@ from pathlib import Path
 os.environ.update(DATA_DIR=tempfile.mkdtemp(prefix='saturn_voice_rollout_'),
     ACCOUNTS_ENABLED='1', LLM_MODEL='mock', VOICE_MODEL='mock', TTS_PROVIDER='browser',
     ACCESS_PASSWORD='', LLM_EXTRA_BODY='', NIGHTLY_ORGANIZE='off')
+os.environ['VOICE_INTENT_MODE']='off'
 
 from fastapi.testclient import TestClient
 from app.main import app
@@ -79,3 +80,16 @@ anon = TestClient(app)
 assert anon.get('/static/app.js').content == (config.BASE_DIR/'static/voice-baseline/app.js').read_bytes()
 assert anon.get('/api/status').status_code == 401
 print('PASS: 3 allowed accounts use new HTTP+WS; other/new accounts use backup; account switching and cache isolation')
+
+from app.realtime_voice_intent import IntentBridge
+IntentBridge.run=report_bridge
+os.environ.update(VOICE_INTENT_MODE='on',TYPESAFE_API_KEY='offline-fixture')
+for name,c in clients.items():
+    if name=='first001':
+        c.post('/api/account/logout')
+        assert c.post('/api/account/login',json={'username':name,'password':'test-password'}).status_code==200
+    identity=c.get('/api/account/me').json()['id']
+    with c.websocket_connect('/api/conversations/1/voice/live?account='+identity+'&username=sunny',headers={'Origin':'http://testserver'}) as ws:
+        expected='app.realtime_voice_intent' if name in {'first001','mma','sunny'} else 'app.realtime_voice_baseline'
+        assert ws.receive_json()['implementation']==expected
+print('PASS: intent on routes only authenticated developer accounts; off retains previous Bridge')

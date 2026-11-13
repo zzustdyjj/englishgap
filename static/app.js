@@ -2336,12 +2336,30 @@ function liveVoiceEvent(ev) {
     $('#messages').append(aiEl);
     newTurn();state.cardTurn=false;caption('you',h('span',{class:'muted'},'正在输入…'));captionAi('');
     const homeTurn=$('#vs-ai')?.closest('.vs-turn');
-    liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:null,done:false});
+    liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:null,done:false,intentRevision:ev.revision||0});
     if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
     liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');scrollToBottom();return;
   }
   const item=liveTurns.get(ev.turn);if(!item)return;
   const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
+  if(ev.type==='intent_admit'){
+    liveVoice.intentAcknowledge({turn:ev.turn,revision:ev.revision,
+      allowed:current()&&!item.done&&hf.on&&!hf.muted&&hf.state!=='capturing'&&ev.revision===item.intentRevision});
+    return;
+  }
+  if(Number.isInteger(ev.revision)){
+    if(ev.revision<(item.intentRevision||0))return;
+    item.intentRevision=ev.revision;
+  }
+  if(ev.type==='intent_state'){
+    if(current()){
+      liveBusyTurn=ev.status==='preparing'?ev.turn:null;
+      setVoiceBusy(ev.status==='preparing');
+      hfSetState(ev.status==='waiting'||ev.status==='fallback'?'continuing':'waiting');
+      item.aiEl.replaceChildren(h('span',{class:'muted'},ev.detail||'还在听，你可以接着说'));
+    }
+    return;
+  }
   if(ev.type==='speech_resume'){
     if(current()){
       liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');

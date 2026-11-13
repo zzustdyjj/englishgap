@@ -35,7 +35,8 @@ def main() -> int:
             elif suite == 'accounts':
                 commands = [[sys.executable, str(ROOT / 'tests' / filename)] for filename in (
                     'accounts_check.py', 'accounts_maintenance_check.py',
-                    'accounts_coaching_check.py', 'accounts_gap_learning_check.py')]
+                    'accounts_coaching_check.py', 'accounts_gap_learning_check.py',
+                    'accounts_voice_rollout_check.py')]
             else:
                 commands = [[sys.executable, str(ROOT / 'tests' / 'static_cache_check.py')]]
             print(f'\n检查 {suite}', flush=True)
