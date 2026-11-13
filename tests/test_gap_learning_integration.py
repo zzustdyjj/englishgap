@@ -119,6 +119,48 @@ def test_missing_learning_fields_retries_instead_of_silently_losing_gap(db,monke
     assert len(calls)==2 and len(out)==1
 
 
+@pytest.mark.parametrize('format_id',[str,lambda n:f'[{n}]',lambda n:f' [ {n} ] '])
+def test_model_message_id_format_is_normalized_before_source_filter(db,monkeypatch,format_id):
+    import json
+    a,u=source(db)
+    payload=item(a,u)
+    payload['learning']['source_id']=format_id(u.id)
+    payload['learning']['context_ids']=[format_id(a.id)]
+    calls=[]
+    def respond(*args,**kwargs):
+        calls.append(1)
+        return json.dumps({'items':[payload]})
+    monkeypatch.setattr(extract.llm,'complete',respond)
+    result=extract.record(db,db.get(main.Conversation,u.conversation_id))
+    assert len(result)==1 and len(calls)==1
+    evidence=db.scalars(select(GapEvidence).where(GapEvidence.source_id==u.id)).one()
+    assert str(a.id) in evidence.source_hashes
+
+
+@pytest.mark.parametrize('bad_id',[True,2.0,0,-1,'[1,2]','message 2','[2] or [3]','2.5',None,9223372036854775808])
+def test_ambiguous_or_invalid_message_id_is_rejected(db,bad_id):
+    from app.gap_learning.prompts import validate_payload
+    a,u=source(db)
+    for field,value in [('source_id',bad_id),('context_ids',[bad_id])]:
+        payload=item(a,u)
+        payload['learning'][field]=value
+        with pytest.raises(main.llm.LLMError):
+            validate_payload({'items':[payload]})
+
+
+def test_normalized_ids_still_require_real_matching_sources(db):
+    from app.gap_learning.prompts import validate_payload
+    from app.gap_learning.evidence import validate_evidence
+    a,u=source(db)
+    other,_=source(db)
+    payload=item(a,u)
+    for changes in [{'source_id':'[999999]'}, {'context_ids':[f'[{other.id}]']},
+                    {'quote':'This text was never said.'}]:
+        candidate={**payload,'learning':{**payload['learning'],**changes}}
+        validate_payload({'items':[candidate]})
+        assert validate_evidence(db,candidate['learning']) is None
+
+
 @pytest.mark.parametrize('partial',[True,False])
 def test_interrupted_live_output_settles_review_budget(db,monkeypatch,partial):
     import asyncio

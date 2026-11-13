@@ -19,6 +19,7 @@ reviews 的明确困难；没有提供匹配旧GAP则在 items 记录实际求�
  "context_signature":"真实场景的短标签，如commute；同场景换措辞仍用同标签",
  "problem_quote":"明确错误的用户原文，否则空串","heard_without_text":false}
 source_id 必须是本次待整理的用户消息。context_ids 可引用之前已整理的上下文，
+编号用 JSON 整数，例如 "source_id":2,"context_ids":[1]；不要写成 "[2]"。
 例如之前拓展、现在用户明确说“那个我想记住”。指代无法定位就 skipped，不猜。
 讲解/追问/用户说懂了=explained；刚给答案再照说=shadowed；用提示才完成=hinted；
 自主用对才 independent；实质新场景用对才 transfer。
@@ -33,8 +34,8 @@ reviews 每项也增加同格式 learning；quote/source_id 指向实际用户�
 
 def source_block(db,messages):
     from .evidence import text_of
-    return '\n消息来源（只用这些ID，不猜）:\n'+'\n'.join(
-        f'[{m.id}] {m.role}: {text_of(db,m)}' for m in messages if not m.deleted_at)
+    return '\n消息来源（只用这些整数ID，不猜）:\n'+'\n'.join(
+        f'message_id={m.id} {m.role}: {text_of(db,m)}' for m in messages if not m.deleted_at)
 
 
 def validate_payload(data):
@@ -49,7 +50,9 @@ def validate_payload(data):
             if not isinstance(rows,list):raise ValueError('Expected a list')
             for row in rows:
                 if not isinstance(row,dict):raise ValueError('Expected an evidence record')
-                EvidenceDraft.model_validate(row.get('learning'))
+                # Persist normalized values: source filtering happens before the
+                # DB evidence validator and must not silently drop string IDs.
+                row['learning']=EvidenceDraft.model_validate(row.get('learning')).model_dump()
     except (ValidationError,ValueError,TypeError) as error:
         raise LLMError('整理结果缺少可靠来源字段，未写入学习记录') from error
     return data
