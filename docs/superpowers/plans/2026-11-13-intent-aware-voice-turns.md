@@ -1,5 +1,7 @@
 # 基于 Jev 意图判断的语音接话实验方案（待审核）
 
+> 2026-11-13 执行补记：用户已授权在独立分支实现适配器、判断规则、轮次控制器和测试。此次仅实施这些独立模块，原语音流程接线、前端改动和部署仍待主分支整合完成后推进。下文保留完整原方案与待实施清单；本轮实际范围和验证见 `docs/jev-experiment-handoff.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task after user approval. Steps use checkbox syntax. 当前只制定方案，不实施、不部署。
 
 **Goal:** 停顿只触发理解更新；根据用户是否已交出话语权决定回答，允许停顿后续说形成完整表达，并避免无限处理、丢话和重复回答。
