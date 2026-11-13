@@ -12,7 +12,7 @@ import time
 
 import httpx
 
-from .turn_intent import IntentSnapshot, JudgeScores, RELATIONS, probability
+from .turn_intent import IntentSnapshot, JudgeScores, RELATIONS, QUESTION_VERSION, QUESTION_VERSIONS, probability
 
 
 ENDPOINT = 'https://api.typesafe.ai/v1/systemone'
@@ -30,11 +30,17 @@ _QUESTIONS = {
 }
 
 
-def build_request(snapshot: IntentSnapshot, model: str) -> dict:
+def build_request(snapshot: IntentSnapshot, model: str, *, question_version: str = QUESTION_VERSION) -> dict:
+    if question_version not in QUESTION_VERSIONS:
+        raise ValueError('Unknown question version')
     if not snapshot.ready or not snapshot.within_budget:
         raise ValueError('Input is not ready or exceeds context budget')
+    definitions = _QUESTIONS
+    if question_version == 'jev-turn-v2':
+        from .turn_intent_v2 import QUESTIONS
+        definitions = QUESTIONS
     questions = {key: {'type': 'noul', 'instructions': _FRAME + instruction}
-                 for key, instruction in _QUESTIONS.items()}
+                 for key, instruction in definitions.items()}
     if len(snapshot.segments) > 1:
         questions['relation'] = {
             'type': 'choice',
@@ -48,14 +54,14 @@ def build_request(snapshot: IntentSnapshot, model: str) -> dict:
     return {'model': model, 'state': snapshot.state(), 'questions': questions}
 
 
-def _parse(body: object, expected: dict, model: str) -> tuple[JudgeScores, int | None]:
+def _parse(body: object, expected: dict, model: str, question_version: str = QUESTION_VERSION) -> tuple[JudgeScores, int | None]:
     if not isinstance(body, dict) or body.get('model') != model:
         raise ValueError('Unexpected model response')
     answers = body.get('answers')
     if not isinstance(answers, dict) or set(answers) != set(expected):
         raise ValueError('Missing or unexpected questions')
     values = {}
-    for name in _QUESTIONS:
+    for name in (k for k, question in expected.items() if question['type'] == 'noul'):
         item = answers[name]
         if not isinstance(item, dict) or item.get('type') != 'noul':
             raise ValueError('Invalid Noul answer')
@@ -79,7 +85,7 @@ def _parse(body: object, expected: dict, model: str) -> tuple[JudgeScores, int |
     if tokens is not None and (type(tokens) is not int or tokens < 0):
         raise ValueError('Invalid token count')
     return JudgeScores(**values, model=model, relation=relation,
-                       relation_probabilities=probabilities), tokens
+                       relation_probabilities=probabilities, question_version=question_version), tokens
 
 
 @dataclass(frozen=True)
@@ -93,11 +99,15 @@ class JudgeOutcome:
 
 class JevJudge:
     def __init__(self, api_key: str, model: str, *, max_concurrent: int = 4,
+                 question_version: str = QUESTION_VERSION,
                  transport: httpx.AsyncBaseTransport | None = None):
         if not api_key or not re.fullmatch(r'jev-\d+\.\d+\.\d+', model):
             raise ValueError('Provide a key and an explicit Jev version')
         if type(max_concurrent) is not int or max_concurrent < 1:
             raise ValueError('Invalid concurrency limit')
+        if question_version not in QUESTION_VERSIONS:
+            raise ValueError('Unknown question version')
+        self.question_version = question_version
         self.model = model
         self._limit = max_concurrent
         self._active = 0
@@ -126,7 +136,7 @@ class JevJudge:
             return outcome('timeout')
         if self._active >= self._limit or snapshot.utterance_id in self._turns:
             return outcome('busy')
-        body = build_request(snapshot, self.model)
+        body = build_request(snapshot, self.model, question_version=self.question_version)
         self._active += 1
         self._turns.add(snapshot.utterance_id)
         try:
@@ -137,7 +147,7 @@ class JevJudge:
                     return outcome('http_error')
                 if len(response.content) > 131072:
                     return outcome('invalid_response')
-                scores, tokens = _parse(response.json(), body['questions'], self.model)
+                scores, tokens = _parse(response.json(), body['questions'], self.model, self.question_version)
                 return outcome('ok', scores, tokens)
         except (TimeoutError, httpx.TimeoutException):
             return outcome('timeout')

@@ -159,3 +159,27 @@ def test_global_capacity_is_shared_across_distinct_turns():
             release.set()
             assert (await t).status == 'ok'
     asyncio.run(run())
+
+
+def test_v2_protocol_preserves_version_and_rejects_missing_unfinished():
+    async def run():
+        body = payload()
+        body['answers']['unfinished'] = {'type': 'noul', 'noul': .02}
+        captured = []
+        def handler(request):
+            captured.append(json.loads(request.content))
+            return httpx.Response(200, json=body)
+        async with JevJudge('test', 'jev-1.13.0', question_version='jev-turn-v2',
+                            transport=httpx.MockTransport(handler)) as judge:
+            result = await judge.judge(snap(), time.monotonic() + 1)
+            assert result.status == 'ok' and result.scores.question_version == 'jev-turn-v2'
+            assert result.scores.unfinished == .02
+            assert set(captured[0]['questions']) == {'complete', 'yielding', 'hold', 'help', 'unfinished'}
+            del body['answers']['unfinished']
+            assert (await judge.judge(snap(), time.monotonic() + 1)).status == 'invalid_response'
+    asyncio.run(run())
+
+
+def test_unknown_question_version_rejected_before_http():
+    with pytest.raises(ValueError):
+        build_request(snap(), 'jev-1.13.0', question_version='unknown')

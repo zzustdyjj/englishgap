@@ -11,6 +11,7 @@ import math
 
 RELATIONS = ('continuation', 'revision', 'new_topic_or_control')
 QUESTION_VERSION = 'jev-turn-v1'
+QUESTION_VERSIONS = (QUESTION_VERSION, 'jev-turn-v2')
 
 
 def probability(value: object) -> float:
@@ -108,12 +109,17 @@ class JudgeScores:
     relation: str | None = None
     relation_probabilities: tuple[float, ...] = ()
     question_version: str = QUESTION_VERSION
+    unfinished: float | None = None
 
     def __post_init__(self):
         for name in ('complete', 'yielding', 'hold', 'help'):
             probability(getattr(self, name))
-        if not self.model or self.question_version != QUESTION_VERSION:
+        if not self.model or self.question_version not in QUESTION_VERSIONS:
             raise ValueError('Invalid judgment provenance')
+        if self.question_version == 'jev-turn-v2':
+            probability(self.unfinished)
+        elif self.unfinished is not None:
+            raise ValueError('Unexpected v2 signal in v1 judgment')
         values = tuple(self.relation_probabilities)
         object.__setattr__(self, 'relation_probabilities', values)
         if self.relation is None:
@@ -165,6 +171,8 @@ def decide(snapshot: IntentSnapshot, scores: JudgeScores | None, policy: IntentP
         return result('uncertain', 'input_not_ready')
     if scores is None:
         return result('uncertain', 'judge_unavailable')
+    if scores.question_version != QUESTION_VERSION:
+        return result('uncertain', 'question_version_mismatch')
     # An active wait is conservative. Contradictory latest-control judgments must
     # not release a wait, but a clear *new* help request may supersede an old one.
     if scores.hold >= policy.high:
