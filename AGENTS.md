@@ -19,4 +19,5 @@
 - Jev A_listener 已获准接入三个开发账户试用；`app/voice_intent_rollout.py` 同时检查认证账户、`VOICE_INTENT_MODE=on` 和服务密钥，默认 off 保留之前的开发语音。普通账户仍冻结。线上密钥放独立 release 环境文件；`.env.jev.local` 被 Git 忽略，不提交或输出密钥，不在普通测试中调用付费 API。判断仍可能误判；具体限制和部署记录见 `docs/Jev接话灰度试用_2026-11-13.md`。
 - 旧开发分支保存在 `archive/20261113-pre-consolidation/*` 标签；整合过程见 `docs/主分支整合记录_2026-11-13.md`。恢复的维护修复由 `app/maintenance_rollout.py` 认证分流，普通账户保留原行为；不要绕过门控调用新上传或语音实现。
 - 服务器应用为 `englishgap`；不要改 `englishlogo` 或 `/opt/mindgap`。服务器数据留在服务器，不下载真实数据库或输出凭据。
+- 2026-11-14 已部署 Kev A 版试用：`/opt/englishgap/releases/20261114-kev-a/code`，业务提交 `ae994f5`，`VOICE_INTENT_PROVIDER=siliconflow`，模型 `Kev-4b`；仍只向三个开发账户启用。不得因旧 Jev 文档写“未启用”误判线上状态。发布/回退记录见 `docs/Kev灰度部署_2026-11-14.md`。
 - 用户允许本轮部署；以后是否部署按当轮授权判断。每次发布保留可回退版本并核对实际运行代码。
