@@ -10,7 +10,7 @@ from .db import SessionLocal
 from .models import Message
 from .realtime_voice import Bridge,Turn,_corrections
 from .voice_utterance import Utterance
-from .tutor.jev_choice import DirectChoiceJudge,VERSION
+from .tutor.jev_choice import DirectChoiceJudge,VERSION,provider_settings
 
 
 @dataclass
@@ -34,7 +34,8 @@ class IntentBridge(Bridge):
         self.admissions={}
 
     async def run(self):
-        async with DirectChoiceJudge(os.environ['TYPESAFE_API_KEY']) as judge:
+        provider,key=provider_settings()
+        async with DirectChoiceJudge(key,provider=provider) as judge:
             self.judge=judge
             await super().run()
 
@@ -56,7 +57,8 @@ class IntentBridge(Bridge):
         return instructions
 
     async def send(self,kind,turn=None,**payload):
-        if kind=='ready':payload.update(intent_turns=True,intent_version=VERSION)
+        if kind=='ready':payload.update(intent_turns=True,intent_version=VERSION,
+            intent_provider=provider_settings()[0],intent_model=self.judge.model)
         if turn and hasattr(turn,'intent'):payload.setdefault('revision',turn.intent_revision)
         await super().send(kind,turn,**payload)
 

@@ -6,6 +6,33 @@ import httpx
 import pytest
 
 
+def test_kev_provider_uses_own_key_endpoint_and_model(monkeypatch):
+    from app.tutor.jev_choice import DirectChoiceJudge,provider_settings
+    from app.voice_intent_rollout import enabled
+    from app import config
+    monkeypatch.setenv('VOICE_INTENT_PROVIDER','siliconflow')
+    monkeypatch.setenv('VOICE_INTENT_MODE','on')
+    monkeypatch.delenv('TYPESAFE_API_KEY',raising=False)
+    monkeypatch.setenv('SILICONFLOW_API_KEY','kev-fixture')
+    monkeypatch.setattr(config,'ACCOUNTS_ENABLED',True)
+    assert provider_settings()==('siliconflow','kev-fixture')
+    assert enabled({'username':'mma'}) and not enabled({'username':'normal'})
+    async def run():
+        def handler(request):
+            assert str(request.url)=='https://api.siliconflow.cn/v1/systemone'
+            assert request.headers['authorization']=='Bearer kev-fixture'
+            assert json.loads(request.content)['model']=='Kev-4b'
+            return httpx.Response(200,json={'model':'Kev-4b','answers':{'turn':{
+                'type':'choice','choice':'wait','probabilities':{'reply':.1,'wait':.9}}}})
+        async with DirectChoiceJudge('kev-fixture',provider='siliconflow',transport=httpx.MockTransport(handler)) as judge:
+            assert (await judge.judge([],['I was going to'],False)).action=='wait'
+    asyncio.run(run())
+    monkeypatch.delenv('SILICONFLOW_API_KEY')
+    assert not enabled({'username':'mma'})
+    monkeypatch.setenv('VOICE_INTENT_PROVIDER','unknown')
+    assert not enabled({'username':'mma'})
+
+
 def test_low_confidence_choice_is_used_without_extra_thresholds():
     from app.tutor.jev_choice import DirectChoiceJudge
     async def run():

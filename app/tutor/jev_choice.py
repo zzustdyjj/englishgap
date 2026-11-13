@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import dataclass
 import math
+import os
 import time
 from weakref import WeakKeyDictionary
 import httpx
@@ -9,6 +10,16 @@ import httpx
 MODEL='jev-1.14.0'
 VERSION='A_listener-20261113'
 ENDPOINT='https://api.typesafe.ai/v1/systemone'
+PROVIDERS={
+    'typesafe':(ENDPOINT,MODEL,'TYPESAFE_API_KEY'),
+    'siliconflow':('https://api.siliconflow.cn/v1/systemone','Kev-4b','SILICONFLOW_API_KEY'),
+}
+
+def provider_settings():
+    provider=os.getenv('VOICE_INTENT_PROVIDER','typesafe')
+    spec=PROVIDERS.get(provider)
+    return provider,(os.getenv(spec[2],'') if spec else '')
+
 QUESTION={
     'type':'choice',
     'instructions': '任务：判断一段语音对话现在该由谁继续说话。你只负责选择动作，不回答对话里的问题。'
@@ -32,8 +43,9 @@ class ChoiceOutcome:
     elapsed_ms: int
 
 class DirectChoiceJudge:
-    def __init__(self,key,*,transport=None):
+    def __init__(self,key,*,provider='typesafe',transport=None):
         if not key:raise ValueError('Missing intent service key')
+        self.endpoint,self.model,_=PROVIDERS[provider]
         self.client=httpx.AsyncClient(headers={'Authorization':'Bearer '+key},transport=transport,
                                       trust_env=False,follow_redirects=False)
         self.busy=False
@@ -50,13 +62,13 @@ class DirectChoiceJudge:
         if self.busy or _active.get(loop,0)>=4:return result(None,'busy')
         self.busy=True;_active[loop]=_active.get(loop,0)+1
         try:
-            response=await asyncio.wait_for(self.client.post(ENDPOINT,json={'model':MODEL,
+            response=await asyncio.wait_for(self.client.post(self.endpoint,json={'model':self.model,
                 'state':{'previous_dialogue':context,'current_user_segments':segments,'prior_request_to_wait':prior_wait},
                 'questions':{'turn':QUESTION}},timeout=timeout),timeout)
             if response.status_code!=200:return result(None,'http_error')
             if len(response.content)>131072:return result(None,'invalid_response')
             body=response.json()
-            if body.get('model')!=MODEL or set(body['answers'])!={'turn'}:raise ValueError('protocol')
+            if body.get('model')!=self.model or set(body['answers'])!={'turn'}:raise ValueError('protocol')
             answer=body['answers']['turn'];p=answer['probabilities'];choice=answer['choice']
             if (answer['type']!='choice' or choice not in ('reply','wait') or set(p)!={'reply','wait'}
                     or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in p.values())

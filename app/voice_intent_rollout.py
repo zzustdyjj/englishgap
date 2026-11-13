@@ -11,5 +11,6 @@ def learning_allowed(message):
     return not developer_learning()
 
 def enabled(account):
+    from .tutor.jev_choice import provider_settings
     return bool(config.ACCOUNTS_ENABLED and account and account.get('username') in ACCOUNTS
-                and os.getenv('VOICE_INTENT_MODE','off')=='on' and os.getenv('TYPESAFE_API_KEY'))
+                and os.getenv('VOICE_INTENT_MODE','off')=='on' and provider_settings()[1])

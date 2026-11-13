@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ.update(DATA_DIR=tempfile.mkdtemp(prefix='saturn_voice_rollout_'),
     ACCOUNTS_ENABLED='1', LLM_MODEL='mock', VOICE_MODEL='mock', TTS_PROVIDER='browser',
     ACCESS_PASSWORD='', LLM_EXTRA_BODY='', NIGHTLY_ORGANIZE='off')
-os.environ['VOICE_INTENT_MODE']='off'
+os.environ.update(VOICE_INTENT_MODE='off',VOICE_INTENT_PROVIDER='typesafe')
 
 from fastapi.testclient import TestClient
 from app.main import app
@@ -93,3 +93,10 @@ for name,c in clients.items():
         expected='app.realtime_voice_intent' if name in {'first001','mma','sunny'} else 'app.realtime_voice_baseline'
         assert ws.receive_json()['implementation']==expected
 print('PASS: intent on routes only authenticated developer accounts; off retains previous Bridge')
+os.environ.update(VOICE_INTENT_PROVIDER='siliconflow',SILICONFLOW_API_KEY='offline-fixture')
+os.environ.pop('TYPESAFE_API_KEY',None)
+for name,c in clients.items():
+    identity=c.get('/api/account/me').json()['id']
+    with c.websocket_connect('/api/conversations/1/voice/live?account='+identity,headers={'Origin':'http://testserver'}) as ws:
+        assert ws.receive_json()['implementation']==('app.realtime_voice_intent' if name in {'first001','mma','sunny'} else 'app.realtime_voice_baseline')
+print('PASS: SiliconFlow selected only for three authenticated developer accounts')
