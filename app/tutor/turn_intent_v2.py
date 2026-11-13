@@ -7,7 +7,7 @@ from .turn_intent import IntentDecision, IntentPolicy, IntentSnapshot, JudgeScor
 
 
 QUESTION_VERSION = 'jev-turn-v2.1'
-POLICY_VERSION = 'jev-policy-v2-refined'
+POLICY_VERSION = 'jev-policy-v2-reviewed'
 QUESTIONS = {
     'complete': (
         'Considering the latest user purpose and the previous tutor question, is there enough '
@@ -111,15 +111,16 @@ def decide_v2(snapshot: IntentSnapshot, scores: JudgeScores | None, policy: Inte
     relation = scores.relation
     if relation is not None and scores.relation_probabilities[RELATIONS.index(relation)] < policy.high:
         relation = None
-    if scores.help >= policy.high and (scores.yielding >= policy.high or
-            (scores.yielding > policy.low and scores.unfinished <= policy.low)):
-        return result('help', 'explicit_help', relation)
     if scores.unfinished >= policy.high:
+        if scores.help >= policy.high:
+            return result('uncertain', 'conflicting_unfinished_help', relation)
         return result('continue', 'unfinished_content', relation)
     if scores.yielding <= policy.low:
         return result('continue', 'retains_floor', relation)
     if scores.unfinished > policy.low:
         return result('uncertain', 'unfinished_unclear', relation)
+    if scores.help >= policy.high and scores.yielding > policy.low:
+        return result('help', 'explicit_help', relation)
     if scores.complete >= policy.high and scores.yielding >= policy.high:
         return result('yield', 'ready_and_handed_over', relation)
     return result('uncertain', 'ambiguous_boundary', relation)

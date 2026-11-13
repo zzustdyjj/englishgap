@@ -42,7 +42,8 @@ def test_relation_uncertainty_does_not_block_latest_release_or_fabricate_relatio
     ({'hold': .95, 'yielding': .05, 'help': .5}, 'hold'),
     ({'hold': .95, 'help': .95}, 'uncertain'),
     ({'hold': .5}, 'uncertain'),
-    ({'help': .95, 'complete': .1, 'unfinished': .95}, 'help'),
+    ({'help': .95, 'complete': .1, 'unfinished': .95}, 'uncertain'),
+    ({'help': .95, 'complete': .95, 'unfinished': .5}, 'uncertain'),
     ({'help': .95, 'yielding': .1, 'complete': .1}, 'continue'),
     ({'yielding': .1}, 'continue'),
     ({'complete': .5}, 'uncertain'),
@@ -86,4 +87,10 @@ def test_clear_help_with_no_unfinished_content_does_not_require_high_handoff():
 
 def test_partial_help_signal_cannot_override_an_unfinished_thought():
     result = decide_v2(snapshot(), v2_score(help=.88, yielding=.42, unfinished=.9), POLICY)
-    assert result.action == 'continue'
+    assert result.action == 'uncertain'
+
+
+def test_question_which_is_itself_cut_off_never_bypasses_unfinished_guard():
+    result = decide_v2(snapshot('Could you explain why the'),
+        v2_score(complete=.1, yielding=.95, help=.95, unfinished=.95), POLICY)
+    assert result.action == 'uncertain' and result.reason == 'conflicting_unfinished_help'
