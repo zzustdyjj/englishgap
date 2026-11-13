@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.tutor.jev_judge import JevJudge
 from app.tutor.turn_intent import IntentPolicy, decide
-from app.tutor.turn_intent_v2 import decide_v2, POLICY_VERSION
+from app.tutor.turn_intent_v2 import decide_v2, POLICY_VERSION, QUESTION_VERSION
 from scripts.benchmark_jev_live import CASES, make_snapshot, summarize
 from scripts.jev_validation_cases import VALIDATION_CASES
 
@@ -92,7 +92,7 @@ async def compare(args):
     if not key: raise SystemExit('Missing local TYPESAFE_API_KEY')
     policies = {v: IntentPolicy(.85, .2, POLICY_VERSION if v == 'v2' else
                 'initial-fixture-thresholds-unmodified') for v in args.variants}
-    versions = {v: f'jev-turn-{v}' for v in args.variants}
+    versions = {v: QUESTION_VERSION if v == 'v2' else 'jev-turn-v1' for v in args.variants}
     output = ROOT / 'output' / 'jev-comparison'
     output.mkdir(parents=True, exist_ok=True)
     path = output / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.json')

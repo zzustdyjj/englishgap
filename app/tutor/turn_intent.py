@@ -11,7 +11,7 @@ import math
 
 RELATIONS = ('continuation', 'revision', 'new_topic_or_control')
 QUESTION_VERSION = 'jev-turn-v1'
-QUESTION_VERSIONS = (QUESTION_VERSION, 'jev-turn-v2')
+QUESTION_VERSIONS = (QUESTION_VERSION, 'jev-turn-v2', 'jev-turn-v2.1')
 
 
 def probability(value: object) -> float:
@@ -116,7 +116,7 @@ class JudgeScores:
             probability(getattr(self, name))
         if not self.model or self.question_version not in QUESTION_VERSIONS:
             raise ValueError('Invalid judgment provenance')
-        if self.question_version == 'jev-turn-v2':
+        if self.question_version != QUESTION_VERSION:
             probability(self.unfinished)
         elif self.unfinished is not None:
             raise ValueError('Unexpected v2 signal in v1 judgment')

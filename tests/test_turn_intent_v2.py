@@ -11,7 +11,7 @@ POLICY = IntentPolicy(.85, .2, 'v2-initial')
 
 def v2_score(**changes):
     fields = dict(complete=.95, yielding=.95, hold=.03, help=.01,
-                  unfinished=.03, model='jev-1.14.0', question_version='jev-turn-v2')
+                  unfinished=.03, model='jev-1.14.0', question_version='jev-turn-v2.1')
     fields.update(changes)
     return JudgeScores(**fields)
 
@@ -75,3 +75,15 @@ def test_clear_continuation_relation_is_preserved():
     result = decide_v2(s, v2_score(relation='continuation', relation_probabilities=(.95, .03, .02)), POLICY)
     assert result.action == 'yield' and result.relation == 'continuation'
     assert result.snapshot_key == s.key and s.text == 'I arrived at the station.'
+
+
+def test_clear_help_with_no_unfinished_content_does_not_require_high_handoff():
+    # Observed diagnostic scores: the request is clear but generic handoff lags.
+    result = decide_v2(snapshot('没电那个词怎么说来着？'),
+        v2_score(complete=.47, yielding=.42, help=.88, hold=.10, unfinished=.08), POLICY)
+    assert result.action == 'help'
+
+
+def test_partial_help_signal_cannot_override_an_unfinished_thought():
+    result = decide_v2(snapshot(), v2_score(help=.88, yielding=.42, unfinished=.9), POLICY)
+    assert result.action == 'continue'

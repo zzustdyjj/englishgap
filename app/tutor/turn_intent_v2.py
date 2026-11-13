@@ -6,8 +6,8 @@ Relation uncertainty is retained as unknown rather than used as a blanket veto.
 from .turn_intent import IntentDecision, IntentPolicy, IntentSnapshot, JudgeScores, RELATIONS
 
 
-QUESTION_VERSION = 'jev-turn-v2'
-POLICY_VERSION = 'jev-policy-v2-initial'
+QUESTION_VERSION = 'jev-turn-v2.1'
+POLICY_VERSION = 'jev-policy-v2-refined'
 QUESTIONS = {
     'complete': (
         'Considering the latest user purpose and the previous tutor question, is there enough '
@@ -54,6 +54,41 @@ QUESTIONS = {
     ),
 }
 
+# Preserve the first diagnostic template rather than silently rewriting provenance.
+INITIAL_QUESTIONS = QUESTIONS
+QUESTIONS = {**INITIAL_QUESTIONS,
+    'complete': (
+        'Does the latest ACTIVE user intent already give enough information for a relevant tutor '
+        'response? A direct question, a hint request, or permission to answer now is itself a '
+        'complete intent, even if an earlier story or exercise is unfinished. A short answer is '
+        'complete when it answers the last tutor question. For a narrative inspect its LAST '
+        'clause: earlier complete clauses do not finish an unresolved ending. Do not mistake '
+        'learner grammar errors for missing intent. ASR periods are not evidence of completeness.'
+    ),
+    'yielding': (
+        'Is the user currently inviting the tutor to respond? A direct question, request for '
+        'a missing expression, or instruction to go ahead invites a response even if it changes '
+        'the task. A contextually relevant short answer or finished narration also invites a '
+        'response by default, without an explicit handoff phrase. Evaluate the newest effective '
+        'intent; later permission supersedes earlier waiting. A still-open clause, hesitation '
+        'without a question, self-repair awaiting a replacement, or active wait instruction '
+        'does not invite a response. Ignore punctuation inserted by ASR.'
+    ),
+    'unfinished': (
+        'Inspect the ending of the latest ACTIVE user expression. Is it still waiting for the '
+        'speaker to supply a missing complement or an explicitly announced continuation? '
+        'Judge the last clause, not whether earlier clauses convey something. Distinguish '
+        'intransitive endings such as "I was walking" from transitive endings such as '
+        '"I was carrying" or "They were enjoying", which leave WHAT unspecified. '
+        'Likewise a dangling preposition, reason, conditional outcome, or repair can be open. '
+        'Evaluate the entire ordered sequence: a later complement closes the dependency. '
+        'A full stop inserted by ASR does not supply a complement. Do not require full grammar '
+        'from a short contextual answer. A direct request for help or permission to answer is '
+        'already complete AS A REQUEST and supersedes an unfinished earlier narrative. '
+        'Quoted unfinished phrases inside a complete question are not unfinished user speech.'
+    ),
+}
+
 
 def decide_v2(snapshot: IntentSnapshot, scores: JudgeScores | None, policy: IntentPolicy) -> IntentDecision:
     def result(action, reason, relation=None):
@@ -76,7 +111,8 @@ def decide_v2(snapshot: IntentSnapshot, scores: JudgeScores | None, policy: Inte
     relation = scores.relation
     if relation is not None and scores.relation_probabilities[RELATIONS.index(relation)] < policy.high:
         relation = None
-    if scores.help >= policy.high and scores.yielding >= policy.high:
+    if scores.help >= policy.high and (scores.yielding >= policy.high or
+            (scores.yielding > policy.low and scores.unfinished <= policy.low)):
         return result('help', 'explicit_help', relation)
     if scores.unfinished >= policy.high:
         return result('continue', 'unfinished_content', relation)

@@ -36,9 +36,9 @@ def build_request(snapshot: IntentSnapshot, model: str, *, question_version: str
     if not snapshot.ready or not snapshot.within_budget:
         raise ValueError('Input is not ready or exceeds context budget')
     definitions = _QUESTIONS
-    if question_version == 'jev-turn-v2':
-        from .turn_intent_v2 import QUESTIONS
-        definitions = QUESTIONS
+    if question_version != QUESTION_VERSION:
+        from .turn_intent_v2 import QUESTIONS, INITIAL_QUESTIONS
+        definitions = INITIAL_QUESTIONS if question_version == 'jev-turn-v2' else QUESTIONS
     questions = {key: {'type': 'noul', 'instructions': _FRAME + instruction}
                  for key, instruction in definitions.items()}
     if len(snapshot.segments) > 1:
