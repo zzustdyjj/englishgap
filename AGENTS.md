@@ -20,4 +20,5 @@
 - 旧开发分支保存在 `archive/20261113-pre-consolidation/*` 标签；整合过程见 `docs/主分支整合记录_2026-11-13.md`。恢复的维护修复由 `app/maintenance_rollout.py` 认证分流，普通账户保留原行为；不要绕过门控调用新上传或语音实现。
 - 服务器应用为 `englishgap`；不要改 `englishlogo` 或 `/opt/mindgap`。服务器数据留在服务器，不下载真实数据库或输出凭据。
 - 2026-11-14 已部署 Kev A 版试用：`/opt/englishgap/releases/20261114-kev-a/code`，业务提交 `ae994f5`，`VOICE_INTENT_PROVIDER=siliconflow`，模型 `Kev-4b`；仍只向三个开发账户启用。不得因旧 Jev 文档写“未启用”误判线上状态。发布/回退记录见 `docs/Kev灰度部署_2026-11-14.md`。
+- 随后的聊天交互灰度已部署到 `/opt/englishgap/releases/20261114-chat-ux/code`（`7257068`），保留上述 Kev 配置，详见 `docs/聊天交互打磨_2026-11-14.md`；这是目前最新运行目录，接手仍需现场核实。
 - 用户允许本轮部署；以后是否部署按当轮授权判断。每次发布保留可回退版本并核对实际运行代码。
