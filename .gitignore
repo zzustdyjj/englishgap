@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 data/
 .env
+.env.jev.local
 release/
 
 # 截图、临时输出（scripts/ui_checks 默认写这里）
