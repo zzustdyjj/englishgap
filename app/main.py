@@ -873,7 +873,7 @@ def _opener_turn(attached: list[str]) -> dict:
 def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mode: bool = False,
                   live_audio_id: int | None = None, opener: bool = False, listen_pos: float | None = None,
                   current_images: list[str] | None = None, listen: tuple[str, int | None] | None = None,
-                  live: bool = False, tutor_intent=None, tutor_context=None) -> list[dict]:
+                  live: bool = False, tutor_intent=None, tutor_context=None, history_images: bool = True) -> list[dict]:
     """组装发给模型的对话历史。历史中的语音消息只发转写文字（省费用）；
     本轮的录音以原声发送，让模型听到真实发音：语音对话里是 current_audio（还没存成消息），
     语音输入里是已存好的消息 live_audio_id。opener：这一轮是 AI 先开口（讨论模式的开场白）。"""
@@ -939,7 +939,10 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
                 parts.append({"type": "text", "text": m.text or ("（语音）" if m.audio_path else "（请看截图）")})
             if fixes := correct.summary(m.correction):
                 parts.append({"type": "text", "text": f"（系统已在这句上标出：{fixes}）"})
-            if m.images and m.id in recent_images:
+            if m.images and not history_images:
+                parts.append({'type':'text','text':'（此前附过截图；当前实时通话不含截图原图，请参考当时的文字和回答。若新的图片细节无法从上下文确定，请用户重新附图，不要猜。）'
+                              + ('\n此前提取的图片文字：'+m.image_text[:4000] if m.image_text else '')})
+            elif m.images and m.id in recent_images:
                 parts += [llm.image_part(config.UPLOAD_DIR / p) for p in m.images]
             elif m.images:
                 parts.append({"type": "text", "text": "（这里有一张较早的截图，已不再附上，请参考你当时的回答）"})

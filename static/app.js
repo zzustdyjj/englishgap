@@ -2392,11 +2392,12 @@ function hfListen() {
   hf.chunks = [];
   hf.loud = hf.voicedMs = hf.quietMs = hf.captureMs = 0;
   hfSetState("listening");
+  if(typeof resumeLiveAfterImage==='function')void resumeLiveAfterImage();
 }
 
 async function hfStart() {
   const intent = voiceIntent;
-  hf.error='';hf.connecting=true;liveCompat=false;voiceVisual();
+  hf.error='';hf.connecting=true;liveCompat=false;liveImagePending=false;voiceVisual();
   unlockAudio();
   stopPlayback();
   try {
@@ -2448,6 +2449,7 @@ function hfStop(reason='通话已结束') {
 const liveTurns = new Map();
 let liveBusyTurn = null;
 let liveCompat = false;
+let liveImagePending = false, liveImageResume = null;
 let liveConv = null;
 let liveAudioTracker = null, liveAudioSequence = 0, liveAudioEnabled = false;
 const liveAudioOffsets = new Map();
@@ -2507,7 +2509,8 @@ function liveVoiceError(message) {
 }
 
 async function openLiveVoice(intent) {
-  if(!state.status.realtime||!liveVoice||hc.refs.length||liveCompat)return false;
+  if(!state.status.realtime||!liveVoice||liveCompat)return false;
+  if(hc.refs.length){liveImagePending=true;return false;}
   const convId=await ensureConversation();
   if(intent!==voiceIntent)return false;
   liveConv=convId;
@@ -2519,6 +2522,27 @@ async function openLiveVoice(intent) {
   catch { deviceId=crypto.randomUUID(); }
   liveAudioSequence=0;
   return await liveVoice.start(url.href,{pos:Listen.pos(),listen:Listen.state(),device_id:deviceId});
+}
+
+async function resumeLiveAfterImage() {
+  if(liveImageResume)return liveImageResume.promise;
+  if(!liveImagePending||!hf.on||hf.muted||hc.refs.length||state.sending||hf.state==='capturing'
+      ||!state.status.realtime||!liveVoice||liveVoice.active||liveCompat)return false;
+  const request={intent:voiceIntent};liveImageResume=request;
+  hf.connecting=true;voiceVisual();
+  request.promise=(async()=>{
+    try {
+      const ready=await openLiveVoice(request.intent);
+      if(request.intent!==voiceIntent||!hf.on)return false;
+      if(ready){liveImagePending=false;hf.connecting=false;hfListen();}
+      return ready;
+    }catch(err){if(request.intent===voiceIntent)liveVoiceError(err.message||'实时语音恢复失败，请重新开启通话');return false;}
+    finally{
+      if(liveImageResume===request)liveImageResume=null;
+      if(request.intent===voiceIntent){hf.connecting=false;voiceVisual();}
+    }
+  })();
+  return request.promise;
 }
 
 function liveVoiceEvent(ev) {
@@ -2933,6 +2957,7 @@ function renderRefs() {
     h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
     h("button", { type: "button", "aria-label": "去掉这张", onclick: () => { hc.refs.splice(i, 1); renderRefs(); } }, "×"))));
   $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
+  if(typeof resumeLiveAfterImage==='function')void resumeLiveAfterImage();
   updateBar();
 }
 // 跟着内容长高（最多 140px）；空了就回到一行高
@@ -2955,11 +2980,15 @@ async function homeSend() {
   const refs = hc.refs.splice(0), spoken = hc.dictated;
   hc.dictated = false;
   $("#hc-input").value = "";
+  const videoLink=!refs.length&&VIDEO_LINK.test(text);
+  // Mark the request busy before clearing attachment UI or unmuting the composer;
+  // either can otherwise resume the live call with pre-upload history.
+  const sending=videoLink?null:sendText(text,refs,null,{spoken});
   renderRefs();
   autoGrow();
   closeComposer();
-  if (!refs.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 贴的是视频链接：精听
-  sendText(text, refs, null, { spoken });
+  if (videoLink) return Listen.fromText(text); // 贴的是视频链接：精听
+  return sending;
 }
 
 // 🎙 说话转成文字：免按键语音开着时借用它的麦克风，没开就单独录
@@ -3153,7 +3182,7 @@ function hfFrame(data) {
   if (!hf.on || hf.muted || hf.focusPaused) return;
   if(typeof liveVoice!=='undefined'&&liveVoice?.active) {
     if(!liveVoice.ready)return; // 断线期间不偷偷切到兼容识别，也不重传不确定是否已提交的声音。
-    if(hc.refs.length){liveVoice.close();hfListen();}
+    if(hc.refs.length){liveVoice.close();liveImagePending=true;hfListen();}
     else {
       const level=rmsOf(data),ms=data.length/hf.rate*1000;
       if(hf.semantic){
@@ -4060,6 +4089,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
     if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
   } finally {
     setSending(false);
+    void resumeLiveAfterImage();
   }
 }
 
