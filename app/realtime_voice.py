@@ -8,6 +8,7 @@ import base64
 from collections import deque
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 import json
 import logging
 import math
@@ -15,6 +16,7 @@ import queue
 import re
 import threading
 import time
+import traceback
 import uuid
 from urllib.parse import urlencode, urlsplit
 
@@ -222,17 +224,28 @@ class Bridge:
         return instructions
 
     async def respond(self, turn):
+        phase='admission'
         try:
             if not await self.wait_to_reply(turn): return
             self.trace('reply_started',turn)
+            phase='responding_event'
             await self.send('responding',turn)
             if self.audio_control and turn.tool_calls:
+                phase='tutor_action'
                 await self.tutor.finish(turn)
             else:
+                phase='reply'
                 await self.reply(turn)
         except Exception as error:
-            log.warning('voice_turn_failed call=%s turn=%s type=%s',self.call_id,turn.id,type(error).__name__)
-            await self.settle(turn,'turn_error','这句暂时没能处理好，可以直接再说，通话仍保持',abandon_input=not turn.user)
+            # Record code locations only: exception text, source lines and locals
+            # may contain transcripts, provider responses or credentials.
+            frames=' > '.join(f'{Path(f.filename).name}:{f.lineno}:{f.name}'
+                              for f in traceback.extract_tb(error.__traceback__))
+            log.warning('voice_turn_failed call=%s turn=%s revision=%s phase=%s type=%s frames=%s',
+                        self.call_id,turn.id,getattr(turn,'intent_revision',None),phase,type(error).__name__,frames)
+            detail=('你的输入已保存，但服务端生成或发送回答时出错了。通话仍保持，可以说“请重新回答”。'
+                    if turn.user else '服务端处理语音时出错，本次输入尚未保存。通话仍保持，请再说一次。')
+            await self.settle(turn,'turn_error',detail,abandon_input=not turn.user)
 
     def start_reply(self, turn):
         if turn.reply_started or turn.cancelled: return

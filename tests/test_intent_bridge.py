@@ -32,7 +32,15 @@ async def fragment(b,item,text):
     await b.handle_input_event({'type':'input_audio_buffer.speech_started','item_id':item,'audio_start_ms':0})
     await b.handle_input_event({'type':'input_audio_buffer.speech_stopped','item_id':item,'audio_end_ms':10})
     await b.handle_input_event({'type':'conversation.item.input_audio_transcription.completed','item_id':item,'transcript':text})
-    await asyncio.sleep(.08)
+    # Wait for the state being asserted, not a machine-dependent 80 ms sleep.
+    deadline=time.monotonic()+3
+    while time.monotonic()<deadline:
+        if b.current.input_job and b.current.input_job.done():
+            b.current.input_job.result()
+            return
+        if b.judge.release and b.current.intent.phase=='judging':return
+        await asyncio.sleep(.01)
+    raise AssertionError('Intent processing did not settle within 3 seconds')
 
 
 async def cleanup(b):

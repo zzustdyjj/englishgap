@@ -56,11 +56,11 @@ class IntentBridge(Bridge):
                 {'segments':[p.text for p in turn.utterance.parts],'combined':turn.utterance.text},ensure_ascii=False)
         return instructions
 
-    async def send(self,kind,turn=None,**payload):
-        if kind=='ready':payload.update(intent_turns=True,intent_version=VERSION,
+    async def send(self,event_type,turn=None,**payload):
+        if event_type=='ready':payload.update(intent_turns=True,intent_version=VERSION,
             intent_provider=provider_settings()[0],intent_model=self.judge.model)
         if turn and hasattr(turn,'intent'):payload.setdefault('revision',turn.intent_revision)
-        await super().send(kind,turn,**payload)
+        await super().send(event_type,turn,**payload)
 
     def valid(self,turn):
         return (not self.closed and not self.paused and self.current is turn and not turn.cancelled
