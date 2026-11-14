@@ -2682,7 +2682,10 @@ function liveVoiceEvent(ev) {
     if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);
     if(ev.type==='turn_error')toast(ev.detail||'这句没能处理好，可以直接继续说',4500);
   } else if(current()){
-    if(ev.type==='sentence'||ev.type==='extra'){
+    if(ev.type==='reply_delta'){
+      item.reply+=ev.text;
+      item.aiEl.replaceChildren(...renderVoicePending(item.reply));captionAi(item.reply);
+    }else if(ev.type==='sentence'||ev.type==='extra'){
       item.reply+=(item.reply?'\n':'')+ev.text;
       item.aiEl.replaceChildren(...renderVoicePending(item.reply));captionAi(item.reply);
       if(ev.type==='sentence'&&state.status.tts!=='server')enqueueSpeech({text:stripMarkdown(ev.text)},item.turn);

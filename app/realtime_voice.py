@@ -25,6 +25,11 @@ from urllib.parse import urlencode, urlsplit
 def teaching_tools_enabled():
     return os.getenv('VOICE_TEACHING_TOOLS', 'on') == 'on'
 
+
+def native_audio_enabled():
+    # Release-local opt-in. Old teaching tools must not compete with native speech.
+    return os.getenv('VOICE_NATIVE_AUDIO', 'off') == 'on' and not teaching_tools_enabled()
+
 from fastapi import WebSocket, WebSocketDisconnect
 from websockets.asyncio.client import connect
 
@@ -78,6 +83,8 @@ class Turn:
     input_job: object = None
     input_incomplete: bool = False
     coaching_heard: dict | None = None
+    native_events: queue.Queue = field(default_factory=queue.Queue)
+    native_bytes: int = 0
 
 
 class Bridge:
@@ -105,6 +112,7 @@ class Bridge:
         self.device_id = 'unknown'
         self.audio_control = False
         self.tutor = None
+        self.native_audio = native_audio_enabled()
         self.context_revision = 0
         self.context_job = None
         self.playback_active = False
@@ -151,6 +159,10 @@ class Bridge:
     async def settle(self, turn, kind='cancelled', detail=None, abandon_input=False):
         if turn.done: return
         turn.cancelled=True; turn.stop.set(); turn.text.put(None); turn.done=True
+        if self.native_audio and self.response_owner is turn and turn.response_id and not turn.response_done:
+            # Native audio can be playing while generation is still in flight.
+            # Keep ownership until response.done, but stop the obsolete generation.
+            await asyncio.wait_for(self.cloud.send(json.dumps({'type':'response.cancel'})),5)
         if abandon_input:
             turn.input_started=True; turn.user_ready.set()
         self.trace(kind, turn)
@@ -335,6 +347,8 @@ class Bridge:
                 instructions += '\n本版本偏好另外支持 explanation_depth=brief/detailed/contrast。句子短但解释详细时分别更新 sentence_style 和 explanation_depth；用 update_preference 明确执行语速、长期或通话要求。'
         if not teaching_tools_enabled():
             instructions+='\n当前仅自然对话，不提供原声重播、播放控制、录音分析或偏好操作工具。直接回答用户的内容问题，不输出工具名、操作计划或“语音操作”标题；不要声称执行了不可用操作。需要时可自然重新说出内容，但不可称作原声重播。'
+        if self.native_audio:
+            instructions+='\n本次直接生成给用户听的语音及对应字幕。用户要求慢一点、重说某句、中文正常英文慢说时，结合上下文直接调整实际发声和节奏；恢复正常时恢复自然语速。重说是重新发声，不是操作原声播放器。不必解释操作步骤。只输出实际说出口的内容，不输出 Markdown、JSON、[GAP:...]、[播放:...] 等内部暗号或不朗读的拓展段。学习记录由后台处理。'
         from .voice_turn_policy import RULES
         instructions += RULES+'\n当前客户端实际正在播报：'+json.dumps(self.playback_active)
         return instructions
@@ -456,6 +470,24 @@ class Bridge:
             yield text
 
     async def reply(self, turn):
+        if self.native_audio:
+            audio=bytearray()
+            while not turn.stop.is_set():
+                try:event=await asyncio.to_thread(turn.native_events.get,True,.25)
+                except queue.Empty:continue
+                if turn.cancelled:break
+                kind,value=event
+                if kind=='done':break
+                if kind=='text':await self.send('reply_delta',turn,text=value)
+                elif kind=='pcm':
+                    audio.extend(value)
+                    self.trace('first_audio_sent',turn)
+                    await self.send('pcm',turn,index=0,rate=24000,data=base64.b64encode(value).decode())
+            if not turn.cancelled and not audio:
+                await self.settle(turn,'turn_error','模型没有返回声音，请再试一次。')
+                return
+            await self.save_reply(turn,audio)
+            return
         out=queue.Queue()
         playback_rate=1.0
         if self.audio_control:
@@ -503,6 +535,9 @@ class Bridge:
                 elif kind=='pcm' and playback_rate==1.0: await self.send('pcm',turn,index=rest[0],rate=tts.PCM_RATE,data=base64.b64encode(rest[1]).decode())
                 elif kind=='audio_fail': await self.send('audio_fail',turn,index=rest[0],text=rest[1])
                 elif kind=='sentence_audio': await self.send('sentence_audio',turn,**rest[0])
+        await self.save_reply(turn,audio)
+
+    async def save_reply(self, turn, audio):
         try:
             await asyncio.wait_for(turn.user_ready.wait(),15)
         except TimeoutError:
@@ -515,8 +550,11 @@ class Bridge:
             return
         def save():
             with SessionLocal() as db:
+                source=db.get(Message,turn.user['id'])
+                if source is None or source.deleted_at is not None:
+                    return None
                 conv=self.api._get_conv(db,self.conv_id)
-                reply=self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled else turn.raw_reply
+                reply=self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled and not self.native_audio else turn.raw_reply
                 msg=Message(conversation_id=conv.id,role='assistant',text=reply,
                             audio_path=voice.write_wav(bytes(audio),tts.PCM_RATE) if audio else None)
                 db.add(msg); db.flush()
@@ -538,7 +576,11 @@ class Bridge:
             await asyncio.to_thread(cancel_opportunity)
             await self.send('cancelled',turn,user=turn.user)
         else:
-            user,assistant=await asyncio.to_thread(save)
+            saved=await asyncio.to_thread(save)
+            if saved is None:
+                turn.done=True
+                return
+            user,assistant=saved
             previous=markers.parse(turn.raw_reply)
             for mk in assistant['markers']:
                 if mk in previous: previous.remove(mk)
@@ -638,12 +680,23 @@ class Bridge:
                 self.responses[response_id]=turn
                 turn.progress_at=time.monotonic()
                 self.trace('model_response_created',turn)
-            elif kind=='response.text.delta':
+                if self.native_audio:self.start_reply(turn)
+            elif kind in ('response.text.delta','response.audio_transcript.delta'):
                 turn=self.responses.get(str(event.get('response_id')))
                 if turn and turn.response_id==str(event.get('response_id')) and not turn.response_done and not turn.cancelled:
+                    if kind != ('response.audio_transcript.delta' if self.native_audio else 'response.text.delta'):continue
                     turn.progress_at=time.monotonic()
                     delta=event.get('delta',''); turn.raw_reply+=delta
                     if len(turn.raw_reply)>32000: raise RuntimeError('response_too_long')
+                    if self.native_audio:turn.native_events.put(('text',delta))
+            elif kind=='response.audio.delta' and self.native_audio:
+                turn=self.responses.get(str(event.get('response_id')))
+                if turn and not turn.response_done and not turn.cancelled and not turn.done:
+                    pcm=base64.b64decode(event.get('delta',''),validate=True)
+                    turn.native_bytes+=len(pcm)
+                    if turn.native_bytes>24000*2*180:raise RuntimeError('response_too_long')
+                    turn.progress_at=time.monotonic()
+                    turn.native_events.put(('pcm',pcm))
             elif kind=='response.function_call_arguments.done':
                 turn=self.responses.get(str(event.get('response_id')))
                 if turn and turn.response_id==str(event.get('response_id')) and not turn.response_done and not turn.cancelled:
@@ -661,6 +714,17 @@ class Bridge:
                     elif response.get('status')!='completed':
                         await self.settle(turn,'turn_error','回答暂时中断了，可以接着说')
                     turn.text.put(None)
+                    if self.native_audio:
+                        turn.native_events.put(('done',None))
+                        usage=response.get('usage') or {}
+                        # Token counts only; no transcripts or credential-bearing payloads.
+                        counts={k:usage[k] for k in ('input_tokens','output_tokens','total_tokens') if type(usage.get(k)) is int}
+                        for direction in ('input','output'):
+                            details=usage.get(direction+'_tokens_details') or {}
+                            for modality in ('text','audio','image','cached'):
+                                key=modality+'_tokens'
+                                if type(details.get(key)) is int:counts[direction+'_'+key]=details[key]
+                        self.trace('native_usage',turn,model=config.REALTIME_MODEL,**counts)
                     if not turn.cancelled:
                         if not turn.tool_calls:
                             # Hold v2 text until we know this response is not a tool request.
@@ -811,11 +875,13 @@ class Bridge:
                 if created.get('type')!='session.created' or created.get('session',{}).get('model')!=config.REALTIME_MODEL:
                     raise RuntimeError('model_handshake_failed')
                 session_config={
-                    'modalities':['text'],'instructions':instructions,'input_audio_format':'pcm',
+                    'modalities':['text','audio'] if self.native_audio else ['text'],'instructions':instructions,'input_audio_format':'pcm',
                     'input_audio_transcription':{'model':'qwen3-asr-flash-realtime'},
                     'turn_detection':{**self.endpoint_policy.provider_config(),
                                       'create_response':False,'interrupt_response':False},
                 }
+                if self.native_audio:
+                    session_config.update(output_audio_format='pcm',voice=os.getenv('REALTIME_VOICE') or 'Tina')
                 session_config['tools']=self.turn_tools()
                 if self.audio_control:
                     from .tutor.controls import TOOL
@@ -838,7 +904,7 @@ class Bridge:
                 self.trace('provider_configured',vad=applied.get('type'),silence_ms=applied.get('silence_duration_ms'))
                 await self.open_interruption_gate(url)
                 self.last_frame=time.monotonic()
-                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control,semantic_turns=True)
+                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control,semantic_turns=True,native_audio=self.native_audio)
                 if recovery:await self.send('tutor_recovery',**recovery)
                 workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog,self.gate.events)]
                 done,_=await asyncio.wait(workers,return_when=asyncio.FIRST_COMPLETED)

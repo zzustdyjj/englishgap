@@ -13,6 +13,17 @@ with sync_playwright() as pw:
     page.goto(BASE);page.wait_for_function("typeof liveVoice !== 'undefined' && currentPage==='home'")
     page.evaluate("""() => {
       state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
+      liveVoiceEvent({type:'speech_start',turn:'native-subtitles'});
+      liveVoiceEvent({type:'responding',turn:'native-subtitles'});
+      liveVoiceEvent({type:'reply_delta',turn:'native-subtitles',text:'Hello'});
+      liveVoiceEvent({type:'reply_delta',turn:'native-subtitles',text:' there.'});
+    }""")
+    assert page.evaluate("liveTurns.get('native-subtitles').reply==='Hello there.'"), '原生音频字幕增量不能插入换行或触发设备TTS'
+    page.evaluate("liveVoiceEvent({type:'cancelled',turn:'native-subtitles',input_pending:false});liveVoiceEvent({type:'reply_delta',turn:'native-subtitles',text:'STALE'})")
+    assert page.evaluate("!liveTurns.get('native-subtitles').reply.includes('STALE')"), '取消后迟到字幕不应出现'
+    print('PASS native audio subtitles and cancellation')
+    page.evaluate("""() => {
+      state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
       liveVoiceEvent({type:'speech_start',turn:'merged'});
       liveVoiceEvent({type:'speech_stop',turn:'merged'});
       liveVoiceEvent({type:'input_preview',turn:'merged',text:'Many people were enjoying.'});
