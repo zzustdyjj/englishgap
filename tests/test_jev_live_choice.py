@@ -6,6 +6,24 @@ import httpx
 import pytest
 
 
+def test_inkstone_uses_tuned_prompt_and_kev_keeps_original():
+    from app.tutor.jev_choice import DirectChoiceJudge, QUESTION
+    from app.tutor.inkstone_prompt import QUESTION as TUNED
+    async def run():
+        def handler(request):
+            body=json.loads(request.content)
+            assert str(request.url)=='https://discovery-api.intern-ai.org.cn/v1/systemone'
+            assert body['model']=='intern-decision-4b'
+            assert body['questions']['turn']==TUNED
+            return httpx.Response(200,json={'model':'intern-decision-4b','answers':{'turn':{
+                'type':'choice','choice':'reply','probabilities':{'reply':.9,'wait':.1}}}})
+        async with DirectChoiceJudge('fixture',provider='inkstone',transport=httpx.MockTransport(handler)) as judge:
+            assert (await judge.judge([],['完整求助'],False)).action=='reply'
+        async with DirectChoiceJudge('fixture',provider='siliconflow') as judge:
+            assert judge.question==QUESTION and judge.question!=TUNED
+    asyncio.run(run())
+
+
 def test_kev_provider_uses_own_key_endpoint_and_model(monkeypatch):
     from app.tutor.jev_choice import DirectChoiceJudge,provider_settings
     from app.voice_intent_rollout import enabled

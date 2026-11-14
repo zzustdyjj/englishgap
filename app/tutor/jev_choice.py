@@ -11,6 +11,7 @@ MODEL='jev-1.14.0'
 VERSION='intent-completion-20261114'
 ENDPOINT='https://api.typesafe.ai/v1/systemone'
 PROVIDERS={
+    'inkstone':('https://discovery-api.intern-ai.org.cn/v1/systemone','intern-decision-4b','INKSTONE_API_KEY'),
     'typesafe':(ENDPOINT,MODEL,'TYPESAFE_API_KEY'),
     'siliconflow':('https://api.siliconflow.cn/v1/systemone','Kev-4b','SILICONFLOW_API_KEY'),
 }
@@ -51,6 +52,8 @@ class DirectChoiceJudge:
     def __init__(self,key,*,provider='typesafe',transport=None):
         if not key:raise ValueError('Missing intent service key')
         self.endpoint,self.model,_=PROVIDERS[provider]
+        from .inkstone_prompt import QUESTION as INKSTONE_QUESTION
+        self.question=INKSTONE_QUESTION if provider=='inkstone' else QUESTION
         self.client=httpx.AsyncClient(headers={'Authorization':'Bearer '+key},transport=transport,
                                       trust_env=False,follow_redirects=False)
         self.busy=False
@@ -69,7 +72,7 @@ class DirectChoiceJudge:
         try:
             response=await asyncio.wait_for(self.client.post(self.endpoint,json={'model':self.model,
                 'state':{'previous_dialogue':context,'current_user_segments':segments,'prior_request_to_wait':prior_wait,'silence_recheck':silence_recheck},
-                'questions':{'turn':QUESTION}},timeout=timeout),timeout)
+                'questions':{'turn':self.question}},timeout=timeout),timeout)
             if response.status_code!=200:return result(None,'http_error')
             if len(response.content)>131072:return result(None,'invalid_response')
             body=response.json()

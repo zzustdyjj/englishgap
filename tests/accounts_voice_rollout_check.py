@@ -100,3 +100,11 @@ for name,c in clients.items():
     with c.websocket_connect('/api/conversations/1/voice/live?account='+identity,headers={'Origin':'http://testserver'}) as ws:
         assert ws.receive_json()['implementation']==('app.realtime_voice_intent' if name in {'first001','mma','sunny'} else 'app.realtime_voice_baseline')
 print('PASS: SiliconFlow selected only for three authenticated developer accounts')
+
+os.environ.update(VOICE_INTENT_PROVIDER='inkstone',INKSTONE_API_KEY='offline-fixture')
+os.environ.pop('SILICONFLOW_API_KEY',None)
+for name,c in clients.items():
+    identity=c.get('/api/account/me').json()['id']
+    with c.websocket_connect('/api/conversations/1/voice/live?account='+identity,headers={'Origin':'http://testserver'}) as ws:
+        assert ws.receive_json()['implementation']==('app.realtime_voice_intent' if name in {'first001','mma','sunny'} else 'app.realtime_voice_baseline')
+print('PASS: InkStone selected only for three authenticated developer accounts')

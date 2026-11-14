@@ -10,3 +10,4 @@ release/
 # 截图、临时输出（scripts/ui_checks 默认写这里）
 output/
 .env.siliconflow.local
+.env.inkstone.local
