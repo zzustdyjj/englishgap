@@ -85,6 +85,7 @@ class Turn:
     coaching_heard: dict | None = None
     native_events: queue.Queue = field(default_factory=queue.Queue)
     native_bytes: int = 0
+    native_cancel_sent: bool = False
 
 
 class Bridge:
@@ -162,6 +163,7 @@ class Bridge:
         if self.native_audio and self.response_owner is turn and turn.response_id and not turn.response_done:
             # Native audio can be playing while generation is still in flight.
             # Keep ownership until response.done, but stop the obsolete generation.
+            turn.native_cancel_sent=True
             await asyncio.wait_for(self.cloud.send(json.dumps({'type':'response.cancel'})),5)
         if abandon_input:
             turn.input_started=True; turn.user_ready.set()
