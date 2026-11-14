@@ -24,6 +24,7 @@ python -m uvicorn app.main:app --port 8001
 
 | 脚本 | 查什么 |
 |---|---|
+| `message_tap_actions.py` | 本地 mock 8798：轻点消息图标、系统文字选择不被拦截、复制反馈/朗读停止、原位编辑、更多删除、滚动收起、不跳布局及深浅主题。`message_menu_trash.py` 默认转到此检查；旧长按行为仅保留历史基线参考 |
 | `chat_rewrite_bounce.py` | 本地 mock 8798：原位重写、保留后续轮次、失败保留修改稿，以及上下边界触摸回弹与减少动画；后端学习证据/灰度分别见 `test_message_rewrite.py`、`accounts_rewrite_check.py` |
 | `chat_reading.py` | 本地 mock 8798：新回复不抢历史滚动、流式增长与手动滚动同帧竞争、迟到图片/键盘高度保持阅读位置、点击新回复返回底部、文字页返回先收输入焦点、长消息菜单靠近手指及滚动取消长按 |
 | `message_menu_trash.py` | 仅本地无密码 mock（默认 8798）：深浅主题消息旁菜单、按住不缩放、单条移入/恢复原位、图片和纯播放指令、返回关闭及窄屏边界；`--baseline` 检查旧底部菜单。后端七天期限、账户隔离和迁移见 `tests/test_message_trash.py` |

@@ -62,22 +62,6 @@ with sync_playwright() as pw:
     assert page.evaluate("(()=>{let b=document.querySelector('#vs-captions');return b.scrollHeight-b.scrollTop-b.clientHeight<2})()")
     print('PASS history anchor, late image, keyboard insets, new-reply jump and bottom following')
     # A long message must open beside the press, not beyond the visible message end.
-    page.evaluate("""() => {
-      const bubble=document.querySelector('#vs-ai');bubble.dataset.raw='长消息';
-      bubbleMenu('ai','长消息',bubble,bubble,{x:200,y:400});
-    }""")
-    bounds=page.locator('.message-menu').bounding_box()
-    assert bounds['y']>=8 and bounds['y']+bounds['height']<=852
-    assert abs(bounds['y']+bounds['height']-400)<25 or abs(bounds['y']-400)<25
-    page.evaluate('MessageActions.close()')
-    # Programmatic/inertial scrolling also cancels a pending hold.
-    page.evaluate("""() => {
-      const el=document.querySelector('#vs-ai');
-      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:88,isPrimary:true,button:0,clientX:180,clientY:400}));
-      document.querySelector('#vs-captions').dispatchEvent(new Event('scroll'));
-    }""")
-    page.wait_for_timeout(550)
-    assert page.locator('.message-menu').count()==0
     page.evaluate("showPage('chat')")
     page.wait_for_timeout(350)
     page.evaluate("""() => {
@@ -98,5 +82,5 @@ with sync_playwright() as pw:
     out=Path('output/chat-reading');out.mkdir(parents=True,exist_ok=True)
     page.screenshot(path=str(out/'home.png'))
     assert not errors,errors
-    print('PASS menu bounds and scroll cancels hold')
+    print('PASS no JS errors; message actions covered by message_tap_actions.py')
     browser.close()

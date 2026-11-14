@@ -10,6 +10,11 @@ if not BASE.startswith(('http://127.0.0.1:', 'http://localhost:')):
 OUT = Path(os.environ.get('OUT', Path(__file__).resolve().parents[2]/'output'/'message-trash'))
 OUT.mkdir(parents=True, exist_ok=True)
 baseline = '--baseline' in sys.argv
+if not baseline:
+    # Current UX uses tap tools; retain --baseline for the historical bottom sheet.
+    import runpy
+    runpy.run_path(str(Path(__file__).with_name('message_tap_actions.py')),run_name='__main__')
+    raise SystemExit(0)
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='msedge')

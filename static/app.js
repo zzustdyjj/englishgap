@@ -62,6 +62,7 @@ let currentPage = null, navigationEpoch = 0;
 const navStack = [];
 
 function showPage(name, { back = false } = {}) {
+  closeMessageTools();
   window.MessageActions?.close();
   navigationEpoch++;
   if (name !== "home") closePlusMenu();
@@ -368,9 +369,7 @@ function buildMessage(m, { spoken = false } = {}) {
     renderSpokenReply(m, el);
   } else if (m.role === "assistant") {
     el.append(h("div", { class: "md" }, ...renderReply(replyDisplayText(m.text, m.markers))));
-    if (!m.audio_url && m.text) {
-      el.append(h("div", {}, h("button", { class: "speak-btn", onclick: (e) => readAloud(m.text, e.currentTarget) }, "🔊 朗读")));
-    }
+
   } else if (m.text) {
     el.append(h("span", { class: "user-text" }, ...renderCorrected(m.text, m.correction)));
   }
@@ -1613,6 +1612,7 @@ function closeSaturn() {
 // 已经在首页、什么都没开着，返回 false，App 退到后台（不关掉）
 window.irisBack = () => {
   if (window.MessageActions?.close()) return true;
+  if (closeMessageTools()) return true;
   const b = document.body.classList;
   const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
   if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
@@ -1970,62 +1970,100 @@ function bindCaptionMessage(turn, message) {
   line.dataset.messageId = message.id;
   line.dataset.role = message.role;
 }
-// ===== 长按气泡（大厂聊天 App 那样）=====
-// Iris 说的：复制、再听一遍、这句没懂、记下来；自己说的：复制、改一改再发
-const press = { timer: 0, id: null };
-document.addEventListener("pointerdown", (e) => {
-  const bubble = e.target.closest("#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg");
-  if (!bubble || !e.isPrimary || e.button !== 0 || e.target.closest("button, a, audio, textarea, .editing-message")) return;
-  const line = bubble.matches(".vs-reply") ? bubble.querySelector(".vs-line.ai") : bubble;
-  if (!line || (!line.dataset.raw && !line.dataset.messageId)) return;
-  clearTimeout(press.timer);
-  Object.assign(press, { id: e.pointerId, x: e.clientX, y: e.clientY });
-  press.bubble = bubble;
-  press.timer = setTimeout(() => {
-    if (!bubble.isConnected) return;
-    press.id = null;
-    window.TapControl?.claim(e.pointerId);
-    if (nav.drag?.pointerId === e.pointerId) nav.drag = null; // 这一下是长按，不是拖功能栏
-    haptic("tick");
-    bubbleMenu(line.dataset.role === "user" || line.classList.contains("you") ? "you" : "ai", line.dataset.raw || "", bubble, line, {x:press.x,y:press.y});
-  }, 450);
-});
-const endPress = (e) => {
-  if (press.id !== e.pointerId) return;
-  if (e.type === "pointermove" && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) return;
-  clearTimeout(press.timer);
-  press.id = null;
+// Tap reveals whole-message tools; holding is left to native text selection.
+let messageTools=null, messageTap=null, messagePlayback=null;
+const messageSelector='#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg';
+const toolIcons={
+  speak:'<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  copy:'<rect x="4" y="7" width="12" height="14" rx="3"/><path d="M8 7V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-1"/>',
+  edit:'<path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z"/>',
+  more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  check:'<path d="m5 12 4 4L19 6"/>'
 };
-for (const t of ["pointermove", "pointerup", "pointercancel"]) addEventListener(t, endPress);
-document.addEventListener('scroll', () => { clearTimeout(press.timer); press.id=null; }, true);
-addEventListener('blur', () => { clearTimeout(press.timer); press.id=null; });
-document.addEventListener("contextmenu", (e) => { if (!e.target.closest('textarea,input') && e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
-document.addEventListener("selectstart", (e) => {
-  const target = e.target instanceof Element ? e.target : e.target.parentElement;
-  if (target?.closest('input, textarea, [contenteditable="true"]')) return;
-  if (target?.closest('#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg, .message-menu'))
-    e.preventDefault();
-}, true);
-
-function bubbleMenu(who, raw, anchor, line, point) {
-  const text = who === "ai" ? stripMarkdown(splitExtra(raw)[0]).trim() : raw.trim();
-  const quote = text.length > 60 ? `${text.slice(0, 60)}…` : text;
-  const ask = (msg) => { if (state.sending) return toast("等 Iris 回答完再问"); sendText(msg); };
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); toast("已复制"); } catch { toast("复制失败，请重试"); }
-  };
-  const actions = text ? [{ label: "复制", run: copy }, ...(who === "ai" ? [
-      { label: "再听一遍", run: () => readAloud(raw) },
-      { label: "这句没懂", run: () => ask(`刚才这句我没太懂：“${quote}”，能换个简单点的说法吗？`) },
-      { label: "记下来", hint: "发送请求，让 Iris 提炼这句里的学习点", run: () => ask(`把这句里值得学的表达记下来：“${quote}”`) },
-    ] : [
-      { label: "重写这一轮", disabled: state.sending || !line.dataset.messageId,
-        hint: "原位替换问题和回答，后续对话保留", run: () => rewriteMessage(+line.dataset.messageId, line) },
-    ])] : [];
-  if (line.dataset.messageId) actions.push({ label: "移入垃圾箱", danger: true, disabled: state.sending,
-    hint: state.sending ? "回复结束后可移入垃圾箱" : "只移入这一条，七天内可恢复", run: () => trashMessage(+line.dataset.messageId) });
-  window.MessageActions.open(anchor, actions, {point});
+function toolIcon(button,key,label){
+  button.innerHTML=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[key]}</svg>`;
+  button.setAttribute('aria-label',label);button.title=label;
 }
+function closeMessageTools(){
+  if(!messageTools)return false;
+  messageTools.remove();messageTools=null;return true;
+}
+function refreshMessageReadButton(){
+  if(messageTools?.readButton)toolIcon(messageTools.readButton,
+    messagePlayback?.key===messageTools.readKey?'stop':'speak',
+    messagePlayback?.key===messageTools.readKey?'停止朗读':'朗读');
+}
+function showMessageTools(bubble){
+  const line=bubble.matches('.vs-reply')?bubble.querySelector('.vs-line.ai'):bubble;
+  if(!line||line.classList.contains('editing-message'))return;
+  const raw=line.dataset.raw||'',id=+line.dataset.messageId;
+  const key=id?`message:${id}`:line;
+  const mine=line.dataset.role==='user'||line.classList.contains('you');
+  if(!raw&&!id)return;
+  closeMessageTools();
+  const bar=h('div',{class:'message-tools',role:'toolbar','aria-label':'消息操作'});
+  messageTools=bar;
+  const button=(icon,label,run)=>{
+    const btn=h('button',{type:'button',onclick:run});toolIcon(btn,icon,label);bar.append(btn);return btn;
+  };
+  const copy=()=>button('copy','复制',async e=>{
+    const btn=e.currentTarget;
+    try{const latest=line.dataset.raw||raw;await navigator.clipboard.writeText(mine?latest:stripMarkdown(latest));toolIcon(btn,'check','已复制');setTimeout(()=>{if(btn.isConnected)toolIcon(btn,'copy','复制');},1200);}
+    catch{toast('复制失败，请重试');}
+  });
+  if(!mine){
+    const btn=button('speak','朗读',async()=>{
+      if(messagePlayback?.key===key){messagePlayback=null;stopReading();stopPlayback();++speech.turn;refreshMessageReadButton();return;}
+      const playback={id,key};messagePlayback=playback;refreshMessageReadButton();
+      try{await readAloud(line.dataset.raw||raw);}catch{toast('朗读失败，请重试');}
+      finally{if(messagePlayback===playback){messagePlayback=null;refreshMessageReadButton();}}
+    });
+    bar.readButton=btn;bar.readKey=key;refreshMessageReadButton();
+    btn.disabled=!raw;copy();
+  }else{
+    copy();
+    const btn=button('edit','编辑消息',()=>{closeMessageTools();rewriteMessage(id,line);});
+    btn.disabled=!id||state.sending;
+  }
+  const more=button('more','更多',()=>window.MessageActions.open(more,[{
+    label:'移入垃圾箱',danger:true,disabled:state.sending||!id,
+    run:()=>{closeMessageTools();trashMessage(id);}
+  }]));
+  document.body.append(bar);
+  const r=bubble.getBoundingClientRect(),view=window.visualViewport;
+  const left=(view?.offsetLeft||0)+8,right=left+(view?.width||innerWidth)-16;
+  const home=bubble.closest('#vs-captions');
+  const bottom=Math.min((view?.offsetTop||0)+(view?.height||innerHeight)-8,home?home.getBoundingClientRect().bottom:innerHeight-90);
+  bar.style.left=`${Math.max(left,Math.min(mine?r.right-bar.offsetWidth:r.left,right-bar.offsetWidth))}px`;
+  bar.style.top=`${Math.max((view?.offsetTop||0)+8,Math.min(r.bottom+2,bottom-bar.offsetHeight))}px`;
+}
+document.addEventListener('pointerdown',e=>{
+  messageTap={x:e.clientX,y:e.clientY,at:performance.now(),moved:false};
+  if(e.target.closest(messageSelector))closeMessageTools();
+},{passive:true});
+document.addEventListener('pointermove',e=>{if(messageTap&&Math.hypot(e.clientX-messageTap.x,e.clientY-messageTap.y)>8)messageTap.moved=true;},{passive:true});
+document.addEventListener('pointercancel',()=>{if(messageTap)messageTap.moved=true;});
+document.addEventListener('click',e=>{
+  if(e.target.closest('.message-tools,.message-menu-layer'))return;
+  const bubble=e.target.closest(messageSelector);
+  closeMessageTools();
+  if(!bubble||e.target.closest('button,a,audio,video,img,input,textarea,summary,.editing-message')||!window.getSelection()?.isCollapsed)return;
+  if(e.detail!==0&&messageTap&&(messageTap.moved||performance.now()-messageTap.at>450))return;
+  showMessageTools(bubble);
+});
+document.addEventListener('selectionchange',()=>{
+  if(!window.getSelection()?.isCollapsed){closeMessageTools();if(nav.drag){nav.drag=null;navGo();}}
+});
+document.addEventListener('selectstart',e=>{
+  if(e.target.parentElement?.closest(messageSelector)||e.target.closest?.(messageSelector)){
+    if(nav.drag){nav.drag=null;navGo();}
+    closeMessageTools();
+  }
+});
+document.addEventListener('scroll',closeMessageTools,true);
+addEventListener('blur',closeMessageTools);addEventListener('resize',closeMessageTools);
+window.visualViewport?.addEventListener('resize',closeMessageTools);
 
 let activeRewrite=null, rewriteOpenSequence=0;
 async function rewriteMessage(id, target=null) {
@@ -2090,6 +2128,7 @@ async function rewriteMessage(id, target=null) {
 async function trashMessage(id) {
   try {
     await api(`/api/messages/${id}/trash`, { method: "POST" });
+    if(messagePlayback?.id===id){messagePlayback=null;stopReading();stopPlayback();++speech.turn;}
     for (const line of document.querySelectorAll(`[data-message-id="${id}"]`)) {
       const turn = line.closest('.vs-turn');
       (line.matches('.vs-line.ai') ? line.closest('.vs-reply') : line).remove();
@@ -2208,7 +2247,12 @@ function boundaryBounce(box, home, pageName=home?'home':'chat') {
   },{passive:true});
   window.addEventListener('blur',release);
 }
-readingStyle.textContent+=`.vs-line.you.editing-message,.msg.user.editing-message{box-sizing:border-box;width:100%;max-width:100%;text-align:left;border-radius:20px;white-space:normal;padding:14px 16px}
+readingStyle.textContent+=`#vs-captions .vs-line.you,#vs-captions .vs-line.you *,#vs-captions .vs-reply,#vs-captions .vs-reply *,#messages .msg,#messages .msg *,#day-view .msg,#day-view .msg *{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
+#vs-captions{gap:42px;padding-bottom:52px}.vs-turn{gap:42px}#messages .msg,#day-view .msg{margin-bottom:32px}
+.message-tools{position:fixed;display:flex;gap:2px;z-index:48;color:var(--muted);animation:message-tools-in 100ms ease-out}
+.message-tools button{display:grid;place-items:center;width:38px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.message-tools button:active{background:var(--border)}.message-tools button:disabled{opacity:.35}.message-tools button:focus-visible{outline:1px solid currentColor}@keyframes message-tools-in{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){.message-tools{animation:none}}
+.vs-line.you.editing-message,.msg.user.editing-message{box-sizing:border-box;width:100%;max-width:100%;text-align:left;border-radius:20px;white-space:normal;padding:14px 16px}
 #vs-captions:has(.editing-message){mask-image:none;-webkit-mask-image:none}
 #vs-captions .vs-line.editing-message textarea,#messages .msg.editing-message textarea,#day-view .msg.editing-message textarea{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;touch-action:auto}
 .editing-message .rewrite-input{display:block;box-sizing:border-box;width:100%;min-height:2.8em;resize:none;padding:0;border:0;outline:0;border-radius:0;box-shadow:none;background:transparent;color:inherit;font:inherit;line-height:1.5;user-select:text;-webkit-user-select:text;touch-action:auto}
