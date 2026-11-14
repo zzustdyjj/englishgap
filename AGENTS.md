@@ -6,7 +6,8 @@
 
 - 开发分支1继续在主目录 main 开发，今后的改动只向 first001 发布，不再默认覆盖 mma、sunny。
 - 用户已确认开发分支2的独立 worktree 交给另一开发者做功能更新，仅向 mma 发布。sunny 与普通账户不随任一开发流自动更新；在用户另行指定前保留各自当前版本。
-- 上述双开发版本分流尚未实施；当前线上 inkstone release 仍向 first001、mma、sunny 发布。不能把未来约定描述为已经生效，也不能仅改白名单让其他开发者意外退回冻结版。实现前需确定各账户保留版本，并隔离 HTTP、WS、前端、后台任务。
+- 双开发版本分流已于 2026-11-14 实施：first001 → englishgap-first001:8002，mma → englishgap-mma:8003；englishgap:8001 保留 inkstone 业务版本，服务 sunny 和其他账户。8004 只读认证路由；完整 HTTP/静态资源/WS 分流，启动与定时任务按账号过滤。初始两通道业务代码均为 0c23eca，不更改既有私教行为。详见 docs/双账户服务隔离_2026-11-14.md。
+- 今后开发发布只能切换 /opt/englishgap/channels/first001/current 或 /opt/englishgap/channels/mma/current 对应通道；使用 /opt/englishgap/channel-runtime/20261114-v1/switch.py。禁止再执行旧 release 的全局 switch.py 或覆盖 englishgap.service；保留稳定通道与认证路由不变。共用账户库的结构迁移仍需兼容全部运行版本，不能视作隔离通道内的任意改动。
 - 已通过会话工具向“开发分支2”同步；不得覆盖另一 worktree 的未提交文件或相互覆盖部署目录。后文三账户条款描述历史灰度机制，未来发布范围以本节和用户新指示为准。
 
 ## 默认按账户灰度发布（用户于 2026-11-12 明确要求）
