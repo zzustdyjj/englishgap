@@ -27,3 +27,4 @@
 - 最新界面发布 `/opt/englishgap/releases/20261114-tap-tools/code`（`48e67a3`）：开发账户轻点消息显示图标，长按恢复系统选字。详见 `docs/消息轻点操作_2026-11-14.md`；冻结前端未改。
 - 最新后端修复发布 `/opt/englishgap/releases/20261114-voice-marker-fix/code`（`e38a6ff`）：解决意图语音 marker 的 kind 参数冲突，明确回答失败提示并补充脱敏代码位置日志。仍仅三个开发账户；详情见 `docs/语音回答动作冲突修复_2026-11-14.md`。
 - 最新发布 `/opt/englishgap/releases/20261114-kev-recheck/code`（`9c95dc8`）：改进完整表达求助的 Kev 判断，静音六秒复核一次，仍不确定时仅简短追问，明确要求等待则尊重等待。仍只向三个开发账户启用；记录见 `docs/Kev完整意图与等待复核_2026-11-14.md`。
+- 随后接话决策切换为端砚：`/opt/englishgap/releases/20261114-inkstone/code`（`0c23eca`），provider=inkstone，模型 intern-decision-4b，专用提示词在 `app/tutor/inkstone_prompt.py`。仅三个开发账户，主语音模型不变；Kev release 和凭据保留供回退。详见 `docs/端砚接话判断灰度_2026-11-14.md`。
