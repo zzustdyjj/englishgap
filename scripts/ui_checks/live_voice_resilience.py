@@ -176,6 +176,33 @@ with sync_playwright() as pw:
     assert page.locator('[data-message-id="90009"]').count()==0, '迟到转写不能复活已删除语音'
     assert page.evaluate("liveTurns.get('trash-draft').deleted && !state.sending"), '删除后必须释放等待状态'
     print('PASS saved voice draft trash, busy-state deletion and late-event suppression')
+    page.evaluate("""() => {
+      state.convId=99998;liveConv=99998;hf.on=true;hf.muted=false;
+      liveVoiceEvent({type:'speech_start',turn:'note-old'});
+      const user={id:90020,role:'user',text:'freezing?',markers:[],revision:0};
+      const assistant={id:90021,role:'assistant',text:'It means very cold.',markers:[],audio_url:'/uploads/native.wav',revision:0};
+      liveVoiceEvent({type:'done',turn:'note-old',user,assistant});
+      liveVoiceEvent({type:'speech_start',turn:'note-next'});
+      window.noteSpeech=speech.turn;window.noteState=hf.state;
+      window.noteEvent={type:'learning_note',turn:'note-old',assistant:{...assistant,
+        text:'It means very cold.\\n\\n拓展：\\nFrozen means already frozen.',
+        markers:[{kind:'gap',category:'单词',text:'freezing',candidate:true}]}};
+      liveVoiceEvent(window.noteEvent);
+    }""")
+    assert page.evaluate("liveTurns.get('note-old').homeTurn.querySelector('.gap-chip').textContent.includes('freezing')")
+    assert page.evaluate("liveTurns.get('note-old').homeTurn.querySelector('details.extra') && !liveTurns.get('note-old').homeTurn.querySelector('details.extra').open")
+    assert page.evaluate("speech.turn===window.noteSpeech&&hf.state===window.noteState&&!liveTurns.get('note-next').homeTurn.textContent.includes('freezing')"), '后台补充不影响下一轮/播放'
+    page.route('**/api/messages/90020/rewrite',lambda route:route.fulfill(json=(
+        {'user':{'id':90020,'role':'user','text':'new question','revision':1},
+         'assistant':{'id':90021,'role':'assistant','text':'new answer','markers':[],'revision':1}}
+        if route.request.method=='POST' else {'id':90020,'role':'user','text':'freezing?','revision':0})))
+    page.evaluate("state.sending=false;rewriteMessage(90020,liveTurns.get('note-old').homeTurn.querySelector('.vs-line.you'))")
+    page.get_by_label('修改后的问题').fill('new question')
+    page.get_by_role('button',name='发送',exact=True).click()
+    page.wait_for_function("!state.sending && !activeRewrite")
+    page.evaluate("liveVoiceEvent({...window.noteEvent,assistant:{...window.noteEvent.assistant,text:'STALE NOTE'}})")
+    assert page.evaluate("!liveTurns.get('note-old').homeTurn.textContent.includes('STALE NOTE')"), '重写后迟到补充不能覆盖'
+    print('PASS late learning notes, collapsed expansion, next-turn isolation and rewrite revision')
     assert not errors,errors
     print('PASS playback callback ownership and PCM/file exclusion')
     browser.close()

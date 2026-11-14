@@ -448,19 +448,23 @@ class Bridge:
 
     async def correction(self, turn, context):
         try:
+            started=time.monotonic()
+            original=turn.transcript
             revision = (turn.user or {}).get('revision', 0)
-            fix = await asyncio.to_thread(correct.check, turn.transcript, context)
+            fix = await asyncio.to_thread(correct.check, original, context)
+            self.trace('correction_result',turn,ms=round((time.monotonic()-started)*1000))
             if fix is None: return
+            if turn.cancelled and not getattr(getattr(turn,'intent',None),'committed',False):return
             def save():
                 with SessionLocal() as db:
                     msg=db.get(Message, turn.user['id'])
                     if (msg is None or msg.deleted_at is not None or msg.revision != revision
-                            or msg.text != turn.transcript): return None
+                            or msg.text != original): return None
                     msg.correction=fix; db.commit(); return self.api.message_out(msg)
             msg = await asyncio.to_thread(save)
             if msg:
                 turn.user=msg
-                await self.send('correction',turn,text=turn.transcript,correction=fix,user=msg)
+                await self.send('correction',turn,text=original,correction=fix,user=msg)
         except Exception as error:
             log.warning('live correction failed type=%s',type(error).__name__)
 
@@ -588,6 +592,11 @@ class Bridge:
                 if mk in previous: previous.remove(mk)
                 else: await self.send('marker',turn,**mk)
             await self.send('done',turn,user=user,assistant=assistant,cancelled=turn.cancelled)
+            if self.native_audio and not turn.cancelled and not turn.input_incomplete:
+                from . import learning_notes
+                if learning_notes.enabled():
+                    job=asyncio.create_task(self.learning_note(turn,user['id'],assistant['id']))
+                    _corrections.add(job);job.add_done_callback(_corrections.discard)
             if not turn.cancelled and not turn.input_incomplete:
                 from .tutor.coaching_observer import schedule
                 from .tutor.coaching import request_context
@@ -596,6 +605,12 @@ class Bridge:
             self.context=assistant['text']
         turn.done=True
         self.trace('reply_done',turn)
+
+    async def learning_note(self,turn,user_id,reply_id):
+        from . import learning_notes
+        result=await asyncio.to_thread(learning_notes.generate,user_id,reply_id)
+        if result and not self.closed:
+            with suppress(Exception):await self.send('learning_note',turn,assistant=result)
 
     async def provider_events(self):
         while True:

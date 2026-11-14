@@ -27,6 +27,7 @@ class Base(DeclarativeBase):
 
 # 已有数据库升级时需要补上的列：(表, 列, 类型)
 _ADDED_COLUMNS = [
+    ("messages", "learning_note", "JSON"),
     ("messages", "revision", "INTEGER NOT NULL DEFAULT 0"),
     ("encounters", "source_records", "JSON"),
     ("review_attempts", "source_message_id", "INTEGER"),

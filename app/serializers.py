@@ -12,13 +12,17 @@ def _image_url(path: str | None) -> str | None:
 
 
 def message_out(m: Message) -> dict:
+    from .learning_notes import display_note
+    note=display_note(object_session(m),m) if m.role=='assistant' else None
+    extra=('\n\n拓展：\n'+'\n'.join('- '+s for s in note['extra'])) if note and note['extra'] else ''
+    tags=[{'kind':'gap','category':note['type'],'text':note['point'],'candidate':True}] if note else []
     return {
         "revision": m.revision,
         "id": m.id,
         "role": m.role,
         # Iris 回复里的暗号（[复习:12] 等）去掉后给前端，另放在 markers 里
-        "text": markers.strip(m.text) if m.role == "assistant" else m.text,
-        "markers": markers.parse(m.text) if m.role == "assistant" else [],
+        "text": (markers.strip(m.text)+extra) if m.role == "assistant" else m.text,
+        "markers": (markers.parse(m.text)+tags) if m.role == "assistant" else [],
         "image_url": _image_url(m.image_path),
         "image_urls": [_image_url(p) for p in m.images],
         "audio_url": _image_url(m.audio_path),

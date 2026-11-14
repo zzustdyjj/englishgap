@@ -362,7 +362,7 @@ $("#mat-file-input").addEventListener("change", async (e) => {
 function buildMessage(m, { spoken = false } = {}) {
   if (m.role === "material") return buildMaterialChip(m);
   const el = h("div", { class: `msg ${m.role}${m.recorded ? " recorded" : ""}`,
-    "data-message-id": m.id || null, "data-role": m.role, "data-raw": m.text || "" },
+    "data-message-id": m.id || null, "data-message-revision": m.revision || 0, "data-role": m.role, "data-raw": m.text || "" },
     ...(m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : []).map((u) => h("img", { src: u, alt: "截图" })),
     m.audio_url && !spoken && h("audio", { src: m.audio_url, controls: "", preload: "none" }));
   if (spoken) {
@@ -1859,6 +1859,7 @@ function finishCaptionTurn(turn, assistant, user = null) {
     bindCaptionMessage(turn, user);
   }
   bindCaptionMessage(turn, assistant);
+  turn.querySelector('.gap-chips')?.replaceChildren(...(assistant.markers||[]).filter(m=>m.kind==='gap').map(gapChip));
   const line = turn.querySelector('.vs-line.ai');
   if (line) captionAi(assistant.text, assistant.markers || [], {pending:false, target:line});
 }
@@ -1968,6 +1969,7 @@ function bindCaptionMessage(turn, message) {
   const line = turn?.querySelector(message.role === "user" ? ".vs-line.you" : ".vs-line.ai");
   if (!line || !message.id) return;
   line.dataset.messageId = message.id;
+  line.dataset.messageRevision = message.revision || 0;
   line.dataset.role = message.role;
 }
 // Tap reveals whole-message tools; holding is left to native text selection.
@@ -2096,6 +2098,7 @@ async function rewriteMessage(id, target=null) {
       restore();
       for(const message of [pair.user,pair.assistant]) {
         for(const line of document.querySelectorAll(`[data-message-id="${message.id}"]`)) {
+          line.dataset.messageRevision=message.revision||0;
           if(line.matches('.msg'))line.replaceWith(buildMessage(message));
           else if(line.matches('.vs-line.you')) {
             const thumbs=line.querySelector('.vs-thumbs');
@@ -2313,7 +2316,7 @@ function handleMarker(ev, turn) {
 // Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
 function gapChip(mk) {
   return h("button", { class: "gap-chip", type: "button", title: "打开这条 GAP", onclick: () => openGapChip(mk) },
-    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text), h("span", { class: "gc-saved" }, "✓ 已记"));
+    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text), h("span", { class: "gc-saved" }, mk.candidate ? "学习点" : "✓ 已记"));
 }
 function addGapChip(mk) {
   if (!$("#gap-chips")) newTurn();
@@ -2337,7 +2340,7 @@ async function openGapChip(mk) {
   const gaps = await api(`/api/gaps?category=${encodeURIComponent(mk.category)}`).catch(() => []);
   const hit = gaps.find((g) => g.unit.toLowerCase() === key) || gaps.find((g) => g.unit.toLowerCase().includes(key));
   if (hit) return openGapDetail(hit.unit);
-  toast(`已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
+  toast(mk.candidate ? `${mk.text} 是本轮学习点；是否加入复习，由后续整理判断。` : `已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
 }
 
 async function playGapAudio(id, turn, ordered = false) {
@@ -2613,6 +2616,17 @@ function liveVoiceEvent(ev) {
     }
     return;
   }
+  if(ev.type==='learning_note'){
+    const msg=ev.assistant;
+    if(!item.done||item.cancelled||!msg||item.assistantId!==msg.id)return;
+    const existing=item.aiEl;
+    if(existing?.isConnected&&Number(existing.dataset.messageId)===msg.id&&Number(existing.dataset.messageRevision||0)===(msg.revision||0)){
+      const next=buildMessage(msg,{spoken:true});existing.replaceWith(next);item.aiEl=next;
+    }
+    const line=item.homeTurn?.querySelector('.vs-line.ai');
+    if(line&&Number(line.dataset.messageId)===msg.id&&Number(line.dataset.messageRevision||0)===(msg.revision||0))finishCaptionTurn(item.homeTurn,msg);
+    return;
+  }
   if(item.done&&!['input_saved','transcript','correction'].includes(ev.type)&&!(ev.type==='cancelled'&&ev.input_pending===false)&&!(ev.type==='discard'&&!item.user))return;
   if(ev.type==='continuation_wait'){
     if(current()){hfSetState('continuing');setVoiceBusy(false);item.aiEl.replaceChildren(h('span',{class:'muted'},'还在听，你可以接着说'));}
@@ -2653,7 +2667,7 @@ function liveVoiceEvent(ev) {
     if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}
     item.done=true;item.user=ev.user;
     const user=buildMessage(ev.user);item.userEl.replaceWith(user);item.userEl=user;
-    item.aiEl.replaceWith(buildMessage(ev.assistant,{spoken:true}));
+    const ai=buildMessage(ev.assistant,{spoken:true});item.aiEl.replaceWith(ai);item.aiEl=ai;item.assistantId=ev.assistant.id;
     finishCaptionTurn(item.homeTurn,ev.assistant,ev.user);
     refreshTitleLater(state.convId);
     if(current()){

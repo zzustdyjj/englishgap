@@ -265,6 +265,9 @@ class IntentBridge(Bridge):
                 if rechecking:turn.input_incomplete=True
                 await asyncio.sleep(max(0,(turn.stopped or time.monotonic())+u.grace-time.monotonic()))
                 if not self.valid(turn):return
+            if not turn.input_incomplete and correct.needs_check(turn.transcript):
+                job=asyncio.create_task(self.correction(turn,self.context))
+                _corrections.add(job);job.add_done_callback(_corrections.discard)
             instructions=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)
             if not self.valid(turn):return
             if instructions is not None:
@@ -310,9 +313,6 @@ class IntentBridge(Bridge):
             if self.valid(turn):await self.fail_input(turn,'回答未开始，已保留输入，可以继续说。')
             return False
         await self.send('transcript',turn,text=turn.transcript,user=turn.user)
-        if not turn.input_incomplete and correct.needs_check(turn.transcript):
-            job=asyncio.create_task(self.correction(turn,self.context))
-            _corrections.add(job);job.add_done_callback(_corrections.discard)
         return not turn.cancelled
 
     async def handle_browser_control(self,control):
