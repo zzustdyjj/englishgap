@@ -360,9 +360,10 @@ $("#mat-file-input").addEventListener("change", async (e) => {
 });
 
 function buildMessage(m, { spoken = false } = {}) {
+  spoken=spoken || (!!state.status.unified_audio&&m.role==='assistant'&&!!m.audio_url);
   if (m.role === "material") return buildMaterialChip(m);
   const el = h("div", { class: `msg ${m.role}${m.recorded ? " recorded" : ""}`,
-    "data-message-id": m.id || null, "data-message-revision": m.revision || 0, "data-role": m.role, "data-raw": m.text || "" },
+    "data-message-id": m.id || null, "data-message-revision": m.revision || 0, "data-role": m.role, "data-raw": m.text || "", "data-audio-url": m.audio_url || "" },
     ...(m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : []).map((u) => h("img", { src: u, alt: "截图" })),
     m.audio_url && !spoken && h("audio", { src: m.audio_url, controls: "", preload: "none" }));
   if (spoken) {
@@ -971,6 +972,7 @@ const playbackIdle = () => new Promise((resolve) => (isIdle() ? resolve() : spee
 
 // 重播一条 AI 语音回复；rate < 1 为慢速
 function replayMessage(m, rate = 1) {
+  if(state.status.unified_audio&&!m.audio_url){toast('这条消息没有原声',1800);return Promise.resolve();}
   unlockAudio();
   stopPlayback();
   const turn = ++speech.turn;
@@ -1971,6 +1973,7 @@ function bindCaptionMessage(turn, message) {
   line.dataset.messageId = message.id;
   line.dataset.messageRevision = message.revision || 0;
   line.dataset.role = message.role;
+  line.dataset.audioUrl = message.audio_url || '';
 }
 // Tap reveals whole-message tools; holding is left to native text selection.
 let messageTools=null, messageTap=null, messagePlayback=null;
@@ -2019,7 +2022,12 @@ function showMessageTools(bubble){
     const btn=button('speak','朗读',async()=>{
       if(messagePlayback?.key===key){messagePlayback=null;stopReading();stopPlayback();++speech.turn;refreshMessageReadButton();return;}
       const playback={id,key};messagePlayback=playback;refreshMessageReadButton();
-      try{await readAloud(line.dataset.raw||raw);}catch{toast('朗读失败，请重试');}
+      try{
+        if(state.status.unified_audio){
+          if(line.dataset.audioUrl)await replayMessage({audio_url:line.dataset.audioUrl});
+          else toast('这条消息没有原声',1800);
+        }else await readAloud(line.dataset.raw||raw);
+      }catch{toast('朗读失败，请重试');}
       finally{if(messagePlayback===playback){messagePlayback=null;refreshMessageReadButton();}}
     });
     bar.readButton=btn;bar.readKey=key;refreshMessageReadButton();
@@ -2099,6 +2107,7 @@ async function rewriteMessage(id, target=null) {
       for(const message of [pair.user,pair.assistant]) {
         for(const line of document.querySelectorAll(`[data-message-id="${message.id}"]`)) {
           line.dataset.messageRevision=message.revision||0;
+          line.dataset.audioUrl=message.audio_url||'';
           if(line.matches('.msg'))line.replaceWith(buildMessage(message));
           else if(line.matches('.vs-line.you')) {
             const thumbs=line.querySelector('.vs-thumbs');
@@ -2832,6 +2841,23 @@ async function takeEdgeQuestion() {
   const transaction = {id:question.id, cancelled:false, previous:hc.refs.slice(), ref:null,
     hadCall:question.hadCall, wasMuted:question.wasMuted, intent:null, foreground:question.foreground===true, preparing:true};
   edgeRequest = transaction;
+  if(state.status.unified_audio){
+    try{
+      transaction.ref=base64ToFile(question.image);
+      hc.refs.splice(0,hc.refs.length,transaction.ref);
+      showPage('home');stopPlayback();
+      if(transaction.hadCall&&!hf.on)await wakeIris();
+      if(transaction.cancelled||edgeRequest!==transaction)return;
+      if(transaction.wasMuted&&hf.on)pauseMic();
+      openComposer({focus:false});
+      const success=!!(await startDictation());
+      if(transaction.cancelled||edgeRequest!==transaction){if(hc.rec)await stopDictation(false);return;}
+      transaction.preparing=false;
+      showEdgeFeedback(transaction,success?'正在转成文字 · 说完点麦克风，再确认发送':'截图已保留 · 可打字或重新转写',!success);
+      await plugin.edgeReady({id:question.id,success,error:success?'':'转写麦克风未开启'});
+    }catch{transaction.preparing=false;showEdgeFeedback(transaction,'截图已保留 · 可打字提问',true);}
+    return;
+  }
   await EdgeVoice.ask({image: question.image,
     active: () => !transaction.cancelled,
     rollback: () => { if(!transaction.foreground || transaction.cancelled) rollbackEdgeAttachment(transaction); },
@@ -2859,6 +2885,11 @@ function showEdgeFeedback(transaction,text,retry=false) {
 async function retryEdgeQuestion(transaction) {
   if(!hc.refs.includes(transaction.ref))return $("#edge-feedback")?.remove();
   if(transaction.preparing)return;
+  if(state.status.unified_audio){
+    openComposer({focus:false});
+    const ok=await startDictation();
+    showEdgeFeedback(transaction,ok?'正在转成文字 · 确认后发送':'请打字提问或检查麦克风权限',!ok);return;
+  }
   transaction.cancelled=false;transaction.preparing=true;edgeRequest=transaction;
   transaction.intent=voiceIntent+1;stopPlayback();closeComposer();
   showEdgeFeedback(transaction,"截图已保留 · 正在开启麦克风…");
@@ -2880,6 +2911,12 @@ function cancelEdgeQuestion(id, error = null) {
   transaction.cancelled=true;transaction.preparing=false;
   const keepImage=!!error && transaction.foreground && hc.refs.includes(transaction.ref);
   if(!keepImage)rollbackEdgeAttachment(transaction);
+  if(state.status.unified_audio){
+    if(hc.rec)void stopDictation(false);
+    if(!keepImage&&!hc.refs.length)closeComposer();
+    if(keepImage)showEdgeFeedback(transaction,error,true);
+    return;
+  }
   if(transaction.intent!==voiceIntent)return; // A newer user action owns the call now.
   if(transaction.hadCall && hf.on && state.awake){voiceIntent++;hf.muted=transaction.wasMuted;voiceVisual();}
   else {if(keepImage)edgeRequest=null;sleepIris();}
@@ -2918,6 +2955,15 @@ function updateBar() {
 }
 function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   closePlusMenu();
+  if(state.status.unified_audio&&!document.body.classList.contains('composing')){
+    stopPlayback();++speech.turn;
+    if(liveBusyTurn!==null){liveBusyTurn=null;setVoiceBusy(false);}
+    for(const item of liveTurns.values())if(!item.done){
+      item.done=true;item.cancelled=true;
+      const line=item.homeTurn?.querySelector('.vs-line.ai');
+      if(line)captionAi(item.reply||'',[],{pending:false,target:line});
+    }
+  }
   if (!document.body.classList.contains("composing") && listeningOn()) { pauseMic(); hc.pausedHf = true; }
   document.body.classList.add("composing");
   $("#hc-input").placeholder = placeholder;
@@ -2925,18 +2971,20 @@ function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   updateBar();
   if (focus) $("#hc-input").focus({preventScroll:true});
 }
-function closeComposer() {
+function closeComposer({ deferResume = false } = {}) {
   if (hc.rec) stopDictation(false);
   document.body.classList.remove("composing");
   $("#hc-input").placeholder = "问点什么…";
   $("#hc-input").blur();
-  if (hc.pausedHf) { hc.pausedHf = false; if (state.awake && hf.on) unmuteMic(); }
+  if (hc.pausedHf && !(state.status.unified_audio && (deferResume || hc.refs.length))) {
+    hc.pausedHf = false; if (state.awake && hf.on) unmuteMic();
+  }
   updateBar();
 }
 $("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
 // 点别处、什么也没写：收起（通话中就接着听）
 $("#hc-input").addEventListener("blur", () => setTimeout(() => {
-  if (document.activeElement !== $("#hc-input") && !hc.rec && !$("#hc-input").value.trim()) closeComposer();
+  if (document.activeElement !== $("#hc-input") && !hc.rec && !hc.refs.length && !$("#hc-input").value.trim()) closeComposer();
 }, 200));
 $("#bar-live").addEventListener("click", () => openComposer());
 // 输入栏多高，对话流的底边就在它上面
@@ -2949,13 +2997,17 @@ function addRefs(files) {
   const room = MAX_REFS - hc.refs.length;
   if (files.length > room) toast(`一次最多 ${MAX_REFS} 张截图，多的没放进来`, 2500);
   hc.refs.push(...files.slice(0, Math.max(0, room)));
+  if(state.status.unified_audio){stopPlayback();openComposer({focus:false});}
   renderRefs();
 }
 function renderRefs() {
   if(!hc.refs.length)clearEdgeFeedback();
   $("#hc-refs").replaceChildren(...hc.refs.map((f, i) => h("div", { class: "hc-ref" },
     h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
-    h("button", { type: "button", "aria-label": "去掉这张", onclick: () => { hc.refs.splice(i, 1); renderRefs(); } }, "×"))));
+    h("button", { type: "button", "aria-label": "去掉这张", onclick: () => {
+      hc.refs.splice(i, 1); renderRefs();
+      if(state.status.unified_audio&&!hc.refs.length&&!hc.rec&&!$("#hc-input").value.trim())closeComposer();
+    } }, "×"))));
   $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
   if(typeof resumeLiveAfterImage==='function')void resumeLiveAfterImage();
   updateBar();
@@ -2977,7 +3029,7 @@ async function homeSend() {
   const text = $("#hc-input").value.trim();
   if (!text && !hc.refs.length) return;
   if (state.sending) return toast("等 Iris 回答完再发");
-  const refs = hc.refs.splice(0), spoken = hc.dictated;
+  const refs = hc.refs.splice(0), spoken = hc.dictated || (state.status.unified_audio && state.awake && hf.on);
   hc.dictated = false;
   $("#hc-input").value = "";
   const videoLink=!refs.length&&VIDEO_LINK.test(text);
@@ -2986,13 +3038,13 @@ async function homeSend() {
   const sending=videoLink?null:sendText(text,refs,null,{spoken});
   renderRefs();
   autoGrow();
-  closeComposer();
+  closeComposer({deferResume:state.status.unified_audio});
   if (videoLink) return Listen.fromText(text); // 贴的是视频链接：精听
   return sending;
 }
 
 // 🎙 说话转成文字：免按键语音开着时借用它的麦克风，没开就单独录
-$("#hc-mic").addEventListener("click", async () => {
+async function startDictation() {
   if (hc.rec) return stopDictation(true);
   unlockAudio();
   if (hf.on) {
@@ -3004,7 +3056,9 @@ $("#hc-mic").addEventListener("click", async () => {
   hc.rec = true;
   $("#hc-mic").classList.add("rec");
   $("#hc-input").placeholder = "在听…说完再点一下 🎙";
-});
+  return true;
+}
+$("#hc-mic").addEventListener("click", startDictation);
 async function stopDictation(keep) {
   hc.rec = false;
   $("#hc-mic").classList.remove("rec");
@@ -3096,7 +3150,7 @@ $("#hc-images").addEventListener("change", async (e) => {
   e.target.value = "";
   if (!files.length) return;
   addRefs(await Promise.all(files.map(shrinkImage)));
-  if (state.awake && !document.body.classList.contains("composing")) toast("截图挂好了：直接开口问", 2500);
+  if (!state.status.unified_audio && state.awake && !document.body.classList.contains("composing")) toast("截图挂好了：直接开口问", 2500);
   else openComposer();
 });
 
@@ -3125,7 +3179,7 @@ async function takeShare() {
   if (!images.length && VIDEO_LINK.test(text)) return Listen.fromText(text); // 视频链接：精听
   if (images.length) addRefs(images.map(base64ToFile));
   if (text) $("#hc-input").value = text.replace(/\s+/g, " ").slice(0, 2000);
-  if (state.awake && images.length && !text) return toast("截图挂好了：直接开口问", 2500); // 通话中：说出来就行
+  if (!state.status.unified_audio && state.awake && images.length && !text) return toast("截图挂好了：直接开口问", 2500);
   openComposer();
   if (images.length) toast("截图放好了：打字问，或点 🎙 说出来", 3500);
 }
@@ -3180,6 +3234,7 @@ function hfFrame(data) {
   hf.lastFrameAt=Date.now();
   if (hc.viaHf) return hc.chunks.push(data); // 输入框里的 🎙 正在借用麦克风：说的话转成文字，不当成对 Iris 说
   if (!hf.on || hf.muted || hf.focusPaused) return;
+  if(state.status.unified_audio && hc.refs.length){openComposer({focus:false});return;}
   if(typeof liveVoice!=='undefined'&&liveVoice?.active) {
     if(!liveVoice.ready)return; // 断线期间不偷偷切到兼容识别，也不重传不确定是否已提交的声音。
     if(hc.refs.length){liveVoice.close();liveImagePending=true;hfListen();}
@@ -3927,6 +3982,7 @@ function stopReading() {
 }
 
 async function readAloud(text, btn) {
+  if(state.status.unified_audio){toast('这段文字没有可播放的原声',1800);return;}
   unlockAudio();
   if (reading) {
     const same = reading.btn && reading.btn === btn;
@@ -3995,6 +4051,11 @@ function setSending(on) {
 // 发一条消息（文字、截图、语音输入可以一起发）：先显示自己的消息，AI 回答边生成边显示；失败时可以重试
 async function sendText(text, image = null, audio = null, { check = true, spoken = false } = {}) {
   if (state.sending) return toast("等 AI 回答完再发");
+  const unified=!!state.status.unified_audio, seq=state.sendSeq=(state.sendSeq||0)+1;
+  const owns=()=>seq===state.sendSeq;
+  let audioTurn=null,nativeReceived=false;
+  if(unified&&spoken){stopPlayback();audioTurn=++speech.turn;}
+  const callIntent=voiceIntent;
   const images = Array.isArray(image) ? image : image ? [image] : []; // 一次最多 3 张截图
   const first = !$("#messages .msg");
   setSending(true);
@@ -4033,7 +4094,23 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
       throw new Error(data.detail || `请求失败（${res.status}）`);
     }
     await readEvents(res, (ev) => {
-      if (ev.type === "user") {
+      if(ev.type==='learning_note'){
+        const m=ev.message;
+        const line=homeTurn?.querySelector('.vs-line.ai');
+        if(line?.isConnected && +line.dataset.messageId===m.id && +(line.dataset.messageRevision||0)===(m.revision||0)){
+          captionAi(m.text,m.markers,{pending:false,target:line});bindCaptionMessage(homeTurn,m);
+        }
+        const old=document.querySelector(`#messages .msg[data-message-id="${m.id}"]`);
+        if(old && +(old.dataset.messageRevision||0)===(m.revision||0))old.replaceWith(buildMessage(m,{spoken:!!m.audio_url}));
+        return;
+      }
+      if(!owns())return;
+      if(ev.type==='native_audio'){
+        nativeReceived=true;
+        if(spoken&&audioTurn===speech.turn)pcm.streaming=true;
+      }else if(ev.type==='pcm'){
+        if(spoken && audioTurn===speech.turn)playPcm(ev.data,ev.rate,audioTurn);
+      }else if (ev.type === "user") {
         saved = ev.message;
         userEl.dataset.messageId = saved.id;
         if (homeTurn) bindCaptionMessage(homeTurn, saved);
@@ -4053,10 +4130,19 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         heard.className = ev.text ? "" : "muted";
       } else if (ev.type === "done") {
         completed = true;
-        aiEl.replaceWith(buildMessage(ev.message));
+        aiEl.replaceWith(buildMessage(ev.message,{spoken:!!ev.message.audio_url}));
         if (homeTurn) bindCaptionMessage(homeTurn, ev.message);
         captionAi(ev.message.text, ev.message.markers);
-        if (spoken && !reportedError) readAloud(ev.message.text); // 完整的语音提问回复才自动读；中断时保留文字
+        if (spoken && !reportedError && !nativeReceived && !unified) readAloud(ev.message.text);
+        if(unified){
+          setSending(false);
+          if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
+          void playbackIdle().then(()=>{
+            if(owns() && callIntent===voiceIntent && hc.pausedHf && !hc.refs.length && !document.body.classList.contains('composing')){
+              hc.pausedHf=false;if(state.awake&&hf.on)unmuteMic();
+            }
+          });
+        }
         if (ev.message.markers?.length) { // 打字时 Iris 也能放原声：算新的一轮，免得被当成已打断的
           const turn = ++speech.turn;
           ev.message.markers.forEach((mk) => handleMarker(mk, turn));
@@ -4088,7 +4174,11 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
     }
     if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
   } finally {
-    setSending(false);
+    if(owns())setSending(false);
+    if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
+    if(unified&&!completed&&owns()&&callIntent===voiceIntent&&!hc.refs.length&&hc.pausedHf&&!document.body.classList.contains('composing')){
+      hc.pausedHf=false;if(state.awake&&hf.on)unmuteMic();
+    }
     void resumeLiveAfterImage();
   }
 }

@@ -172,10 +172,13 @@ def rewrite(db, message_id, text, expected_text, revision=0):
         history = _chat_history(prefix)
         context = next((m.text for m in reversed(before) if m.role=='assistant'), None)
         correction = _pool.submit(correct.check, text, context)
+        from . import omni_output
+        native_path = None
         try:
-            reply = llm.complete(history).strip()
+            if omni_output.enabled(): reply,native_path = omni_output.collect(history)
+            else: reply = llm.complete(history).strip()
             if not reply: raise llm.LLMError('回答为空，请重试')
-        except llm.LLMError as e:
+        except (llm.LLMError,omni_output.OutputError) as e:
             raise HTTPException(502, str(e)) from e
         fix = _correction_of(correction)
         db.expire_all()
@@ -189,6 +192,7 @@ def rewrite(db, message_id, text, expected_text, revision=0):
             m.correction = None; m.audio_path = None; m.record_batch_id = None; m.misheard = False
         user.text, user.correction = text, fix
         answer.text = reply
+        answer.audio_path = native_path
         conv.summary = None; conv.summary_upto = None
         db.add(MessageRewrite(message_id=user.id, conversation_id=conv.id, snapshot=audit))
         db.commit()

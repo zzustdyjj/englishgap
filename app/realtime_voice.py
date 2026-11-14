@@ -561,7 +561,7 @@ class Bridge:
                 conv=self.api._get_conv(db,self.conv_id)
                 reply=self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled and not self.native_audio else turn.raw_reply
                 msg=Message(conversation_id=conv.id,role='assistant',text=reply,
-                            audio_path=voice.write_wav(bytes(audio),tts.PCM_RATE) if audio else None)
+                            audio_path=voice.write_wav(bytes(audio),tts.PCM_RATE) if audio and not turn.cancelled else None)
                 db.add(msg); db.flush()
                 if self.audio_control:
                     from .tutor.audio import bind_reply
@@ -787,6 +787,9 @@ class Bridge:
                     self.paused=control['type']=='pause'; self.last_frame=time.monotonic()
                     if self.gate:await self.gate.set_paused(self.paused)
                     await self.cloud.send(json.dumps({'type':'input_audio_buffer.clear'}))
+                    from . import omni_output
+                    if self.paused and omni_output.enabled() and self.current and not self.current.done:
+                        await self.settle(self.current,'cancelled')
                     if self.paused and self.current and self.current.stopped is None:
                         u=self.current.utterance
                         if u and not u.sealed:

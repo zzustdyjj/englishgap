@@ -168,6 +168,7 @@ def index():
 
 @app.get("/api/status")
 def status(request: Request, db: Session = Depends(get_db)):
+    from . import omni_output
     from .tutor.features import FEATURES, feature_enabled
     return {
         "voice_release": voice_rollout.release(getattr(request.state, 'account', None)),
@@ -176,6 +177,7 @@ def status(request: Request, db: Session = Depends(get_db)):
         "voice_model": config.VOICE_MODEL,
         "realtime": bool(config.REALTIME_MODEL and config.REALTIME_API_URL),
         "realtime_model": config.REALTIME_MODEL or None,
+        "unified_audio": omni_output.enabled(),
         "mock": llm.is_mock(),
         "tts": "server" if tts.enabled() else "browser",
         "auth": config.ACCOUNTS_ENABLED or auth.enabled(),
@@ -423,17 +425,20 @@ def send_message(
     user_msg = _add_user_message(db, conv, text, image)
     db.flush()
     f_corr = _pool.submit(correct.check, user_msg.text if check else None, context)
-
+    from . import omni_output
+    native_path = None
     try:
         from .tutor.coaching import begin_context
         coaching_ctx = begin_context(conv.id, user_msg)
-        reply = llm.complete(_chat_history(conv, tutor_context=coaching_ctx))
-    except llm.LLMError as e:
+        history = _chat_history(conv, tutor_context=coaching_ctx)
+        if omni_output.enabled(): reply,native_path = omni_output.collect(history)
+        else: reply = llm.complete(history)
+    except (llm.LLMError,omni_output.OutputError) as e:
         db.rollback()
         raise HTTPException(502, str(e))
 
     user_msg.correction = f_corr.result()
-    ai_msg = Message(conversation_id=conv.id, role="assistant", text=reply)
+    ai_msg = Message(conversation_id=conv.id, role="assistant", text=reply, audio_path=native_path)
     db.add(ai_msg)
     db.commit()
     _schedule_title(conv)
@@ -494,6 +499,18 @@ def send_message_stream(
     → done（已保存的回复）；出错时为 error。"""
     conv = _get_conv(db, conv_id)
     context = _last_ai_text(conv)
+    from . import omni_output
+    if omni_output.enabled():
+        if audio is not None and audio.filename:
+            raise HTTPException(400, '请先将录音转成文字，再确认发送')
+        user_msg = _add_user_message(db, conv, text, image, more=images)
+        db.commit()
+        from .tutor.coaching import begin_context
+        ctx = begin_context(conv.id, user_msg)
+        history = _chat_history(conv, voice_mode=True, listen_pos=pos,
+                               listen=_listen_state(listen,pos), tutor_context=ctx)
+        return StreamingResponse(omni_output.message_events(sys.modules[__name__],conv_id,user_msg.id,history,check),
+                                 media_type='text/event-stream',headers={'Cache-Control':'no-cache'})
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
     user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
     db.commit()
@@ -651,15 +668,19 @@ def today_welcome(db: Session = Depends(get_db)):
         return {"message": None}
     away = int((datetime.now() - talk[-1].created_at).total_seconds() // 60)
     lines = "\n".join(f"{'学生' if m.role == 'user' else 'Iris'}：{markers.strip(m.text)[:300]}" for m in talk[-12:])
+    from . import omni_output
+    native_path = None
     try:
-        text = llm.complete([{"role": "system", "content": WELCOME_SYSTEM},
-                             {"role": "user", "content": f"他离开了约 {away} 分钟。今天最近的对话：\n{lines}"}]).strip()
-    except llm.LLMError:
+        history = [{"role": "system", "content": WELCOME_SYSTEM},
+                   {"role": "user", "content": f"他离开了约 {away} 分钟。今天最近的对话：\n{lines}"}]
+        if omni_output.enabled(): text,native_path = omni_output.collect(history)
+        else: text = llm.complete(history).strip()
+    except (llm.LLMError,omni_output.OutputError):
         return {"message": None}
     text = markers.strip(text)
     if not text:
         return {"message": None}
-    msg = Message(conversation_id=conv.id, role="assistant", text=text, kind="welcome")
+    msg = Message(conversation_id=conv.id, role="assistant", text=text, kind="welcome",audio_path=native_path)
     db.add(msg)
     db.commit()
     return {"message": message_out(msg)}
@@ -975,6 +996,8 @@ if not llm.is_mock():
 @app.post("/api/conversations/{conv_id}/voice")
 def send_voice(conv_id: int, audio: UploadFile = File(...), db: Session = Depends(get_db)):
     """一轮语音对话：用户录音（16kHz WAV）→ 同时转写和生成回复 → 合成语音。"""
+    from . import omni_output
+    if omni_output.enabled():raise HTTPException(400,'请使用实时通话，或将录音转成文字后确认发送')
     conv = _get_conv(db, conv_id)
     audio_path = _save_wav(audio)
 
@@ -1072,6 +1095,9 @@ _tts_pool = ThreadPoolExecutor(max_workers=3)  # 逐句合成，和模型调用�
 def _spoken_reply(history: list[dict], out: queue.Queue, stop: threading.Event | None = None, deltas=None, on_sentence=None) -> bool:
     """生成回复并按句切开、逐句流式合成。往 out 里放 sentence / pcm / audio_fail / reply_done / tts_done / error。
     stop 被设置后不再生成、不再合成（比如发现用户其实没说话）。返回是否在服务器上合成语音（否则前端用设备自带的朗读）。"""
+    from . import omni_output
+    if omni_output.enabled() and deltas is None:
+        return omni_output.spoken_reply(sys.modules[__name__],history,out,stop)
     if maintenance_rollout.enabled():
         from .speech_pipeline import _spoken_reply as ordered_reply
         return ordered_reply(history, out, stop, deltas, on_sentence)
@@ -1153,6 +1179,8 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
     """一轮语音对话（流式）。三件事同时进行：转写原话、生成回复并按句切开、逐句流式合成语音。
     事件：transcript（原话）、sentence（回复的一句）、pcm（一小段语音，24kHz 单声道 16 位，base64）、
     audio_fail（这一句合成失败）、done（保存好的两条消息）；出错时为 error。"""
+    from . import omni_output
+    if omni_output.enabled():raise HTTPException(400,'请使用实时通话，或将录音转成文字后确认发送')
     conv = _get_conv(db, conv_id)
     image_paths = _save_images(images or [])  # 通话中挂上的截图（跟这句话一起问）
     audio_path = _save_wav(audio)
@@ -1284,6 +1312,19 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
             return _sse({"type": "done", "assistant": message_out(msg)})
 
     def text_events():
+        from . import omni_output
+        if omni_output.enabled():
+            parts=[];pcm=bytearray();complete=False
+            try:
+                for kind,value in omni_output.stream(history):
+                    if kind=='text':
+                        parts.append(value);yield _sse({'type':'delta','text':value})
+                    elif kind=='pcm':pcm.extend(value)
+                    elif kind=='complete':complete=True
+            except omni_output.OutputError:
+                yield _sse({'type':'error','detail':'Omni 回答未完整返回，请重试'})
+            if parts:yield save(''.join(parts),bytes(pcm) if complete else b'')
+            return
         parts = []
         try:
             for delta in llm.stream(history):
@@ -1435,6 +1476,8 @@ def dictate(audio: UploadFile = File(...)):
 
 @app.post("/api/tts")
 def text_to_speech(body: TTSIn):
+    from . import omni_output
+    if omni_output.enabled():return {'audio_url':None}
     """把一段文字合成语音（整段合成完才返回）。服务端不能合成时返回空，前端用设备朗读。"""
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text or not tts.enabled():
@@ -1450,6 +1493,8 @@ def text_to_speech(body: TTSIn):
 
 @app.post("/api/tts/stream")
 def text_to_speech_stream(body: TTSIn):
+    from . import omni_output
+    if omni_output.enabled():raise HTTPException(400,'请播放消息原声；旧消息不补生成声音')
     """「朗读」：边合成边返回声音，约半秒出声；合成完存起来，同样的文字再读直接播文件。
     事件：cached（已经合成过，给文件地址）或若干 pcm（一小段 24kHz 单声道 16 位，base64）→ done；出错时为 error。"""
     text = body.text.strip()[:MAX_TTS_CHARS]
