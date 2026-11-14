@@ -412,12 +412,14 @@ class Bridge:
 
     async def correction(self, turn, context):
         try:
+            revision = (turn.user or {}).get('revision', 0)
             fix = await asyncio.to_thread(correct.check, turn.transcript, context)
             if fix is None: return
             def save():
                 with SessionLocal() as db:
                     msg=db.get(Message, turn.user['id'])
-                    if msg is None or msg.deleted_at is not None: return None
+                    if (msg is None or msg.deleted_at is not None or msg.revision != revision
+                            or msg.text != turn.transcript): return None
                     msg.correction=fix; db.commit(); return self.api.message_out(msg)
             msg = await asyncio.to_thread(save)
             if msg:

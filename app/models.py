@@ -62,6 +62,7 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | material（附上了一份资料，text 为当时的标题）
     text: Mapped[str] = mapped_column(Text, default="")
     deleted_at: Mapped[datetime | None] = mapped_column(default=None)
+    revision: Mapped[int] = mapped_column(default=0, server_default='0')
     image_path: Mapped[str | None] = mapped_column(String(300))  # 相对 UPLOAD_DIR；一次发了几张截图时是第一张
     more_images: Mapped[list | None] = mapped_column(JSON)  # 同一条消息里的第 2、3 张截图（相对 UPLOAD_DIR）
     audio_path: Mapped[str | None] = mapped_column(String(300))  # 用户录音或 AI 语音，相对 UPLOAD_DIR
@@ -170,6 +171,7 @@ class Encounter(Base):
     """遭遇：一次具体发生。"""
 
     __tablename__ = "encounters"
+    source_records: Mapped[dict | None] = mapped_column(JSON)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     gap_id: Mapped[int] = mapped_column(ForeignKey("gaps.id"), index=True)
@@ -199,6 +201,7 @@ class ReviewAttempt(Base):
     """一次复习作答：自评，或打字/语音作答后由 AI 判卷。"""
 
     __tablename__ = "review_attempts"
+    source_message_id: Mapped[int | None] = mapped_column(index=True)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     gap_id: Mapped[int] = mapped_column(ForeignKey("gaps.id"), index=True)

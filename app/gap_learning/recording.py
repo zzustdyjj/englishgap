@@ -5,6 +5,22 @@ from .contracts import LearningResult
 from .evidence import validate_evidence
 from .scheduling import apply_result
 from .rollout import enabled
+import copy
+
+
+def add_encounter(gap, conv, batch, before, source_id, **fields):
+    """Keep the existing merged card, plus lossless per-source contributions."""
+    old = next((e for e in gap.encounters if e.id and e.conversation_id==conv.id
+                and e.record_batch_id!=batch.id), None)
+    records=copy.deepcopy(old.source_records or {}) if old else {}
+    if old is not None and not records:
+        records['legacy']={k:copy.deepcopy(getattr(old,k)) for k in extract._MERGE_FIELDS}
+    encounter, merged=extract._add_encounter(gap,conv,batch,before,**fields)
+    if old is not None:
+        before.setdefault(f'enc:{old.id}', {}).setdefault('source_records',copy.deepcopy(old.source_records))
+    records[str(source_id)]=copy.deepcopy(fields)
+    encounter.source_records=records
+    return encounter,merged
 
 
 def apply_items(db,conv,batch,items,candidates,image_map,audio_map):
@@ -49,7 +65,7 @@ def apply_items(db,conv,batch,items,candidates,image_map,audio_map):
             before.setdefault(str(gap.id),schedule.snapshot(gap))
         enc=item.get('encounter') or {}
         level={'independent':'独立说出','transfer':'新场景用对','hinted':'提示下复述'}.get(ev.outcome,'已解释')
-        _,merged=extract._add_encounter(gap,conv,batch,before,
+        _,merged=add_encounter(gap,conv,batch,before,src.id,
             strength='strong' if strong else 'weak',evidence_kind=ev.intent,
             scene=str(enc.get('scene') or ''),source_text=enc.get('source_text'),
             question=ev.quote,attempts=extract._clean_attempts(enc.get('attempts')),
@@ -81,7 +97,7 @@ def record_misheard(db,conv,msg,batch):
         {'recall_question':'听原声，理解这句话','answer':msg.text},'听力','不懂')
     before=dict(batch.before or {})
     if not new:before.setdefault(str(gap.id),schedule.snapshot(gap))
-    _,merged=extract._add_encounter(gap,conv,batch,before,strength='weak',evidence_kind='listening_request',
+    _,merged=add_encounter(gap,conv,batch,before,msg.id,strength='weak',evidence_kind='listening_request',
         scene='用户标记没听懂；尚未区分听音困难与播放条件',source_text=msg.text,
         question='没听懂',attempts=[],clarified='',level='已解释',image_path=None,audio_path=msg.audio_path)
     ev=ValidatedEvidence(source_id=msg.id,quote='用户点击没听懂',target=unit.key[:200],
@@ -117,6 +133,7 @@ def apply_reviews(db,conv,batch,reviews,gaps,pending,results):
         verdict={'independent':'pass','transfer':'pass','hinted':'partial','fail':'fail'}.get(ev.outcome)
         if verdict:
             db.add(ReviewAttempt(gap_id=gap.id,mode='chat',answer_text=ev.quote,
+                source_message_id=ev.source_id,
                 verdict=verdict,ai_verdict=verdict,feedback={'comment':str(raw.get('note') or '')[:300]},
                 before=before,record_batch_id=batch.id,conversation_id=conv.id))
         results.append(dict(gap_id=gap.id,unit=gap.unit.display,gap_type=gap.gap_type,

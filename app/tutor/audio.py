@@ -76,12 +76,13 @@ def bind_reply(db, reply_id, message_id):
         row.message_id = message_id
 
 
-def purge_message_audio(db,message_ids):
+def purge_message_audio(db,message_ids, *, preserve_gap_evidence=False):
     """Purge derived evidence with its source when trash retention expires, or a conversation is removed."""
     from .models import AudioAnalysis,WordAlignment,TranscriptConfirmation,LearningEvidence,TutorPlanRecord
     ids=set(message_ids);paths=set()
     from ..gap_learning.evidence import purge_sources
-    purge_sources(db,ids)
+    if not preserve_gap_evidence:
+        purge_sources(db,ids)
     from . import coaching
     if coaching.enabled():
         from .coaching_models import CoachingObservation

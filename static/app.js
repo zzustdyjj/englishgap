@@ -2018,15 +2018,57 @@ function bubbleMenu(who, raw, anchor, line, point) {
       { label: "这句没懂", run: () => ask(`刚才这句我没太懂：“${quote}”，能换个简单点的说法吗？`) },
       { label: "记下来", hint: "发送请求，让 Iris 提炼这句里的学习点", run: () => ask(`把这句里值得学的表达记下来：“${quote}”`) },
     ] : [
-      { label: "改一改再发", run: () => {
-        openComposer();
-        $("#hc-input").value = text;
-        autoGrow();
-      } },
+      { label: "重写这一轮", disabled: state.sending || !line.dataset.messageId,
+        hint: "原位替换问题和回答，后续对话保留", run: () => rewriteMessage(+line.dataset.messageId) },
     ])] : [];
   if (line.dataset.messageId) actions.push({ label: "移入垃圾箱", danger: true, disabled: state.sending,
     hint: state.sending ? "回复结束后可移入垃圾箱" : "只移入这一条，七天内可恢复", run: () => trashMessage(+line.dataset.messageId) });
   window.MessageActions.open(anchor, actions, {point});
+}
+
+async function rewriteMessage(id) {
+  if(state.sending)return toast('请等当前回答结束');
+  let original;
+  try { original=await api(`/api/messages/${id}/rewrite`); }
+  catch(err){return toast(err.message,4000);}
+  if(hf.on)hfStop();
+  stopPlayback();
+  const input=h('textarea',{class:'rewrite-input','aria-label':'修改后的问题',rows:5,maxlength:20000});
+  input.value=original.text;
+  const status=h('p',{class:'muted',role:'status'},'只替换这一轮；后续对话保留。原有图片保留，原录音不再沿用。');
+  const cancel=h('button',{type:'button',onclick:()=>closeSheet()},'取消');
+  const submit=h('button',{type:'button',class:'primary'},'替换并重新回答');
+  submit.onclick=async()=>{
+    const text=input.value.trim();if(!text)return input.focus();
+    if(state.sending)return;
+    submit.disabled=true;input.disabled=true;setSending(true);
+    status.textContent='正在重新回答，成功后原位替换…';
+    try {
+      const pair=await api(`/api/messages/${id}/rewrite`,jsonBody('POST',{text,expected_text:original.text,revision:original.revision||0}));
+      for(const message of [pair.user,pair.assistant]) {
+        for(const line of document.querySelectorAll(`[data-message-id="${message.id}"]`)) {
+          if(line.matches('.msg'))line.replaceWith(buildMessage(message));
+          else if(line.matches('.vs-line.you')) {
+            const thumbs=line.querySelector('.vs-thumbs');
+            line.replaceChildren(...[thumbs,h('span',{},...renderCorrected(message.text,message.correction))].filter(Boolean));
+            line.dataset.raw=message.text;
+          } else if(line.matches('.vs-line.ai')) {
+            const gaps=(message.markers||[]).filter(m=>m.kind==='gap');
+            line.closest('.vs-reply')?.querySelector('.gap-chips')?.replaceChildren(...gaps.map(gapChip));
+            if(line===$('#vs-ai'))state.turnGap=!!gaps.length;
+            captionAi(message.text,message.markers||[],{pending:false,target:line});
+          }
+        }
+      }
+      state.pending=true;
+      if(input.isConnected)closeSheet();
+      loadDrawerHistory();toast('已原位替换，旧纠错和学习证据已作废');
+    } catch(err) {
+      status.textContent=`${err.message}。原对话未被追加；修改内容已保留，可重试。`;
+    } finally {submit.disabled=false;input.disabled=false;setSending(false);}
+  };
+  showSheet(h('h3',{class:'sheet-title'},'重写这一轮'),input,status,h('div',{class:'rewrite-actions'},cancel,submit));
+  input.focus({preventScroll:true});
 }
 
 async function trashMessage(id) {
@@ -2116,6 +2158,44 @@ body:not(.on-chat)> .chat-latest{display:none}`;
 document.head.append(readingStyle);
 const captionReader=readingPosition($('#vs-captions'),'.vs-turn',true);
 const messageReader=readingPosition($('#messages'),'.msg',false);
+// Boundary feedback is visual only: it never changes the saved scroll position.
+function boundaryBounce(box, home, pageName=home?'home':'chat') {
+  const surface=home?box:document.scrollingElement;
+  let touch=null,offset=0,timer=0;
+  const enabled=()=>currentPage===pageName&&!box.classList.contains('hidden')&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const boundary=dy=>dy>0?surface.scrollTop<=1:surface.scrollTop+ (home?box.clientHeight:innerHeight)>=surface.scrollHeight-1;
+  const paint=value=>{offset=value;box.style.translate=`0 ${value}px`;};
+  const release=()=>{
+    touch=null;clearTimeout(timer);box.style.transition='translate 360ms cubic-bezier(.22,.75,.25,1)';paint(0);
+    timer=setTimeout(()=>{box.style.removeProperty('translate');box.style.removeProperty('transition');},370);
+  };
+  box.addEventListener('touchstart',e=>{
+    if(!enabled()||e.touches.length!==1||e.target.closest('button,a,input,textarea,audio'))return;
+    clearTimeout(timer);box.style.transition='none';
+    touch={x:e.touches[0].clientX,y:e.touches[0].clientY,last:e.touches[0].clientY};
+  },{passive:true});
+  box.addEventListener('touchmove',e=>{
+    if(!touch||!enabled()||e.touches.length!==1)return;
+    const p=e.touches[0],dy=p.clientY-touch.last;
+    if(Math.abs(p.clientY-touch.y)<8||Math.abs(p.clientX-touch.x)>Math.abs(p.clientY-touch.y))return;
+    if(boundary(dy)||offset){
+      if(e.cancelable)e.preventDefault();
+      paint(Math.max(-32,Math.min(32,offset+dy*.23)));
+    }
+    touch.last=p.clientY;
+  },{passive:false});
+  for(const type of ['touchend','touchcancel'])box.addEventListener(type,release,{passive:true});
+  box.addEventListener('wheel',e=>{
+    if(!enabled()||!boundary(-e.deltaY)||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
+    clearTimeout(timer);box.style.transition='translate 120ms ease-out';
+    paint(Math.sign(-e.deltaY)*Math.min(16,Math.abs(e.deltaY)*.12));timer=setTimeout(release,100);
+  },{passive:true});
+  window.addEventListener('blur',release);
+}
+readingStyle.textContent+=`.rewrite-input{box-sizing:border-box;width:100%;resize:vertical;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);font:inherit}.rewrite-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:14px}#vs-captions{overscroll-behavior-y:contain}`;
+boundaryBounce($('#vs-captions'),true);
+boundaryBounce($('#messages'),false);
+boundaryBounce($('#day-view'),false,'history');
 function streamToBottom() { captionReader.reset(); }
 // Android supplies --kb through native insets; use visualViewport only as a web fallback.
 function syncChatKeyboard() {

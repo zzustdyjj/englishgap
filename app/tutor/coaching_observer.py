@@ -46,6 +46,7 @@ def observe(user_id, reply_id, ctx=None, heard=None, control=False):
                    'control': control, 'shadowing': is_shadowed(db, user_id)}
         source_hashes = {user_id: coaching.digest(user.text), reply_id: coaching.digest(reply.text),
                          **{m.id: coaching.digest(m.text) for m in previous}}
+        revisions = {m.id:m.revision for m in [user, reply, *previous]}
     raw = analyze([{'role': 'system', 'content': OBSERVATION_RULES},
                    {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}])
     if control:
@@ -54,7 +55,8 @@ def observe(user_id, reply_id, ctx=None, heard=None, control=False):
         # Model latency must not revive deleted/edited sources or cross accounts.
         for mid, fingerprint in source_hashes.items():
             msg = db.get(Message, mid)
-            if not msg or msg.deleted_at or msg.kind=='incomplete' or coaching.digest(msg.text) != fingerprint:
+            if (not msg or msg.deleted_at or msg.kind=='incomplete' or msg.revision != revisions[mid]
+                    or coaching.digest(msg.text) != fingerprint):
                 return
         coaching.store(db, ctx, reply_id, raw, heard, source_hashes)
         db.commit()

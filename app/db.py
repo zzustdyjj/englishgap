@@ -27,6 +27,9 @@ class Base(DeclarativeBase):
 
 # 已有数据库升级时需要补上的列：(表, 列, 类型)
 _ADDED_COLUMNS = [
+    ("messages", "revision", "INTEGER NOT NULL DEFAULT 0"),
+    ("encounters", "source_records", "JSON"),
+    ("review_attempts", "source_message_id", "INTEGER"),
     ("messages", "deleted_at", "DATETIME"),
     ("messages", "audio_path", "VARCHAR(300)"),
     ("occurrences", "audio_path", "VARCHAR(300)"),
@@ -79,6 +82,7 @@ def init_db():
     from .tutor import models as tutor_models  # noqa: F401
     from .tutor import coaching_models  # noqa: F401
     from .gap_learning import models as gap_learning_models  # noqa: F401
+    from . import message_rewrite  # noqa: F401
     engine = get_engine()
 
     with engine.begin() as conn:

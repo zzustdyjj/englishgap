@@ -13,6 +13,7 @@ def _image_url(path: str | None) -> str | None:
 
 def message_out(m: Message) -> dict:
     return {
+        "revision": m.revision,
         "id": m.id,
         "role": m.role,
         # Iris 回复里的暗号（[复习:12] 等）去掉后给前端，另放在 markers 里
