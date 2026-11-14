@@ -22,11 +22,14 @@ with sync_playwright() as pw:
         page.mouse.up()
     page.evaluate("Iris.setMode('sleep'); Iris.show(true); Iris.recall([{text:'historicalword'}]);")
     page.wait_for_function("irisWords.includes('historicalword')")
+    page.evaluate("state.awake=true;Iris.setCallActive(true);Iris.setMode('sleep');irisWords=[];Iris.recall([{text:'stale recall'}]);")
+    page.wait_for_timeout(300)
+    assert page.evaluate('irisWords.length')==0, 'call guard must suppress words even before visual mode catches up'
     for mode in ['awake','listening','thinking','speaking']:
         page.evaluate("mode=>{state.awake=true;Iris.setMode(mode);irisWords=[];Iris.seed(['historicalword']);Iris.recall([{text:'old gap'}]);Iris.say('delayedword',0);}",mode)
         page.wait_for_timeout(250)
         assert page.evaluate('irisWords.length') == 0, mode
-    page.evaluate("state.awake=false;Iris.setMode('sleep');Iris.recall([{text:'historicalword'}]);")
+    page.evaluate("state.awake=false;Iris.setCallActive(false);Iris.setMode('sleep');Iris.recall([{text:'historicalword'}]);")
     page.wait_for_function("irisWords.includes('historicalword')")
     browser.close()
     print('PASS transparent background press; sleeping words preserved; active call words suppressed')

@@ -45,7 +45,8 @@ with sync_playwright() as p:
         window.sentAudio=opts.body.has('audio');window.sentImages=opts.body.getAll('images').length;
         const events=[{type:'user',message:{id:99003,role:'user',text:'What is this?'}},{type:'native_audio'},
           {type:'delta',text:'It is red.'},{type:'pcm',data:'AAAA',rate:24000},
-          {type:'done',message:{id:99004,role:'assistant',text:'It is red.',audio_url:'/uploads/new.wav'}}];
+          {type:'done',message:{id:99004,role:'assistant',text:'It is red.',audio_url:'/uploads/new.wav'}},
+          {type:'learning_note',message:{id:99004,revision:0,role:'assistant',text:'It is red.\\n\\n拓展：A red apple.',audio_url:'/uploads/new.wav',markers:[{kind:'gap',category:'单词',text:'red',candidate:true}]}}];
         return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\\n\\n').join(''),{status:200});
       };
       await homeSend();await Promise.resolve();
@@ -53,6 +54,7 @@ with sync_playwright() as p:
     assert page.evaluate('!sentAudio&&sentImages===1&&played.length===1')
     assert page.evaluate('!state.sending&&!hf.muted&&!hc.pausedHf')
     assert page.evaluate("document.querySelector('.vs-line.ai[data-message-id=\"99004\"]').dataset.audioUrl==='/uploads/new.wav'")
+    assert page.evaluate("document.querySelector('.vs-line.ai[data-message-id=\"99004\"]').closest('.vs-turn').querySelector('.gap-chip .gc-text')?.textContent==='red'"), 'HTTP note must update its own header as well as body'
     page.evaluate("""()=>{
       window.beforePlayed=played.length;
       window.fetch=async(url,opts)=>{

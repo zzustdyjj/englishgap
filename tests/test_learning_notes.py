@@ -12,6 +12,15 @@ def test_note_validation():
     assert notes.normalize({'type':'单词','point':'[播放:1]','extra':[]}) is None
 
 
+def test_extra_removes_repeated_example_but_preserves_new_explanation():
+    note={'type':'表达','point':'charge my phone','extra':[
+        "I'm charging my phone right now.（我正在给手机充电。）",
+        'My phone is charging.（手机正在充电。）',
+        "I'm charging my phone 强调人的动作；My phone is charging 描述手机状态。"]}
+    result=notes.remove_repeated_examples(note,"你可以说 I'm charging my phone right now。")
+    assert result['extra']==note['extra'][1:]
+
+
 def pair():
     with SessionLocal() as db:
         cid=new_conv()

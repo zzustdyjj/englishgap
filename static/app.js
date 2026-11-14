@@ -173,7 +173,7 @@ async function ensureConversation() {
 // 沉睡时漂在雾里的：最近三天整理的 GAP 摘要；点一下，Iris 醒来寒暄一句就问它
 async function loadRecall() {
   const items = await api("/api/home/recall").catch(() => null);
-  if (items) Iris.recall(items);
+  if (items && !state.awake && !hf.on) Iris.recall(items);
 }
 
 async function recallAsk(item) {
@@ -1291,6 +1291,7 @@ async function wakeIris() {
   const intent = ++voiceIntent;
   unlockAudio();
   state.awake = true;
+  Iris.setCallActive(true);
   try {
     await ensureConversation();
   } catch (err) {
@@ -1344,6 +1345,7 @@ function sleepIris() {
 
 // Iris 的样子和下面一行字：沉睡、醒着、在听、在想、在说、整理中
 function voiceVisual() {
+  Iris.setCallActive(state.awake || hf.on || hf.connecting);
   if (!voiceOpen()) return;
   const capturing = listeningOn() && hf.state === "capturing";
   let mode, text, voiceState="off";
@@ -4098,7 +4100,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         const m=ev.message;
         const line=homeTurn?.querySelector('.vs-line.ai');
         if(line?.isConnected && +line.dataset.messageId===m.id && +(line.dataset.messageRevision||0)===(m.revision||0)){
-          captionAi(m.text,m.markers,{pending:false,target:line});bindCaptionMessage(homeTurn,m);
+          finishCaptionTurn(homeTurn,m);
         }
         const old=document.querySelector(`#messages .msg[data-message-id="${m.id}"]`);
         if(old && +(old.dataset.messageRevision||0)===(m.revision||0))old.replaceWith(buildMessage(m,{spoken:!!m.audio_url}));
