@@ -138,6 +138,33 @@ with sync_playwright() as pw:
       const count=pauses;stopPlayback();player.play=play;player.pause=pause;return count;
     }""")
     assert pauses==0, '旧片段迟到的 play rejection 不得暂停新一轮'
+    page.route('**/api/messages/90009/trash',lambda route:route.fulfill(status=200,content_type='application/json',body='{}'))
+    page.evaluate("""() => {
+      state.convId=99998;liveConv=99998;state.awake=true;hf.on=true;hf.muted=false;
+      liveVoice.messageDeleted=id=>{window.deletedVoiceId=id;return true};
+      liveVoiceEvent({type:'speech_start',turn:'trash-draft',revision:1});
+      liveVoiceEvent({type:'speech_stop',turn:'trash-draft',revision:1});
+      liveVoiceEvent({type:'input_preview',turn:'trash-draft',revision:1,text:'I was going to'});
+      liveVoiceEvent({type:'input_saved',turn:'trash-draft',revision:1,text:'I was going to',
+        user:{id:90009,role:'user',text:'I was going to',kind:'incomplete',markers:[]}});
+      liveTurns.get('trash-draft').homeTurn.scrollIntoView({block:'center'});
+    }""")
+    assert page.evaluate("liveTurns.get('trash-draft').userEl.dataset.messageId==='90009'"), '保存草稿后文字页也要绑定消息编号'
+    page.wait_for_timeout(300)
+    page.locator('#vs-captions [data-message-id="90009"]').click()
+    page.get_by_role('button',name='更多',exact=True).click()
+    delete=page.get_by_role('button',name='移入垃圾箱',exact=True)
+    assert delete.is_enabled(), '等待/处理中也应允许删除已保存语音'
+    delete.click()
+    page.wait_for_function("window.deletedVoiceId===90009")
+    page.evaluate("""() => {
+      liveVoiceEvent({type:'transcript',turn:'trash-draft',revision:1,text:'late transcript',
+        user:{id:90009,role:'user',text:'late transcript',markers:[]}});
+      liveVoiceEvent({type:'sentence',turn:'trash-draft',revision:1,text:'late reply'});
+    }""")
+    assert page.locator('[data-message-id="90009"]').count()==0, '迟到转写不能复活已删除语音'
+    assert page.evaluate("liveTurns.get('trash-draft').deleted && !state.sending"), '删除后必须释放等待状态'
+    print('PASS saved voice draft trash, busy-state deletion and late-event suppression')
     assert not errors,errors
     print('PASS playback callback ownership and PCM/file exclusion')
     browser.close()

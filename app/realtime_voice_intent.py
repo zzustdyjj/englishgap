@@ -202,7 +202,14 @@ class IntentBridge(Bridge):
                 # Cancellation cannot stop a thread; retain the lock until it ends.
                 await worker
                 raise
-            if self.valid(turn):turn.user=user;turn.user_ready.set()
+            if self.valid(turn):
+                if user is None:
+                    await self.settle(turn,abandon_input=True)
+                    return
+                turn.user=user;turn.user_ready.set()
+                # Persistence is independent of admission to answer. Waiting drafts
+                # need an identity for trash just like completed messages.
+                await self.send('input_saved',turn,text=text,user=user)
 
     async def fail_input(self,turn,detail):
         turn.input_incomplete=True
@@ -309,6 +316,23 @@ class IntentBridge(Bridge):
         return not turn.cancelled
 
     async def handle_browser_control(self,control):
+        if control.get('type')=='message_deleted':
+            message_id=control.get('message_id')
+            if type(message_id) is not int:return True
+            with SessionLocal() as db:
+                msg=db.get(Message,message_id)
+                deleted=bool(msg and msg.conversation_id==self.conv_id and msg.deleted_at is not None)
+            if not deleted:return True
+            for turn in self.turns.values():
+                if turn.intent.message_id!=message_id:continue
+                turn.cancelled=True;turn.stop.set();turn.text.put(None)
+                if self.tutor and self.tutor.turn is turn:self.tutor.interrupt()
+                if not turn.done:await self.settle(turn,abandon_input=True)
+                if self.clarification_source and self.clarification_source.get('id')==message_id:
+                    self.clarification_source=None
+                if turn.response_id and not turn.response_done:
+                    await asyncio.wait_for(self.cloud.send(json.dumps({'type':'response.cancel'})),5)
+            return True
         if control.get('type')=='pause':
             self.paused=True
             turn=self.current

@@ -2004,6 +2004,7 @@ function showMessageTools(bubble){
   closeMessageTools();
   const bar=h('div',{class:'message-tools',role:'toolbar','aria-label':'消息操作'});
   messageTools=bar;
+  bar.messageLine=line;
   const button=(icon,label,run)=>{
     const btn=h('button',{type:'button',onclick:run});toolIcon(btn,icon,label);bar.append(btn);return btn;
   };
@@ -2027,7 +2028,7 @@ function showMessageTools(bubble){
     btn.disabled=!id||state.sending;
   }
   const more=button('more','更多',()=>window.MessageActions.open(more,[{
-    label:'移入垃圾箱',danger:true,disabled:state.sending||!id,
+    label:'移入垃圾箱',danger:true,disabled:!id,
     run:()=>{closeMessageTools();trashMessage(id);}
   }]));
   document.body.append(bar);
@@ -2128,6 +2129,14 @@ async function rewriteMessage(id, target=null) {
 async function trashMessage(id) {
   try {
     await api(`/api/messages/${id}/trash`, { method: "POST" });
+    liveVoice.messageDeleted(id);
+    for(const item of liveTurns.values()){
+      if(item.user?.id!==id)continue;
+      item.deleted=true;
+      if(!item.done){item.aiEl.remove();const ai=item.homeTurn?.querySelector('.vs-line.ai');if(ai)captionAi('',[],{pending:false,target:ai});}
+      item.done=true;
+      if(item.turn===speech.turn){stopPlayback();liveBusyTurn=null;setVoiceBusy(false);hfListen();}
+    }
     if(messagePlayback?.id===id){messagePlayback=null;stopReading();stopPlayback();++speech.turn;}
     for (const line of document.querySelectorAll(`[data-message-id="${id}"]`)) {
       const turn = line.closest('.vs-turn');
@@ -2569,7 +2578,7 @@ function liveVoiceEvent(ev) {
     if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
     liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');scrollToBottom();return;
   }
-  const item=liveTurns.get(ev.turn);if(!item)return;
+  const item=liveTurns.get(ev.turn);if(!item||item.deleted)return;
   const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
   if(ev.type==='intent_admit'){
     liveVoice.intentAcknowledge({turn:ev.turn,revision:ev.revision,
@@ -2597,14 +2606,14 @@ function liveVoiceEvent(ev) {
     return;
   }
   if(ev.type==='input_preview'){
-    if(!item.user&&ev.text){
+    if((!item.user||item.draft)&&ev.text){
       item.heard.textContent=ev.text;
       const line=item.homeTurn?.querySelector('.vs-line.you');
       if(line){line.replaceChildren(h('span',{},ev.text));line.dataset.raw=ev.text;}
     }
     return;
   }
-  if(item.done&&!['transcript','correction'].includes(ev.type)&&!(ev.type==='cancelled'&&ev.input_pending===false)&&!(ev.type==='discard'&&!item.user))return;
+  if(item.done&&!['input_saved','transcript','correction'].includes(ev.type)&&!(ev.type==='cancelled'&&ev.input_pending===false)&&!(ev.type==='discard'&&!item.user))return;
   if(ev.type==='continuation_wait'){
     if(current()){hfSetState('continuing');setVoiceBusy(false);item.aiEl.replaceChildren(h('span',{class:'muted'},'还在听，你可以接着说'));}
   } else if(ev.type==='responding'){
@@ -2612,8 +2621,10 @@ function liveVoiceEvent(ev) {
   } else if(ev.type==='speech_stop'){
     item.heard.textContent='正在识别…';item.aiEl.replaceChildren(h('span',{class:'muted'},'正在处理…'));
     if(current()){liveBusyTurn=ev.turn;hfSetState('waiting');setVoiceBusy(true);pcm.streaming=state.status.tts==='server';}
-  } else if(ev.type==='transcript'||ev.type==='correction'){
+  } else if(ev.type==='input_saved'||ev.type==='transcript'||ev.type==='correction'){
     item.user=ev.user||item.user;
+    item.draft=ev.type==='input_saved';
+    if(item.user){item.userEl.dataset.messageId=item.user.id;item.userEl.dataset.role='user';item.userEl.dataset.raw=ev.text;}
     if(item.done&&item.user){
       const next=buildMessage(item.user);
       if(item.userEl.isConnected)item.userEl.replaceWith(next);
@@ -2636,6 +2647,7 @@ function liveVoiceEvent(ev) {
     const line=item.homeTurn?.querySelector('.vs-line.you');
     if(line){line.replaceChildren(h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction)));line.dataset.raw=ev.text;}
     if(item.user)bindCaptionMessage(item.homeTurn,item.user);
+    if(messageTools?.messageLine===line||messageTools?.messageLine===item.userEl)showMessageTools(messageTools.messageLine);
     if(current()&&ev.type==='transcript')Iris.say(ev.text);
   } else if(ev.type==='done'){
     if(liveBusyTurn===ev.turn){liveBusyTurn=null;setVoiceBusy(false);}

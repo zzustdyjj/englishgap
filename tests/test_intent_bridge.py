@@ -49,6 +49,31 @@ async def cleanup(b):
     await asyncio.gather(*b.jobs,return_exceptions=True)
 
 
+def test_saved_waiting_input_has_id_and_deleted_turn_cannot_resume_or_reply():
+    async def run():
+        b=bridge(Judge('wait'))
+        await fragment(b,'delete-a','I was going to')
+        turn=b.current
+        saved=[e for e in b.browser.events if e['type']=='input_saved']
+        assert saved and saved[-1]['user']['id']==turn.user['id']
+        # A client cannot cancel an undeleted source by claiming deletion.
+        assert await b.handle_browser_control({'type':'message_deleted','message_id':turn.user['id']})
+        assert not turn.cancelled
+        from app import trash
+        with SessionLocal() as db:trash.move(db,turn.user['id'])
+        assert await b.handle_browser_control({'type':'message_deleted','message_id':turn.user['id']})
+        assert turn.cancelled and turn.done
+        assert not b.commit_input(turn)
+        await b.save_input(turn,'must not resurrect')
+        with SessionLocal() as db:
+            assert db.get(Message,turn.user['id']).deleted_at is not None
+        await fragment(b,'delete-b','A new question')
+        assert b.current.id!=turn.id
+        assert b.current.utterance.text=='A new question'
+        await cleanup(b)
+    asyncio.run(run())
+
+
 def test_wait_keeps_one_incomplete_draft_then_continuation_commits_one_message(monkeypatch):
     async def run():
         j=Judge();b=bridge(j)

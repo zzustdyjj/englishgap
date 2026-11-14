@@ -62,6 +62,7 @@
       playback(value){send(JSON.stringify({type:'playback',...value}))},
       acknowledge(value){send(JSON.stringify({type:'tutor_ack',...value}))},
       intentAcknowledge(value){return send(JSON.stringify({type:'intent_ack',...value}))},
+      messageDeleted(id){return send(JSON.stringify({type:'message_deleted',message_id:id}))},
       metric(value){send(JSON.stringify({type:'playback_event',...value}))},
       playbackState(value){return send(JSON.stringify({type:'playback_state',...value}))},
       frame(buffer){
