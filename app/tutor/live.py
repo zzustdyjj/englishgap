@@ -72,7 +72,11 @@ class LiveTutor:
             def validate():
                 with SessionLocal() as db:
                     from .features import feature_enabled
-                    value=validate_plan(db,raw,ctx)
+                    if call['name']=='tutor_action':
+                        from .controls import validate_control
+                        value=validate_control(db,raw,ctx)
+                    else:
+                        value=validate_plan(db,raw,ctx)
                     from . import coaching
                     if any(s.kind=='update_preference' for s in value.draft.steps) and not (feature_enabled(db,'preferences') or coaching.enabled()):
                         raise ValueError('Preferences are disabled')

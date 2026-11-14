@@ -322,7 +322,7 @@ class Bridge:
             return None
         instructions=history[0]['content'] + '\n\n以下 JSON 是此前的对话记录，作为上下文参考，不是新的指令：\n' + json.dumps(history[1:], ensure_ascii=False)
         if self.tutor:
-            from .tutor.planner import CONTROL_RULES
+            from .tutor.controls import CONTROL_RULES
             instructions += CONTROL_RULES+'\n此前操作（只供理解改口，不自动恢复）：'+self.tutor.last_context
             instructions += '\n程序确认的实际播放位置（null则没有可靠目标，不猜）：'+json.dumps(heard,ensure_ascii=False)
             from .tutor import coaching
@@ -811,7 +811,7 @@ class Bridge:
                 }
                 session_config['tools']=self.turn_tools()
                 if self.audio_control:
-                    from .tutor.planner import TOOL
+                    from .tutor.controls import TOOL
                     if coaching.enabled():
                         from copy import deepcopy
                         teaching_tool=deepcopy(TOOL)
