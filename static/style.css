@@ -583,6 +583,7 @@ body.saturn-open #saturn-layer { pointer-events: auto; }
 .gap-chip .gc-text { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gap-chip .gc-saved { margin-left: auto; font-size: 11px; color: var(--iris-muted); flex: none; }
 .gap-chip:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; border-radius: 4px; }
+.gap-chip:active { background: transparent; }
 .msg .gap-chip { color: var(--text); }
 .msg .gap-chip .gc-saved { color: var(--muted); }
 /* 回答最后的拓展：默认折叠 */
