@@ -12,7 +12,7 @@ from app.tutor.jev_choice import ChoiceOutcome
 
 class Judge:
     def __init__(self,action='wait'):self.action=action;self.calls=[];self.release=None
-    async def judge(self,ctx,parts,hold):
+    async def judge(self,ctx,parts,hold,**kwargs):
         self.calls.append(list(parts))
         if self.release:await self.release.wait()
         return ChoiceOutcome(self.action,'ok',1)
@@ -69,6 +69,55 @@ def test_wait_keeps_one_incomplete_draft_then_continuation_commits_one_message(m
             rows=db.query(Message).filter_by(conversation_id=b.conv_id).all()
             assert len(rows)==1 and rows[0].kind is None
             assert rows[0].text=='Many people were enjoying the fresh air.'
+        await cleanup(b)
+    asyncio.run(run())
+
+
+def test_wait_recheck_answers_once_and_preserves_partial_input(monkeypatch):
+    from app import realtime_voice_intent as module
+    monkeypatch.setattr(module,'WAIT_RECHECK_SECONDS',.05)
+    async def run():
+        b=bridge(Judge('wait'))
+        await fragment(b,'a','I was going to')
+        turn=b.current
+        await turn.intent_recheck
+        assert len(b.judge.calls)==2 and b.requests==[turn]
+        assert turn.input_incomplete
+        assert '简短' in b.instructions and '不要纠错' in b.instructions
+        assert b.commit_input(turn)
+        with SessionLocal() as db:
+            assert db.get(Message,turn.user['id']).kind=='incomplete'
+        await cleanup(b)
+    asyncio.run(run())
+
+
+def test_wait_recheck_reply_does_not_mark_complete_request_incomplete(monkeypatch):
+    from app import realtime_voice_intent as module
+    monkeypatch.setattr(module,'WAIT_RECHECK_SECONDS',.08)
+    async def run():
+        j=Judge('wait');b=bridge(j)
+        await fragment(b,'a','昨天只睡了很少的小时，用英语怎么表达？')
+        j.action='reply';turn=b.current
+        await turn.intent_recheck
+        assert b.requests==[turn] and not turn.input_incomplete
+        await cleanup(b)
+    asyncio.run(run())
+
+
+def test_resume_invalidates_old_recheck_and_explicit_wait_has_no_timer(monkeypatch):
+    from app import realtime_voice_intent as module
+    monkeypatch.setattr(module,'WAIT_RECHECK_SECONDS',.06)
+    async def run():
+        b=bridge(Judge('wait'))
+        await fragment(b,'a','I was going to')
+        old=b.current
+        await b.handle_input_event({'type':'input_audio_buffer.speech_started','item_id':'b'})
+        await old.intent_recheck
+        assert not b.requests and len(b.judge.calls)==1
+        await cleanup(b)
+        b=bridge(Judge('wait'))
+        await fragment(b,'a','先别说，让我想一下')
+        assert not getattr(b.current,'intent_recheck',None)
         await cleanup(b)
     asyncio.run(run())
 
