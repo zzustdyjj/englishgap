@@ -3,6 +3,7 @@ import hashlib
 import os
 import sqlite3
 import time
+import logging
 from contextlib import closing
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -38,7 +39,9 @@ async def app(scope, receive, send):
         channel = channel_for(user[1] if user else None)
         status = 204
         headers = [(b"x-channel-upstream", f"127.0.0.1:{PORTS[channel]}".encode())]
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        logging.getLogger(__name__).error('channel_auth_db_error type=%s code=%s',
+            type(error).__name__, getattr(error, 'sqlite_errorname', 'unknown'))
         status, headers = 503, []
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": b""})

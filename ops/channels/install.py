@@ -85,6 +85,7 @@ ExecStart={SOURCE}/venv/bin/python -m uvicorn router:app --app-dir {INFRA} --hos
 Restart=always
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths={BASE}/data
 ProtectHome=true
 PrivateTmp=true
 [Install]
