@@ -330,7 +330,7 @@ class IntentBridge(Bridge):
                 if not turn.done:await self.settle(turn,abandon_input=True)
                 if self.clarification_source and self.clarification_source.get('id')==message_id:
                     self.clarification_source=None
-                if turn.response_id and not turn.response_done:
+                if self.response_owner is turn and turn.response_id and not turn.response_done:
                     await asyncio.wait_for(self.cloud.send(json.dumps({'type':'response.cancel'})),5)
             return True
         if control.get('type')=='pause':

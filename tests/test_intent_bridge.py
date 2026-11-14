@@ -61,7 +61,12 @@ def test_saved_waiting_input_has_id_and_deleted_turn_cannot_resume_or_reply():
         assert not turn.cancelled
         from app import trash
         with SessionLocal() as db:trash.move(db,turn.user['id'])
+        # A stale source must not cancel a provider response owned by another turn.
+        turn.response_id='old-response'
+        b.response_owner=SimpleNamespace(cancelled=False)
+        sent_before=len(b.cloud.sent)
         assert await b.handle_browser_control({'type':'message_deleted','message_id':turn.user['id']})
+        assert len(b.cloud.sent)==sent_before
         assert turn.cancelled and turn.done
         assert not b.commit_input(turn)
         await b.save_input(turn,'must not resurrect')
