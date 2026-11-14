@@ -1638,6 +1638,7 @@ window.irisBack = () => {
   if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) {
     document.activeElement.blur(); return true;
   }
+  if (activeRewrite) { if(!state.sending)activeRewrite.cancel();return true; }
   if (document.body.classList.contains("composing")) { closeComposer(); return true; }
   if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
   if (pageBack()) return true;
@@ -1974,7 +1975,7 @@ function bindCaptionMessage(turn, message) {
 const press = { timer: 0, id: null };
 document.addEventListener("pointerdown", (e) => {
   const bubble = e.target.closest("#vs-captions .vs-line.you, #vs-captions .vs-reply, #messages .msg, #day-view .msg");
-  if (!bubble || !e.isPrimary || e.button !== 0 || e.target.closest("button, a, audio")) return;
+  if (!bubble || !e.isPrimary || e.button !== 0 || e.target.closest("button, a, audio, textarea, .editing-message")) return;
   const line = bubble.matches(".vs-reply") ? bubble.querySelector(".vs-line.ai") : bubble;
   if (!line || (!line.dataset.raw && !line.dataset.messageId)) return;
   clearTimeout(press.timer);
@@ -1998,7 +1999,7 @@ const endPress = (e) => {
 for (const t of ["pointermove", "pointerup", "pointercancel"]) addEventListener(t, endPress);
 document.addEventListener('scroll', () => { clearTimeout(press.timer); press.id=null; }, true);
 addEventListener('blur', () => { clearTimeout(press.timer); press.id=null; });
-document.addEventListener("contextmenu", (e) => { if (e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest('textarea,input') && e.target.closest(".vs-line, .vs-reply, .msg")) e.preventDefault(); });
 document.addEventListener("selectstart", (e) => {
   const target = e.target instanceof Element ? e.target : e.target.parentElement;
   if (target?.closest('input, textarea, [contenteditable="true"]')) return;
@@ -2019,32 +2020,41 @@ function bubbleMenu(who, raw, anchor, line, point) {
       { label: "记下来", hint: "发送请求，让 Iris 提炼这句里的学习点", run: () => ask(`把这句里值得学的表达记下来：“${quote}”`) },
     ] : [
       { label: "重写这一轮", disabled: state.sending || !line.dataset.messageId,
-        hint: "原位替换问题和回答，后续对话保留", run: () => rewriteMessage(+line.dataset.messageId) },
+        hint: "原位替换问题和回答，后续对话保留", run: () => rewriteMessage(+line.dataset.messageId, line) },
     ])] : [];
   if (line.dataset.messageId) actions.push({ label: "移入垃圾箱", danger: true, disabled: state.sending,
     hint: state.sending ? "回复结束后可移入垃圾箱" : "只移入这一条，七天内可恢复", run: () => trashMessage(+line.dataset.messageId) });
   window.MessageActions.open(anchor, actions, {point});
 }
 
-async function rewriteMessage(id) {
+let activeRewrite=null, rewriteOpenSequence=0;
+async function rewriteMessage(id, target=null) {
   if(state.sending)return toast('请等当前回答结束');
+  const sequence=++rewriteOpenSequence;
   let original;
   try { original=await api(`/api/messages/${id}/rewrite`); }
   catch(err){return toast(err.message,4000);}
+  if(sequence!==rewriteOpenSequence||state.sending)return;
+  target=target?.isConnected?target:[...document.querySelectorAll(`[data-message-id="${id}"]`)].find(el=>el.getClientRects().length);
+  if(!target)return;
+  activeRewrite?.cancel();
   if(hf.on)hfStop();
   stopPlayback();
-  const input=h('textarea',{class:'rewrite-input','aria-label':'修改后的问题',rows:5,maxlength:20000});
+  const saved=[...target.childNodes];
+  const restore=()=>{target.replaceChildren(...saved);target.classList.remove('editing-message');if(activeRewrite?.target===target)activeRewrite=null;};
+  const input=h('textarea',{class:'rewrite-input','aria-label':'修改后的问题',rows:1,maxlength:20000});
   input.value=original.text;
-  const status=h('p',{class:'muted',role:'status'},'只替换这一轮；后续对话保留。原有图片保留，原录音不再沿用。');
-  const cancel=h('button',{type:'button',onclick:()=>closeSheet()},'取消');
-  const submit=h('button',{type:'button',class:'primary'},'替换并重新回答');
+  const status=h('p',{class:'rewrite-error hidden',role:'status'});
+  const cancel=h('button',{type:'button',onclick:restore},'取消');
+  const submit=h('button',{type:'button',class:'rewrite-send'},'发送');
   submit.onclick=async()=>{
     const text=input.value.trim();if(!text)return input.focus();
     if(state.sending)return;
-    submit.disabled=true;input.disabled=true;setSending(true);
-    status.textContent='正在重新回答，成功后原位替换…';
+    submit.disabled=true;cancel.disabled=true;input.disabled=true;setSending(true);
+    submit.textContent='发送中…';status.classList.add('hidden');
     try {
       const pair=await api(`/api/messages/${id}/rewrite`,jsonBody('POST',{text,expected_text:original.text,revision:original.revision||0}));
+      restore();
       for(const message of [pair.user,pair.assistant]) {
         for(const line of document.querySelectorAll(`[data-message-id="${message.id}"]`)) {
           if(line.matches('.msg'))line.replaceWith(buildMessage(message));
@@ -2061,14 +2071,20 @@ async function rewriteMessage(id) {
         }
       }
       state.pending=true;
-      if(input.isConnected)closeSheet();
       loadDrawerHistory();toast('已原位替换，旧纠错和学习证据已作废');
     } catch(err) {
-      status.textContent=`${err.message}。原对话未被追加；修改内容已保留，可重试。`;
-    } finally {submit.disabled=false;input.disabled=false;setSending(false);}
+      status.textContent=err.message;status.classList.remove('hidden');
+    } finally {submit.disabled=false;cancel.disabled=false;input.disabled=false;submit.textContent='发送';setSending(false);}
   };
-  showSheet(h('h3',{class:'sheet-title'},'重写这一轮'),input,status,h('div',{class:'rewrite-actions'},cancel,submit));
+  activeRewrite={target,cancel:restore};
+  target.classList.add('editing-message');
+  target.replaceChildren(input,status,h('div',{class:'rewrite-actions'},cancel,submit));
+  const grow=()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,Math.max(120,innerHeight*.4))+'px';};
+  input.addEventListener('input',grow);
+  input.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&!state.sending){e.preventDefault();restore();}});
+  grow();
   input.focus({preventScroll:true});
+  input.setSelectionRange(input.value.length,input.value.length);
 }
 
 async function trashMessage(id) {
@@ -2192,7 +2208,11 @@ function boundaryBounce(box, home, pageName=home?'home':'chat') {
   },{passive:true});
   window.addEventListener('blur',release);
 }
-readingStyle.textContent+=`.rewrite-input{box-sizing:border-box;width:100%;resize:vertical;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--text);font:inherit}.rewrite-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:14px}#vs-captions{overscroll-behavior-y:contain}`;
+readingStyle.textContent+=`.vs-line.you.editing-message,.msg.user.editing-message{box-sizing:border-box;width:100%;max-width:100%;text-align:left;border-radius:20px;white-space:normal;padding:14px 16px}
+#vs-captions:has(.editing-message){mask-image:none;-webkit-mask-image:none}
+#vs-captions .vs-line.editing-message textarea,#messages .msg.editing-message textarea,#day-view .msg.editing-message textarea{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;touch-action:auto}
+.editing-message .rewrite-input{display:block;box-sizing:border-box;width:100%;min-height:2.8em;resize:none;padding:0;border:0;outline:0;border-radius:0;box-shadow:none;background:transparent;color:inherit;font:inherit;line-height:1.5;user-select:text;-webkit-user-select:text;touch-action:auto}
+.rewrite-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.rewrite-actions button{border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:13px;padding:7px 13px;background:transparent;color:inherit;font:inherit;cursor:pointer}.rewrite-actions .rewrite-send{background:var(--text);color:var(--bg);border-color:transparent}.rewrite-actions button:disabled{opacity:.55}.rewrite-error{font-size:13px;margin:8px 0 0;color:inherit}#vs-captions{overscroll-behavior-y:contain}`;
 boundaryBounce($('#vs-captions'),true);
 boundaryBounce($('#messages'),false);
 boundaryBounce($('#day-view'),false,'history');

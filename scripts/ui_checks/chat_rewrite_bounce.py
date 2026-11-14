@@ -17,9 +17,16 @@ with sync_playwright() as pw:
     page.goto(BASE);page.wait_for_function("typeof captionReader!=='undefined' && currentPage==='home'")
     page.evaluate("async id=>{state.convId=id;state.awake=true;renderStream((await api('/api/conversations/'+id)).messages)}",cid)
     page.evaluate('(id)=>rewriteMessage(id)',uid)
+    assert page.locator(f'#vs-captions [data-message-id="{uid}"] textarea').is_visible()
+    assert not page.locator('.sheet-panel').is_visible()
+    assert page.get_by_label('修改后的问题').evaluate('el=>getComputedStyle(el).userSelect')=='text'
+    assert page.locator('#vs-captions').evaluate('el=>getComputedStyle(el).maskImage')=='none'
     page.get_by_label('修改后的问题').fill('修改后的问题')
     page.screenshot(path=str(OUT/'rewrite-editor.png'))
-    page.get_by_role('button',name='替换并重新回答',exact=True).click()
+    page.evaluate("document.documentElement.dataset.theme='light'")
+    page.screenshot(path=str(OUT/'rewrite-editor-light.png'))
+    page.evaluate("document.documentElement.dataset.theme='dark'")
+    page.get_by_role('button',name='发送',exact=True).click()
     page.wait_for_function("!state.sending")
     assert page.locator(f'#vs-captions [data-message-id="{uid}"]').inner_text()=='修改后的问题'
     messages=page.request.get(f'{BASE}/api/conversations/{cid}').json()['messages']
@@ -28,11 +35,13 @@ with sync_playwright() as pw:
     page.evaluate('(id)=>rewriteMessage(id)',uid)
     page.get_by_label('修改后的问题').fill('保留失败修改稿')
     page.route(f'**/api/messages/{uid}/rewrite',lambda route:route.fulfill(status=502,json={'detail':'模拟模型失败'}) if route.request.method=='POST' else route.continue_())
-    page.get_by_role('button',name='替换并重新回答',exact=True).click()
+    page.get_by_role('button',name='发送',exact=True).click()
     page.wait_for_function("!state.sending")
     assert page.get_by_label('修改后的问题').input_value()=='保留失败修改稿'
     assert len(page.request.get(f'{BASE}/api/conversations/{cid}').json()['messages'])==4
     page.get_by_role('button',name='取消',exact=True).click();page.wait_for_timeout(400)
+    assert page.locator(f'#vs-captions [data-message-id="{uid}"]').inner_text()=='修改后的问题'
+    assert not page.locator('.editing-message').count()
     print('PASS original IDs/position, later turn retained, failure keeps draft without appending')
     page.evaluate("""()=>{renderStream(Array.from({length:40},(_,i)=>({id:90000+i,role:i%2?'assistant':'user',text:'测试滚动边界的足够长的文字。'.repeat(8)})));} """)
     page.wait_for_timeout(200)
