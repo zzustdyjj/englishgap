@@ -25,3 +25,4 @@
 - 最新发布为 `/opt/englishgap/releases/20261114-rewrite-bounce/code`（`1ae6333`）：三个开发账户原位重写与边界回弹，保留 Kev 环境。说明及回退见 `docs/重写与边界回弹_2026-11-14.md`。早期缺少精确来源的合并学习记录会安全拒绝重写，不得绕过保护强删。
 - 随后界面改成原气泡内编辑，最新运行目录为 `/opt/englishgap/releases/20261114-inline-rewrite/code`（`7834afa`）；上述账户灰度、数据保护及 Kev 配置不变。
 - 最新界面发布 `/opt/englishgap/releases/20261114-tap-tools/code`（`48e67a3`）：开发账户轻点消息显示图标，长按恢复系统选字。详见 `docs/消息轻点操作_2026-11-14.md`；冻结前端未改。
+- 最新后端修复发布 `/opt/englishgap/releases/20261114-voice-marker-fix/code`（`e38a6ff`）：解决意图语音 marker 的 kind 参数冲突，明确回答失败提示并补充脱敏代码位置日志。仍仅三个开发账户；详情见 `docs/语音回答动作冲突修复_2026-11-14.md`。
