@@ -365,6 +365,7 @@ body.on-home #main { display: none; }
 .iris-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .iris-hit { position: absolute; border-radius: 50%; border: 0; background: transparent; cursor: pointer; padding: 0; z-index: 2; }
 .iris-hit:focus-visible { outline: 2px solid var(--iris-muted); outline-offset: 6px; }
+.iris-hit:active { background: transparent; }
 /* 首页的对话流：铺在雾上面（雾只当背景），最近的在最下面，越往上越淡；可以往上滑。
    空白处点击穿到雾上（漂着的旧 GAP 点了能复习），只有文字本身接手势 */
 #vs-captions { position: absolute; left: 16px; right: 16px; top: calc(var(--sat) + 64px); bottom: calc(var(--bar-bottom) + var(--bar-h, 58px) + 12px);

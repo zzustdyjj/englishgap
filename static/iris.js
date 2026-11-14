@@ -302,6 +302,8 @@ void main(){
   }
 
   function drawWords() {
+    // 通话只显示消息和字幕；历史摘要、旧词与迟到的词动画不得盖在收音背景上。
+    if (S.mode !== "sleep") return false;
     const fs = Math.max(13, R * 0.13);
     const away = Math.max(0, 1 - Math.abs(S.pan) / (W * 0.12)); // 划走到一半时，雾里的字已经淡没了，只剩雾
     if (away <= 0.01) return false;

@@ -1,0 +1,34 @@
+"""Local mock: background press and decorative words during calls; no microphone."""
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(channel='msedge')
+    page = browser.new_page(viewport={'width': 400, 'height': 860})
+    page.add_init_script("""window.irisWords=[];
+      const original=CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+        if(this.canvas.classList.contains('iris-overlay')) window.irisWords.push(text);
+        return original.call(this,text,...args);
+      };""")
+    page.goto('http://127.0.0.1:8796')
+    page.wait_for_function("typeof Iris !== 'undefined' && currentPage==='home'")
+    for theme in ['dark', 'light']:
+        page.evaluate("theme=>document.documentElement.dataset.theme=theme", theme)
+        box=page.locator('.iris-hit').bounding_box()
+        page.mouse.move(box['x']+box['width']/2, box['y']+box['height']/2)
+        page.mouse.down()
+        assert page.locator('.iris-hit').evaluate("el=>getComputedStyle(el).backgroundColor") == 'rgba(0, 0, 0, 0)'
+        page.mouse.move(0,0)
+        page.mouse.up()
+    page.evaluate("Iris.setMode('sleep'); Iris.show(true); Iris.recall([{text:'historicalword'}]);")
+    page.wait_for_function("irisWords.includes('historicalword')")
+    for mode in ['awake','listening','thinking','speaking']:
+        page.evaluate("mode=>{state.awake=true;Iris.setMode(mode);irisWords=[];Iris.seed(['historicalword']);Iris.recall([{text:'old gap'}]);Iris.say('delayedword',0);}",mode)
+        page.wait_for_timeout(250)
+        assert page.evaluate('irisWords.length') == 0, mode
+    page.evaluate("state.awake=false;Iris.setMode('sleep');Iris.recall([{text:'historicalword'}]);")
+    page.wait_for_function("irisWords.includes('historicalword')")
+    browser.close()
+    print('PASS transparent background press; sleeping words preserved; active call words suppressed')
+
+
