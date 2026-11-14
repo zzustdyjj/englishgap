@@ -2,7 +2,7 @@
 
 ## 最新协作范围（2026-11-14 用户再次调整）
 
-- 工作目录已整理为两个：`E:\Project\englishgap` / `main`；`C:\Users\18029\.codex\worktrees\95e1\englishgap` / `codex/mma-development`。旧四个 worktree 已整体归档并注销登记，旧 Jev 分支已删除、历史标签保留；后文提及旧目录仅为历史记录。详情见 `docs/双开发目录整理_2026-11-14.md`。
+- 工作目录已整理为两个：`E:\Project\englishgap` / `main`；`E:\Project\englishgap-mma` / `codex/mma-development`。旧四个 worktree 已整体归档并注销登记，旧 Jev 分支已删除、历史标签保留；后文提及旧目录仅为历史记录。详情见 `docs/双开发目录整理_2026-11-14.md`。
 
 - 开发分支1继续在主目录 main 开发，今后的改动只向 first001 发布，不再默认覆盖 mma、sunny。
 - 用户已确认开发分支2的独立 worktree 交给另一开发者做功能更新，仅向 mma 发布。sunny 与普通账户不随任一开发流自动更新；在用户另行指定前保留各自当前版本。
