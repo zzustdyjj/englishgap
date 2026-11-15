@@ -7,6 +7,22 @@ from app.db import SessionLocal
 from app.models import Message
 
 
+def test_images_belong_to_latest_attachment_turn(monkeypatch):
+    monkeypatch.setattr(omni, 'image_bytes', lambda url: url.encode())
+    def picture(name): return {'type':'image_url','image_url':{'url':name}}
+    history=[{'role':'user','content':[picture('old-game')]},
+             {'role':'assistant','content':'Old game answer'},
+             {'role':'user','content':[picture('browser'),picture('browser-2'),{'type':'text','text':'第二句？'}]}]
+    for followup in ([], [{'role':'assistant','content':'Wrong game answer'},
+                          {'role':'user','content':'你看新图了吗？'}]):
+        instructions,latest,images=omni.prepare(history+followup)
+        assert images==[b'browser',b'browser-2']
+        assert '旧图未附上' in instructions
+        assert '以本次附图为准' in instructions
+    with pytest.raises(omni.OutputError):
+        omni.prepare([{'role':'user','content':[picture(str(i)) for i in range(4)]}])
+
+
 def test_native_protocol_requires_complete_audio(monkeypatch):
     monkeypatch.setattr(omni.config,'REALTIME_API_URL','wss://test.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime')
     monkeypatch.setattr(omni.config,'REALTIME_MODEL','test')

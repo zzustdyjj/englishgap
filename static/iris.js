@@ -232,7 +232,7 @@ void main(){
 
   // 沉睡时漂在雾里的摘要：同时漂 4～5 条，每条浮现、漂一会儿、淡去，换下一条
   function spawnRecall() {
-    if (!S.recall.length || S.mode !== "sleep") return;
+    if (S.callActive || !S.recall.length || S.mode !== "sleep") return;
     const shown = S.words.filter((w) => w.phase === "memory");
     if (shown.length >= Math.min(5, S.recall.length)) return;
     const item = S.recall[S.recallNext++ % S.recall.length];
@@ -248,6 +248,7 @@ void main(){
   }
 
   function updateWords(dt) {
+    if (S.callActive) { S.words=[]; return; }
     const c = S.cur, T = S.flowT;
     S.recallTimer -= dt;
     if (S.recallTimer <= 0) { spawnRecall(); S.recallTimer = 1.6; }
@@ -415,7 +416,7 @@ void main(){
 
   function onHit(e) {
     e.stopPropagation();
-    if (S.mode === "sleep") {
+    if (!S.callActive && S.mode === "sleep") {
       const rect = host.getBoundingClientRect();
       const x = e.clientX - rect.left, y = e.clientY - rect.top;
       const w = S.words.find((v) => v.phase === "memory" && v.alpha > 0.15 && v.box
@@ -446,7 +447,10 @@ void main(){
     setCallActive(on) {
       S.callActive=!!on;
       // Immediately clear even while animation is suspended in the background.
-      if(on&&ctx){ctx.clearRect(0,0,W,H);S.inked=false;}
+      if(on){
+        S.words=[];
+        if(ctx){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,ov.width,ov.height);ctx.restore();S.inked=false;}
+      }
     },
     setMode(m) {
       if (!TARGET[m] || S.mode === m) return;
