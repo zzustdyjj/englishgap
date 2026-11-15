@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='msedge')
-    page = browser.new_page(viewport={'width': 400, 'height': 860})
+    page = browser.new_page(viewport={'width': 400, 'height': 860}, device_scale_factor=2)
     page.add_init_script("""window.irisWords=[];
       const original=CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText=function(text,...args){
