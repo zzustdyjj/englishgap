@@ -27,7 +27,7 @@ def enabled():
     if not config.ACCOUNTS_ENABLED: return True
     with accounts.database() as db:
         row=db.execute('SELECT username FROM users WHERE id=?',(tenant.owner(),)).fetchone()
-    return bool(row and row['username']=='first001')
+    return bool(row and row['username'] in {'first001','cheng'})
 
 
 def normalize(value):

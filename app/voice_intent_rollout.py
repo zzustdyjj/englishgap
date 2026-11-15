@@ -2,7 +2,7 @@
 import os
 from . import config
 
-ACCOUNTS=frozenset({'first001','mma','sunny'})
+ACCOUNTS=frozenset({'first001','mma','sunny','cheng'})
 
 def learning_allowed(message):
     # Keep unfinished developer drafts out of learning even after mode is disabled.

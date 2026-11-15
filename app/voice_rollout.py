@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import accounts, config
 
-VOICE_ACCOUNTS = frozenset({'first001', 'mma', 'sunny'})
+VOICE_ACCOUNTS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 ASSETS = frozenset({'app.js', 'live-voice.js', 'listening.js'})
 
 

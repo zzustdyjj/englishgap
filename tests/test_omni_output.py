@@ -117,5 +117,5 @@ def test_unified_scope_uses_authenticated_account(monkeypatch):
     @contextmanager
     def database():yield DB()
     monkeypatch.setattr(omni.accounts,'database',database)
-    for name,expected in [('first001',True),('mma',False),('sunny',False),('newuser',False)]:
+    for name,expected in [('first001',True),('cheng',True),('mma',False),('sunny',False),('newuser',False)]:
         assert omni.enabled()==expected

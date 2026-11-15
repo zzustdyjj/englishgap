@@ -12,7 +12,7 @@ PORTS = {"stable": 8001, "first001": 8002, "mma": 8003}
 
 
 def channel_for(username):
-    return username if username in ("first001", "mma") else "stable"
+    return "first001" if username == "cheng" else username if username in ("first001", "mma") else "stable"
 
 
 def identity(headers):

@@ -2,7 +2,7 @@
 import os
 from .. import accounts, config, tenant
 
-DEVELOPERS = frozenset({'first001', 'mma', 'sunny'})
+DEVELOPERS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 VERSION = 'gap-learning-v1'
 
 

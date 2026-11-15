@@ -15,7 +15,7 @@ from .preferences import EffectivePreferences, CHOICES
 from .models import PreferenceOperation, TranscriptConfirmation
 
 DIMENSIONS = ('vocabulary', 'listening', 'expression', 'grammar')
-DEVELOPERS = frozenset({'first001', 'mma', 'sunny'})
+DEVELOPERS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 
 
 def enabled():
