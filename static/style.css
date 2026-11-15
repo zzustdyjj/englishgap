@@ -727,6 +727,31 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .sheet-tag { font-size: 12px; color: var(--iris-muted); letter-spacing: .08em; margin-bottom: 4px; }
 .sheet-gap .question { font-weight: 600; margin-bottom: 6px; }
 .sheet-gap .core { font-size: 15px; line-height: 1.65; }
+.gap-library-cards { display: grid; gap: 10px; padding-top: 12px; }
+.gap-library-card { min-width: 0; padding: 16px; border: 1px solid var(--iris-line); border-radius: 18px;
+  background: var(--glass); overflow-wrap: anywhere; }
+.gap-library-type { display: flex; align-items: center; gap: 8px; color: var(--iris-muted); font-size: 13px; }
+.gap-library-card h3 { margin: 6px 0 0; font: 400 25px/1.25 var(--serif); }
+.gap-library-content { margin-top: 10px; line-height: 1.65; }
+.gap-library-content p, .gap-library-content ul, .gap-library-content ol { margin: 0 0 7px; }
+.gap-library-content ul, .gap-library-content ol { padding-inline-start: 1.35em; }
+.gap-library-content > :last-child { margin-bottom: 0; }
+.gap-library-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px; margin-top: 12px; }
+.gap-library-images button { padding: 0; border-radius: 10px; overflow: hidden; cursor: zoom-in; }
+.gap-library-images img { display: block; width: 100%; height: 130px; object-fit: contain; }
+.gap-library-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.gap-library-actions button { min-height: 44px; }
+.gap-library-actions .more-btn { min-width: 44px; }
+.gap-context { color: var(--iris-fg); background: var(--accent-soft); border-color: var(--accent-line); }
+.gap-review-options { margin-top: 12px; }
+.gap-review-options summary { color: var(--iris-muted); cursor: pointer; }
+.gap-library-card .editor > label, .gap-review-options > label { display: block; margin-top: 8px; }
+.gap-library-card .answer-input { box-sizing: border-box; margin-top: 4px; }
+.gap-source-message { outline: 2px solid var(--accent-line); outline-offset: 3px; scroll-margin-block: var(--top-h) 24px; }
+#messages .gap-source-message { scroll-margin-bottom: 120px; }
+body:has(#app-sheet.open .gap-library-cards) .dialog-overlay { z-index: 90; }
+body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 @media (prefers-reduced-motion: reduce) { .sheet-panel, .sheet-scrim { transition: none; } }
 
 /* Iris 在想：气泡里三个轻轻跳动的点 */

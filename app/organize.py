@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
-from . import config, daily, extract, record_all, tenant
+from . import config, daily, extract, night_gap_job, record_all, tenant
 from .db import SessionLocal
 from .models import Conversation
 
@@ -96,10 +96,14 @@ def due(db, now: datetime | None = None) -> list[int]:
     today = daily.day_key(now)
     oldest = (date.fromisoformat(today) - timedelta(days=NIGHTLY_LOOKBACK_DAYS)).isoformat()
     ids = []
+    agent = night_gap_job.enabled()
     for c in db.scalars(select(Conversation).order_by(Conversation.id)):
         if c.organize_status in ("running", "failed"):
             continue
-        if oldest <= daily.day_of(c) < today and extract.pending_count(c):
+        day = daily.day_of(c)
+        if agent and oldest <= day < today and not night_gap_job.admitted(db, day):
+            continue  # The owner agent writes the new learning points first.
+        if oldest <= day < today and extract.pending_count(c):
             ids.append(c.id)
     return ids
 
@@ -117,6 +121,7 @@ def start_nightly():
     """后台每 10 分钟看一眼：过了凌晨 4 点，前一天的就整理掉；服务重启后也会补上。"""
     if not config.NIGHTLY_ORGANIZE:
         return
+    night_gap_job.start()
 
     def loop():
         while True:

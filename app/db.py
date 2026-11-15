@@ -83,6 +83,7 @@ def init_db():
     from .tutor import models as tutor_models  # noqa: F401
     from .tutor import coaching_models  # noqa: F401
     from .gap_learning import models as gap_learning_models  # noqa: F401
+    from . import gap_card_import  # noqa: F401
     from . import message_rewrite  # noqa: F401
     engine = get_engine()
 

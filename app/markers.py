@@ -29,6 +29,7 @@ PATTERN = re.compile(r"\[\s*(复习|播放)\s*[:：]\s*(\d+)\s*\]|\[\s*确认结
                      r"|\[\s*(收起视频|打开视频)\s*(?:[:：]\s*(\d+))?\s*\]")
 _KINDS = {"复习": "review", "播放": "play"}
 SLOW_RATE = 0.7
+_LEGACY_GAP_TEXT = re.compile(r"\[\s*GAP\s*[:：][^\[\]\r\n]*\]", re.IGNORECASE)
 
 # 拓展段的开头：单独一行的“拓展：”（也认“【拓展】”“**拓展**：”“### 拓展”）
 EXTRA = re.compile(r"(?:^|\n)[ \t>#*]*(?:【拓展】|拓展[ \t]*(?:\*\*)?[ \t]*(?:[:：]|(?=\n)))")
@@ -70,8 +71,8 @@ def added(before: str | None, after: str | None) -> list[dict]:
 
 
 def strip(text: str | None) -> str:
-    cleaned = PATTERN.sub("", text or "")
-    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"[ \t]{2,}", " ", PATTERN.sub("", text or "")).strip()
+    return _LEGACY_GAP_TEXT.sub("", cleaned).strip()
 
 
 def review_ids(text: str | None) -> list[int]:

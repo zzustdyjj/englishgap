@@ -1546,7 +1546,8 @@ def _query_gaps(db: Session, start: date | None, end: date | None, skill: str | 
     if skill:  # skills 是 JSON 列，在 Python 里过滤更直观
         gaps = [g for g in gaps if skill in g.skills]
     if category:
-        gaps = [g for g in gaps if (g.category or taxonomy.guess_category(g.unit.unit_type, g.gap_type)) == category]
+        gaps = [g for g in gaps if ((g.card.category if g.card else '') or g.category
+                                    or taxonomy.guess_category(g.unit.unit_type, g.gap_type)) == category]
     return gaps
 
 
@@ -1565,6 +1566,8 @@ def list_gaps(
 @app.patch("/api/gaps/{gap_id}")
 def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
     gap = _get_gap(db, gap_id)
+    if patch.card_title is not None and not 0 < len(patch.card_title.strip()) <= 120:
+        raise HTTPException(400, "卡片标题需要 1–120 个字符")
     merged = False
     if patch.category is not None or patch.label is not None:  # 改分类：旧的 gap_type 跟着换算
         category = patch.category or gap.category or taxonomy.guess_category(gap.unit.unit_type, gap.gap_type)
@@ -1583,6 +1586,16 @@ def update_gap(gap_id: int, patch: GapPatch, db: Session = Depends(get_db)):
         gap.recall_question = patch.recall_question.strip()
     if patch.answer is not None:
         gap.answer = patch.answer.strip()
+    if any(value is not None for value in (patch.card_title, patch.card_content, patch.card_category)):
+        from .models import GapCard
+        if gap.card is None:
+            gap.card = GapCard(title=gap.unit.display, title_override=gap.unit.display)
+        if patch.card_title is not None:
+            gap.card.title_override = patch.card_title.strip()
+        if patch.card_content is not None:
+            gap.card.content_override = patch.card_content.strip()
+        if patch.card_category is not None and gap.card.category != patch.card_category:
+            gap.card.category, gap.card.subtype = patch.card_category, ''
     if patch.status is not None and patch.status != gap.status:
         from .gap_learning.scheduling import manual_status
         manual=manual_status(db,gap,patch.status)

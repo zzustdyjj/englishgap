@@ -1,8 +1,11 @@
 """学习数据的响应表示；不提交事务、不修改实体。"""
+import re
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from . import markers, materials, schedule, taxonomy
-from .models import Conversation, Encounter, Gap, Message, ReviewAttempt, Unit
+from .models import Conversation, Encounter, Gap, GapCard, Message, ReviewAttempt, Unit
 
 
 # ---------- 序列化 ----------
@@ -85,8 +88,114 @@ def _material_ref(e: Encounter) -> dict | None:
     return {"id": e.material.id, "title": e.material.title, "seg": e.material_seg, "pos": pos}
 
 
+def _image_urls(paths: list[str]) -> list[str]:
+    return [url for path in paths if isinstance(path, str) and (url := _image_url(path))]
+
+
+def _card_refs(refs: list[dict] | None) -> list[dict]:
+    return [ref for ref in refs if isinstance(ref, dict)
+            and type(ref.get("message_id")) is int and 0 < ref["message_id"] < 2**63
+            and type(ref.get("revision")) is int and ref["revision"] >= 0] if isinstance(refs, list) else []
+
+
+def _cited_paragraphs(answer_refs: list[dict], messages: dict[int, Message], source_convs: set[int]) -> str:
+    content = []
+    seen = set()
+    for ref in answer_refs:
+        msg = messages.get(ref["message_id"])
+        if (msg is None or msg.role != "assistant" or msg.revision != ref["revision"]
+                or msg.conversation_id not in source_convs or not isinstance(ref.get("paragraphs"), list)):
+            continue
+        paragraphs = [p for p in re.split(r"\n[ \t]*\n", markers.strip(msg.text).strip()) if p.strip()]
+        for number in ref["paragraphs"]:
+            if type(number) is int and 1 <= number <= len(paragraphs) and (msg.id, number) not in seen:
+                seen.add((msg.id, number))
+                content.append(paragraphs[number - 1])
+    return "\n\n".join(content)
+
+
+def _legacy_card_context(g: Gap, db: Session | None) -> tuple[int | None, int | None, list[str]]:
+    if db is None:
+        return None, None, []
+    fallback = None
+    anchor = None
+    for encounter in reversed(g.encounters):
+        if not _conversation_exists(db, encounter.conversation_id):
+            continue
+        records = encounter.source_records if isinstance(encounter.source_records, dict) else {}
+        source_ids = sorted((int(key) for key in records if isinstance(key, str) and len(key) <= 19
+                             and key.isascii() and key.isdecimal()), reverse=True)
+        if fallback is None:
+            # A cached encounter image cannot stand in for a deleted or mismatched exact reference.
+            fallback = (encounter.conversation_id, None, [] if source_ids else _image_urls([encounter.image_path]))
+        for message_id in source_ids:
+            msg = db.get(Message, message_id) if 0 < message_id < 2**63 else None
+            if (msg is None or msg.deleted_at is not None or msg.role != "user"
+                    or msg.conversation_id != encounter.conversation_id):
+                continue
+            images = _image_urls(msg.images)
+            if images:
+                return msg.conversation_id, msg.id, images
+            if anchor is None:
+                anchor = msg
+    if anchor is not None:
+        return anchor.conversation_id, anchor.id, []
+    return fallback or (None, None, [])
+
+
+def _imported_card_context(card: GapCard, db: Session | None) -> tuple[int | None, int | None, list[str], str]:
+    sources = _card_refs(card.sources)
+    answer_refs = _card_refs(card.answer_refs)
+    message_ids = {ref["message_id"] for ref in sources + answer_refs}
+    messages = {}
+    if db is not None and message_ids:
+        stmt = select(Message).join(Conversation, Conversation.id == Message.conversation_id).where(
+            Message.id.in_(message_ids), Message.deleted_at.is_(None))
+        messages = {msg.id: msg for msg in db.scalars(stmt)}
+    user_sources = []
+    for ref in sources:
+        msg = messages.get(ref["message_id"])
+        if msg is not None and msg.role == "user" and msg.revision == ref["revision"]:
+            user_sources.append(msg)
+    anchor = next((msg for msg in user_sources if msg.images), user_sources[0] if user_sources else None)
+    images = list(dict.fromkeys(url for msg in user_sources for url in _image_urls(msg.images)))
+    content = _cited_paragraphs(answer_refs, messages, {msg.conversation_id for msg in user_sources})
+    return anchor.conversation_id if anchor else None, anchor.id if anchor else None, images, content
+
+
+def _gap_card_out(g: Gap, category: str) -> dict:
+    card = g.card
+    db = object_session(g)
+    legacy = card is None or (not card.sources and not card.answer_refs
+                             and (card.title_override is not None or card.content_override is not None))
+    if legacy:
+        conversation_id, message_id, images = _legacy_card_context(g, db)
+        title, content = g.unit.display, g.answer
+    else:
+        conversation_id, message_id, images, content = _imported_card_context(card, db)
+        title = card.title
+    subtype = ""
+    if card is not None:
+        if card.title_override is not None:
+            title = card.title_override
+        if card.content_override is not None:
+            content = card.content_override
+        if card.category or not legacy:
+            category = card.category
+        subtype = card.subtype
+    result = {"title": title, "content": content, "images": images,
+              "conversation_id": conversation_id, "message_id": message_id,
+              "category": category, "subtype": subtype}
+    if legacy and not conversation_id:
+        material = next((ref for encounter in reversed(g.encounters) if (ref := _material_ref(encounter))), None)
+        if material:
+            result["material"] = material
+    return result
+
+
 def gap_out(g: Gap) -> dict:
     u = g.unit
+    category = g.category or taxonomy.guess_category(u.unit_type, g.gap_type)
     return {
         "id": g.id,
         "unit": {
@@ -103,7 +212,8 @@ def gap_out(g: Gap) -> dict:
             "gap_types": [x.gap_type for x in u.gaps],
         },
         "gap_type": g.gap_type,
-        "category": g.category or taxonomy.guess_category(u.unit_type, g.gap_type),
+        "category": category,
+        "card": _gap_card_out(g, category),
         "label": g.label or taxonomy.guess_label(g.gap_type),
         "skills": g.skills,
         "recall_question": g.recall_question,

@@ -166,6 +166,23 @@ class Gap(Base):
     reviews: Mapped[list["ReviewAttempt"]] = relationship(
         back_populates="gap", order_by="ReviewAttempt.id", cascade="all, delete-orphan"
     )
+    card: Mapped["GapCard | None"] = relationship(back_populates="gap", cascade="all, delete-orphan")
+
+
+class GapCard(Base):
+    """GAP 卡片的展示字段与原始对话引用。"""
+
+    __tablename__ = "gap_cards"
+    gap_id: Mapped[int] = mapped_column(ForeignKey("gaps.id", ondelete="CASCADE"), primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    title_override: Mapped[str | None] = mapped_column(Text)
+    content_override: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(String(50), default="", server_default="")
+    subtype: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    sources: Mapped[list[dict]] = mapped_column(JSON, default=list)  # message_id, revision
+    answer_refs: Mapped[list[dict]] = mapped_column(JSON, default=list)  # message_id, revision, paragraphs
+
+    gap: Mapped[Gap] = relationship(back_populates="card")
 
 
 class Encounter(Base):

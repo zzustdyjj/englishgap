@@ -612,6 +612,10 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
     if limit:
         pending = _chunk(pending, limit)
 
+    from . import daily, night_gap_job
+    covered_days = {daily.day_key(m.created_at) for m in pending}
+    review_only = night_gap_job.enabled() and all(night_gap_job.admitted(db, day) for day in covered_days)
+
     candidates = candidate_units(db, "\n".join(m.text for m in pending))
     known = {u.id for u in candidates}
     conversation_units = list(db.scalars(select(Unit).join(Gap).join(Encounter)
@@ -642,7 +646,7 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
         parts.insert(0, {"type": "text", "text": f"这段对话附上了学习资料{titles}。"
                          "用户问到资料里的内容时，encounter.source_text 照抄资料里的原句，scene 写明是在看哪份资料时遇到的。"
                          "用户自己说的、写的句子（包括说错的）不是资料里的，source_text 不要写资料原句。"})
-    cands = _candidates(pending)
+    cands = [] if review_only else _candidates(pending)
     if cands:  # 当场标出的学习点：逐条决定记不记，不能悄悄漏掉
         parts.append({"type": "text", "text": "\n【Iris 当场标出的候选，逐条决定：记就输出一条 items；不记就写进 skipped 并说明原因】\n"
                       + "\n".join(f"- {c['category']}：{c['text']}" for c in cands)})
@@ -659,9 +663,13 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
         learning_sources={m.id:digest(text_of(db,m)) for m in earlier+pending if not m.deleted_at}
         extra_rules = RECORD_RULES
         parts.append({"type": "text", "text": source_block(db, earlier + pending)})
+    if review_only:
+        extra_rules += "\n本批的 GAP 已按原对话入库。只判定复习结果和能力观察，items 必须为空数组。"
     messages = [{"role": "system", "content": EXTRACT_SYSTEM + extra_rules}, {"role": "user", "content": parts}]
     def complete_record():
         parsed=llm.parse_json(llm.complete(messages, model=model))
+        if review_only and isinstance(parsed, dict):
+            parsed["items"] = []
         if new_learning:
             from .gap_learning.prompts import validate_payload
             validate_payload(parsed)
@@ -670,7 +678,7 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
         data = complete_record()
     except llm.LLMError:  # 输出很长时偶尔会写坏 JSON：再要一次
         data = complete_record()
-    items = data.get("items") or []
+    items = [] if review_only else data.get("items") or []
     if new_learning:
         allowed_sources={m.id for m in pending if m.role=='user'}
         for mid,fingerprint in learning_sources.items():
@@ -686,14 +694,14 @@ def record(db: Session, conv: Conversation, limit: int | None = None) -> list[di
     if missed := _uncovered(cands, items, data.get("skipped")):
         log.warning("会话 %s 整理时漏了当场标出的候选：%s", conv.id, "、".join(missed))
 
-    if not new_learning:
+    if not review_only and not new_learning:
         items = _ensure_misheard_items(pending, items, audio_map)
 
     batch = RecordBatch(conversation_id=conv.id)
     db.add(batch)
     db.flush()
     results = apply_items(db, conv, batch, items, candidates, image_map, audio_map, conversation_units)
-    if new_learning:
+    if new_learning and not review_only:
         from .gap_learning.recording import record_misheard as observe_misheard
         for msg in pending:
             if msg.role=='assistant' and msg.misheard:

@@ -110,6 +110,19 @@ def merge_gaps(db: Session, source: Gap, target: Gap) -> Gap:
     target.created_at = min(target.created_at, source.created_at)
     target.updated_at = datetime.now()
 
+    if source.card is not None:
+        from .models import GapCard
+        if target.card is None:
+            target.card = GapCard(title=source.card.title, category=source.card.category, subtype=source.card.subtype,
+                                      title_override=source.card.title_override, content_override=source.card.content_override,
+                                      sources=source.card.sources, answer_refs=source.card.answer_refs)
+        else:
+            sources = {ref['message_id']: ref for ref in source.card.sources or []}
+            sources.update({ref['message_id']: ref for ref in target.card.sources or []})
+            target.card.sources = list(sources.values())
+            if not target.card.answer_refs:
+                target.card.answer_refs = source.card.answer_refs
+
     db.query(Encounter).filter(Encounter.gap_id == source.id).update({Encounter.gap_id: target.id})
     db.query(ReviewAttempt).filter(ReviewAttempt.gap_id == source.id).update({ReviewAttempt.gap_id: target.id})
     db.expire(source, ["encounters", "reviews"])

@@ -48,7 +48,7 @@ const state = { convId: null, mode: "voice", image: null, status: {}, sending: f
 // 首页是 Iris；打字页、GAP 库、资料、库状态、历史、设置从侧边栏或首页按钮打开
 const PAGES = {
   home: { title: null, load: () => {} },
-  chat: { title: null, load: () => renderToday() },
+  chat: { title: null, load: (messageId) => renderToday(messageId) },
   gaps: { title: "GAP 库", load: () => loadGaps() },
   materials: { title: "资料", load: () => loadMaterials() },
   library: { title: "库状态", load: () => loadLibrary() },
@@ -61,7 +61,7 @@ let currentPage = null, navigationEpoch = 0;
 // 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
 const navStack = [];
 
-function showPage(name, { back = false } = {}) {
+function showPage(name, { back = false, messageId = null } = {}) {
   closeMessageTools();
   window.MessageActions?.close();
   navigationEpoch++;
@@ -87,7 +87,7 @@ function showPage(name, { back = false } = {}) {
   closeDrawerOnNarrow();
   window.scrollTo(0, 0);
   window.Listen?.place(); // 精听进度条：首页贴在上方，打字页贴在顶栏下
-  PAGES[name].load();
+  PAGES[name].load(messageId);
 }
 // materials.js / templates.js 里还用旧名字
 const showTab = (name) => showPage(name === "learn" ? "chat" : name);
@@ -190,24 +190,33 @@ function seedIris(messages) {
 }
 
 // 打字页：今天的会话，所有消息（包括语音说的）
-async function renderToday() {
+async function renderToday(messageId) {
+  const epoch = navigationEpoch;
   const conv = await api(`/api/conversations/${await ensureConversation()}`).catch((err) => toast(err.message, 4000));
-  if (!conv) return;
+  if (!conv || epoch !== navigationEpoch) return;
   state.title = conv.title;
   setTopbar();
-  $("#messages").replaceChildren(...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url })));
+  const messages = $("#messages");
+  messages.replaceChildren(...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url })));
   if (!conv.messages.some((m) => m.role !== "material")) {
-    $("#messages").append(h("div", { class: "empty" }, "今天还没聊。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
+    messages.append(h("div", { class: "empty" }, "今天还没聊。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
   }
   watchMaterialChips();
   updateActionBtn();
-  messageReader.reset();
+  // Let the reader observe the new message list before setting the initial position.
+  if (messageId != null) queueMicrotask(() => {
+    if (epoch === navigationEpoch) messageReader.reset(findConversationSource(messages, messageId));
+  });
+  else messageReader.reset();
 }
 
-// 历史、GAP 里点“查看对话”：今天的回到打字页，往天的在历史页里只读查看
-function openConversation(id) {
-  if (id === state.convId) return showPage("chat");
-  openDay(id);
+function findConversationSource(messages, messageId) {
+  if (messageId == null) return null;
+  const id = CSS.escape(String(messageId));
+  const target = messages.querySelector(`[data-message-id="${id}"], [data-msg-id="${id}"]`);
+  if (target) target.classList.add("gap-source-message");
+  else toast("原消息已不可用，已打开原对话");
+  return target;
 }
 
 function setLatestMaterial(id) {
@@ -2226,7 +2235,19 @@ function readingPosition(box, selector, home) {
   window.addEventListener('resize',schedule);
   button.onclick=()=>{following=true;unread=false;update();};
   watchChildren();remember();
-  return {follow(){schedule();},reset(){following=true;unread=false;anchor=null;schedule();}};
+  return {
+    follow() { schedule(); },
+    reset(target = null) {
+      following = !target;
+      unread = false;
+      anchor = null;
+      if (target) {
+        target.scrollIntoView({ block: "center", behavior: "instant" });
+        remember();
+      }
+      schedule();
+    },
+  };
 }
 const readingStyle=document.createElement('style');
 readingStyle.textContent=`#vs-captions,#messages{overflow-anchor:none}
@@ -2349,8 +2370,9 @@ function gapChipRow(markers) {
 async function openGapChip(mk) {
   const key = mk.text.toLowerCase();
   const gaps = await api(`/api/gaps?category=${encodeURIComponent(mk.category)}`).catch(() => []);
-  const hit = gaps.find((g) => g.unit.toLowerCase() === key) || gaps.find((g) => g.unit.toLowerCase().includes(key));
-  if (hit) return openGapDetail(hit.unit);
+  const hit = gaps.find((g) => g.unit.display.toLowerCase() === key)
+    || gaps.find((g) => g.unit.display.toLowerCase().includes(key));
+  if (hit) return openGapDetail(hit.id);
   toast(mk.candidate ? `${mk.text} 是本轮学习点；是否加入复习，由后续整理判断。` : `已记下 ${mk.text}（${mk.category}），今晚 4 点整理进 GAP 库`, 3500);
 }
 
@@ -2375,10 +2397,10 @@ async function playGapAudio(id, turn, ordered = false) {
   }
 }
 
-function openGapDetail(unit) {
+function openGapDetail(gapId) {
   $("#gap-search").value = "";
   gapState.category = "";
-  gapState.pending = { unit };
+  gapState.pending = gapId;
   showPage("gaps");
 }
 
@@ -3387,7 +3409,7 @@ function renderEncounter(e) {
     h("div", { class: "label" }, `程度：${e.level}`),
     e.material && h("button", { class: "ghost small-link", onclick: () => openMaterial(e.material.id, e.material.seg) },
       `📚 《${e.material.title}》${e.material.pos ? " · " + e.material.pos : ""} 查看原文 ›`),
-    e.conversation_id && h("button", { class: "ghost small-link", onclick: () => openConversationFromGap(e.conversation_id) }, "查看原对话 ›"));
+    e.conversation_id && h("button", { class: "ghost small-link", onclick: () => openDay(e.conversation_id) }, "查看原对话 ›"));
 }
 
 function renderGapHead(g) {
@@ -3406,14 +3428,15 @@ function renderGapHead(g) {
 const GAP_TYPES = ["看不懂", "不会用", "说错写错", "听不出", "分不清"];
 const SKILLS = ["读", "听", "说", "写"];
 const UNIT_TYPE_NAMES = { word: "单词", chunk: "词块", expression: "表达", grammar: "语法", pronunciation: "发音" };
-const MODE_NAMES = { self: "自评", text: "打字", voice: "语音", manual: "手动", chat: "聊天中", drill: "考考我" };
 const CATEGORIES = ["单词", "表达", "语法", "发音", "听力", "语用"];
+const CARD_CATEGORIES = [...CATEGORIES, "其他"];
 const LABELS = ["不懂", "说不出", "说错", "不地道", "分不清"];
-const gapState = { all: [], open: new Set(), category: "", sheet: null, pending: null };
+const gapState = { all: [], category: "", sheet: null, pending: null };
 // 和土星环上一样的颜色：一眼对上是哪一类
 const CAT_COLORS = { 单词: "#f6c77a", 表达: "#f0955a", 语法: "#e0607a", 发音: "#b65cc0", 听力: "#6f86e6", 语用: "#3fbfb2" }; // 和土星环一致（取自土星壁纸的环）
 
 const unitLabel = (u) => (u.sense ? `${u.display}（${u.sense}）` : u.display);
+const gapCategory = (g) => g.card?.category || g.category;
 
 // 被忽略单元下的观察只在「已忽略」里出现
 function gapInFilter(g, status) {
@@ -3425,6 +3448,7 @@ function gapInFilter(g, status) {
 function matchesSearch(g, q) {
   if (!q) return true;
   const text = [g.unit.display, g.unit.sense, g.unit.key, g.recall_question, g.answer,
+    g.card?.title, g.card?.content, g.card?.subtype,
     ...g.encounters.flatMap((e) => [e.scene, e.source_text, e.question, ...e.attempts.map((a) => a.text)])];
   return text.filter(Boolean).join("\n").toLowerCase().includes(q);
 }
@@ -3449,14 +3473,15 @@ function withSkeleton(box, rows, loading) {
   });
 }
 async function loadGaps() {
-  gapState.all = await withSkeleton($("#gap-list"), 8, api("/api/gaps"));
-  renderGaps();
-  const want = gapState.pending; // 从别处点进来要看的那一条
+  const epoch = navigationEpoch;
+  const wanted = gapState.pending;
   gapState.pending = null;
-  if (want) {
-    const hit = gapState.all.find((g) => (want.gapId && g.id === want.gapId) || (want.unit && g.unit.display === want.unit));
-    if (hit) openUnitSheet(hit.unit.id);
-  }
+  const gaps = await withSkeleton($("#gap-list"), 8, api("/api/gaps"));
+  if (epoch !== navigationEpoch) return;
+  gapState.all = gaps;
+  renderGaps();
+  const hit = wanted == null ? null : gaps.find((g) => g.id === wanted);
+  if (hit) openUnitSheet(hit.unit.id, hit.id);
 }
 
 // GAP 库：上面只有搜索和类别；一个单元一行（颜色点 = 类别），点开从底部升起卡片。
@@ -3468,17 +3493,17 @@ function renderGaps() {
   const shown = found.filter((g) => !g.unit.ignored);
   const ignored = new Set(found.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
   if (gapState.category === IGNORED && !ignored && !q) gapState.category = "";
-  const count = (c) => new Set(shown.filter((g) => !c || g.category === c).map((g) => g.unit.id)).size;
+  const count = (c) => new Set(shown.filter((g) => !c || gapCategory(g) === c).map((g) => g.unit.id)).size;
   const pill = (c, n, dot) => h("button", {
     type: "button", role: "tab", class: `cat-pill${gapState.category === c ? " on" : ""}${c === IGNORED ? " muted-pill" : ""}`,
     "aria-selected": String(gapState.category === c),
     onclick: () => { gapState.category = c; haptic("tick"); renderGaps(); },
   }, dot && h("i", { style: `background:${dot}` }), c || "全部", h("small", {}, n));
-  $("#gap-cats").replaceChildren(...["", ...CATEGORIES].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
+  $("#gap-cats").replaceChildren(...["", ...CARD_CATEGORIES].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
     ...(ignored || gapState.category === IGNORED ? [pill(IGNORED, ignored)] : []));
   const groups = new Map();
   const list = gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
-    : shown.filter((g) => !gapState.category || g.category === gapState.category);
+    : shown.filter((g) => !gapState.category || gapCategory(g) === gapState.category);
   for (const g of list) {
     if (!groups.has(g.unit.id)) groups.set(g.unit.id, { unit: g.unit, gaps: [] });
     groups.get(g.unit.id).gaps.push(g);
@@ -3494,58 +3519,90 @@ function renderGaps() {
 $("#gap-search").addEventListener("input", renderGaps);
 
 function renderUnitRow({ unit, gaps }) {
-  const solved = gaps.every((g) => g.status === "solved");
-  const cat = gaps[0].category;
-  // 右边只写类别；较稳定的整行变淡、点变灰（不再和类别混在一个位置）
-  return h("button", { type: "button", class: `gap-row${solved ? " solved" : ""}`, onclick: () => openUnitSheet(unit.id) },
-    h("i", { class: "gap-dot", style: `background:${solved ? "#8c8590" : CAT_COLORS[cat] || "#8c8590"}` }),
-    h("span", { class: "gap-word" }, unit.display),
-    unit.sense && h("span", { class: "gap-sense" }, unit.sense),
-    unit.possible_dup_of && h("span", { class: "gap-flag" }, "可能重复"),
+  const first = gaps[0];
+  const cat = gapCategory(first);
+  const title = gaps.length === 1 && first.card?.title;
+  return h("button", { type: "button", class: "gap-row", onclick: () => openUnitSheet(unit.id, first.id) },
+    h("i", { class: "gap-dot", style: `background:${CAT_COLORS[cat] || "#8c8590"}` }),
+    h("span", { class: "gap-word" }, title || unit.display),
+    !title && unit.sense && h("span", { class: "gap-sense" }, unit.sense),
     h("span", { class: "gap-cat" }, cat));
 }
 
-// 点一条：从底部升起卡片，里面是这个单元的每张卡（答案、拓展、每次遇到、复习记录、编辑）
-function openUnitSheet(unitId) {
-  gapState.sheet = unitId;
+function openUnitSheet(unitId, gapId) {
+  gapState.sheet = { unitId, gapId };
   haptic("tick");
   renderUnitSheet();
+  sheetEl.querySelector(".sheet-panel").scrollTop = 0;
 }
 function renderUnitSheet() {
-  const gaps = gapState.all.filter((g) => g.unit.id === gapState.sheet);
+  const { unitId, gapId } = gapState.sheet;
+  const gaps = gapState.all.filter((g) => g.unit.id === unitId);
   if (!gaps.length) return closeSheet();
-  const unit = gaps[0].unit;
-  const tools = h("div", { class: "unit-tools hidden" });
-  showSheet(
-    h("div", { class: "sheet-head" },
-      h("i", { class: "gap-dot", style: `background:${CAT_COLORS[gaps[0].category] || "#8c8590"}` }),
-      h("h3", {}, unit.display, unit.sense && h("span", { class: "gap-sense" }, unit.sense)),
-      h("button", { class: "ghost more-btn", title: "更多", "aria-label": "更多",
-        onclick: () => { if (!tools.classList.toggle("hidden")) tools.replaceChildren(renderUnitMenu(unit, gaps, tools)); } }, "⋯")),
-    unit.ignored && h("div", { class: "notice" }, h("span", {}, "已忽略：随口一问、顺带指出的小错不再记录"),
-      h("button", { onclick: () => patchUnit(unit, { ignored: false }, "已取消忽略") }, "取消忽略")),
-    unit.possible_dup_of && h("div", { class: "notice" },
-      h("span", {}, `可能和「${unit.possible_dup_display}」重复`),
-      h("button", { onclick: () => mergeUnit(unit, unit.possible_dup_of, unit.possible_dup_display) }, "合并过去"),
-      h("button", { onclick: () => patchUnit(unit, { not_duplicate: true }, "已标记为不重复") }, "不是重复")),
-    tools,
-    ...gaps.map((g) => h("div", { class: "sheet-gap" },
-      h("div", { class: "sheet-tag" }, `${g.category} · ${g.label} · ${STATUS_NAMES[g.status]}`),
-      h("div", { class: "question" }, g.recall_question),
-      ...renderGapDetail(g, gaps.length > 1).filter(Boolean))));
+  const selected = gaps.find((g) => g.id === gapId);
+  const ordered = selected ? [selected, ...gaps.filter((g) => g !== selected)] : gaps;
+  showSheet(h("div", { class: "gap-library-cards" }, ...ordered.map(renderLibraryGap)));
 }
 
-// ⋯ 菜单：一条一条（和设置一样）。点“改名”“合并到…”“编辑”就在原地换成对应的编辑区
-function renderUnitMenu(unit, gaps, area) {
-  const open = (...nodes) => area.replaceChildren(...nodes);
-  const single = gaps.length === 1 && gaps[0];
+function renderLibraryGap(g) {
+  const { card, encounters } = g;
+  const category = gapCategory(g);
+  const subtype = card?.subtype;
+  const title = card?.title || unitLabel(g.unit);
+  const content = card?.content ?? g.answer;
+  const legacySource = encounters.findLast((e) => e.conversation_id) || encounters.findLast((e) => e.material);
+  const source = card?.conversation_id !== undefined || card?.material !== undefined ? card : legacySource;
+  const images = card?.images ?? [legacySource?.image_url || encounters.findLast((e) => e.image_url)?.image_url];
+  const imageUrls = [...new Set(images.map((img) => typeof img === "string" ? img : img?.url).filter(Boolean))];
+  const tools = h("div", { class: "unit-tools hidden", id: `gap-tools-${g.id}` });
+  const more = h("button", { type: "button", class: "ghost more-btn", "aria-label": "卡片操作", title: "卡片操作",
+    "aria-controls": tools.id, "aria-expanded": "false", onclick: () => {
+      const isOpen = !tools.classList.toggle("hidden");
+      more.setAttribute("aria-expanded", String(isOpen));
+      if (isOpen) tools.replaceChildren(renderLibraryGapMenu(g, tools));
+    } }, "⋯");
+  const context = (source?.conversation_id || source?.material) && h("button", { type: "button", class: "gap-context", onclick: () => {
+    if (source.conversation_id) openDay(source.conversation_id, source.message_id);
+    else openMaterial(source.material.id, source.material.seg);
+  } }, "查看原始语境 ›");
+  return h("article", { class: "gap-library-card" },
+    h("div", { class: "gap-library-type" }, h("i", { class: "gap-dot", style: `background:${CAT_COLORS[category] || "#8c8590"}` }),
+      [category, subtype && subtype !== category && subtype !== "其他" && subtype].filter(Boolean).join(" · ")),
+    h("h3", {}, title),
+    content && h("div", { class: "gap-library-content md" }, ...renderMarkdown(content)),
+    imageUrls.length > 0 && h("div", { class: "gap-library-images" }, ...imageUrls.map((url, index) =>
+      h("button", { type: "button", "aria-label": `查看图片 ${index + 1}`, onclick: () => openLightbox(url) },
+        h("img", { src: url, alt: "", loading: "lazy" })))),
+    h("div", { class: "gap-library-actions" }, context, more), tools);
+}
+
+function renderLibraryGapMenu(g, area) {
+  const actions = {
+    observing: ["加入复习", "active"],
+    active: ["标为较稳定", "solved"],
+    solved: ["重新学习", "active"],
+  };
+  const [action, status] = actions[g.status];
   return h("div", { class: "set-card" },
+    setRow({ label: action, onclick: () => setGapStatus(g, status) }),
+    setRow({ label: "编辑卡片", onclick: () => area.replaceChildren(renderGapEditor(g, area)) }),
+    setRow({ label: "管理单元", onclick: () => area.replaceChildren(renderUnitMenu(g, area)) }),
+    setRow({ label: "删除", danger: true, onclick: () => deleteGap(g) }));
+}
+
+function renderUnitMenu(g, area) {
+  const { unit } = g;
+  const open = (...nodes) => area.replaceChildren(...nodes);
+  return h("div", { class: "set-card" },
+    setRow({ label: "返回卡片操作", onclick: () => open(renderLibraryGapMenu(g, area)) }),
     setRow({ label: "改名", onclick: () => open(...renderUnitTools(unit)) }),
-    single && setRow({ label: "编辑卡片", sub: "回忆问题、答案、类别", onclick: () => open(renderGapEditor(single, area)) }),
     setRow({ label: "合并到…", onclick: () => open(renderMergePicker(unit)) }),
     setRow({ label: unit.ignored ? "取消忽略" : "忽略", sub: unit.ignored ? null : "以后随口一问、顺带指出的小错不再记录",
       onclick: () => patchUnit(unit, { ignored: !unit.ignored }, unit.ignored ? "已取消忽略" : "已忽略，可以在“已忽略”里找回") }),
-    single && setRow({ label: "删除", danger: true, onclick: () => deleteGap(single) }));
+    unit.possible_dup_of && setRow({ label: `合并到「${unit.possible_dup_display}」`,
+      onclick: () => mergeUnit(unit, unit.possible_dup_of, unit.possible_dup_display) }),
+    unit.possible_dup_of && setRow({ label: "标记为不重复",
+      onclick: () => patchUnit(unit, { not_duplicate: true }, "已标记为不重复") }));
 }
 
 // ---------- 底部卡片：页面里点开看详情，不跳页 ----------
@@ -3644,78 +3701,42 @@ async function patchUnit(unit, body, message) {
   loadGaps();
 }
 
-function renderGapDetail(g, several = false) {
-  const [actionName, nextStatus] = {
-    observing: ["加入复习", "active"],
-    active: ["标为较稳定", "solved"],
-    solved: ["重新学习", "active"],
-  }[g.status];
-  const editArea = h("div");
-  const stable = g.stability ? `记得住约 ${g.stability < 1 ? "不到 1" : Math.round(g.stability)} 天 · ` : "";
-  const progress = g.status === "active"
-    ? `${stable}下次复习：${describeDue(g)} · 程度：${g.mastery}`
-    : `程度：${g.mastery}`;
-  return [
-    h("div", { class: "core" }, g.answer),
-    g.unit.extra && h("div", { class: "occ ai-extra" }, h("div", { class: "label" }, "拓展 · AI 补充"),
-      h("div", { class: "md" }, ...renderMarkdown(g.unit.extra))),
-    h("div", { class: "muted" }, progress),
-    ...g.encounters.map(renderEncounter),
-    g.reviews.length > 0 && renderReviewHistory(g.reviews),
-    editArea,
-    // 每张卡只留一个主要动作；编辑、删除在右上角 ⋯ 里（一个单元有几张卡时，每张卡下面留两个小字按钮）
-    h("div", { class: "actions sheet-actions" },
-      h("button", { class: "primary", onclick: () => setGapStatus(g, nextStatus) }, actionName),
-      several && h("button", { class: "ghost", onclick: () => editArea.replaceChildren(renderGapEditor(g, editArea)) }, "编辑"),
-      several && h("button", { class: "ghost btn-bad", onclick: () => deleteGap(g) }, "删除")),
-  ];
-}
-
-function describeReview(r) {
-  if (r.verdict === "solved") return "标为较稳定";
-  if (r.mode === "self") return r.verdict === "pass" ? "想起来了" : "没想起来";
-  if (r.mode === "chat") return { pass: "✅ 自己用对了", used: "📝 自己用对了", fail: "❌ 又没用对" }[r.verdict] || r.verdict;
-  if (r.mode === "drill") return { pass: "✅ 直接答对", partial: "🟡 提示后答对", fail: "❌ 没答对" }[r.verdict] || r.verdict;
-  return VERDICTS[r.verdict] || r.verdict;
-}
-
-function renderReviewHistory(reviews) {
-  return h("div", { class: "occ" },
-    h("div", { class: "label" }, "复习记录（最近 10 次）"),
-    ...reviews.slice().reverse().map((r) => h("div", { class: "review-row" },
-      h("span", { class: "muted" }, `${r.created_at.slice(5, 10).replace("-", "/")} ${MODE_NAMES[r.mode] || r.mode}　`),
-      describeReview(r),
-      r.disputed && h("span", { class: "muted" }, "（纠正过 AI）"),
-      r.answer_text && h("span", { class: "muted" }, `　“${r.answer_text}”`),
-      ["chat", "drill"].includes(r.mode) && r.conversation_id && h("button", { class: "ghost small-link",
-        onclick: () => openConversationFromGap(r.conversation_id) }, "查看对话 ›"))));
-}
-
 function renderGapEditor(g, area) {
-  const question = h("textarea", { class: "answer-input", rows: "2" }, g.recall_question);
-  const answer = h("textarea", { class: "answer-input", rows: "3" }, g.answer);
-  const category = h("select", {}, ...CATEGORIES.map((t) => h("option", { value: t, selected: t === g.category ? "" : null }, t)));
-  const label = h("select", {}, ...LABELS.map((t) => h("option", { value: t, selected: t === g.label ? "" : null }, t)));
+  const fields = {
+    card_title: h("input", { value: g.card?.title || unitLabel(g.unit) }),
+    card_content: h("textarea", { class: "answer-input", rows: "3" }, g.card?.content ?? g.answer),
+    card_category: h("select", {}, ...CARD_CATEGORIES.map((t) => h("option", { value: t, selected: t === gapCategory(g) ? "" : null }, t))),
+    recall_question: h("textarea", { class: "answer-input", rows: "2" }, g.recall_question),
+    answer: h("textarea", { class: "answer-input", rows: "3" }, g.answer),
+    category: h("select", {}, ...CATEGORIES.map((t) => h("option", { value: t, selected: t === g.category ? "" : null }, t))),
+    label: h("select", {}, ...LABELS.map((t) => h("option", { value: t, selected: t === g.label ? "" : null }, t))),
+  };
+  const original = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value]));
   const save = async () => {
+    const changed = Object.fromEntries(Object.entries(fields)
+      .filter(([key, input]) => input.value !== original[key])
+      .map(([key, input]) => [key, input.value]));
+    if (!Object.keys(changed).length) return area.replaceChildren(renderLibraryGapMenu(g, area));
     let res;
     try {
-      res = await api(`/api/gaps/${g.id}`, jsonBody("PATCH", {
-        recall_question: question.value, answer: answer.value, category: category.value, label: label.value,
-      }));
+      res = await api(`/api/gaps/${g.id}`, jsonBody("PATCH", changed));
     } catch (e) {
       return toast(e.message, 4000);
     }
     toast(res.merged ? "这个单元已经有同类的卡片，已经合成一张" : "已保存");
-    gapState.open.add(res.id);
+    if (gapState.sheet?.gapId === g.id) gapState.sheet.gapId = res.id;
     loadGaps();
   };
   return h("div", { class: "editor" },
-    h("div", { class: "label" }, "回忆问题（卡片正面）"), question,
-    h("div", { class: "label" }, "答案（卡片背面）"), answer,
-    h("div", { class: "edit-row" }, h("label", {}, "类别 ", category), h("label", {}, "卡在哪 ", label)),
+    h("div", { class: "edit-row" }, h("label", {}, "标题 ", fields.card_title)),
+    h("label", {}, "正文", fields.card_content),
+    h("div", { class: "edit-row" }, h("label", {}, "类别 ", fields.card_category)),
+    h("details", { class: "gap-review-options" }, h("summary", {}, "复习设置"),
+      h("label", {}, "回忆问题", fields.recall_question), h("label", {}, "复习答案", fields.answer),
+      h("div", { class: "edit-row" }, h("label", {}, "复习类别 ", fields.category), h("label", {}, "卡在哪 ", fields.label))),
     h("div", { class: "actions" },
       h("button", { class: "primary", onclick: save }, "保存"),
-      h("button", { onclick: () => area.replaceChildren() }, "取消")));
+      h("button", { onclick: () => area.replaceChildren(renderLibraryGapMenu(g, area)) }, "取消")));
 }
 
 async function setGapStatus(g, status) {
@@ -3728,12 +3749,7 @@ async function deleteGap(g) {
   if (!(await chooseDialog(`删除「${g.unit.display}（${g.category} · ${g.label}）」及其所有遭遇记录？`,
     [{ label: "删除", value: true, class: "btn-danger" }, { label: "取消", value: null }]))) return;
   await api(`/api/gaps/${g.id}`, { method: "DELETE" });
-  gapState.open.delete(g.id);
   loadGaps();
-}
-
-function openConversationFromGap(convId) {
-  openConversation(convId);
 }
 
 // ---------- 复习 ----------
@@ -4251,10 +4267,7 @@ $("#sel-bar").addEventListener("click", (e) => {
 // ---------- 记录过的 GAP：从资料页、历史里跳过去 ----------
 
 function openGapFromRecord(g) {
-  $("#gap-search").value = "";
-  gapState.category = "";
-  gapState.pending = { gapId: g.gap_id };
-  showTab("gaps");
+  openGapDetail(g.gap_id);
 }
 
 // ---------- 登录 ----------
@@ -4358,8 +4371,11 @@ async function loadHistory() {
 }
 
 // 往天的会话只能查看；今天的回到打字页
-async function openDay(convId) {
-  if (convId === state.convId) { historyRequest++; return showPage("chat"); }
+async function openDay(convId, messageId = null) {
+  if (convId === state.convId && (!state.day || state.day === todayKey())) {
+    historyRequest++;
+    return showPage("chat", { messageId });
+  }
   if (currentPage !== "history") showPage("history");
   const request = ++historyRequest, epoch = navigationEpoch;
   const conv = await api(`/api/conversations/${convId}`).catch(err => {
@@ -4375,6 +4391,7 @@ async function openDay(convId) {
     h("p", { class: "muted day-note" }, "往天的对话只能查看"),
     h("div", { class: "day-messages" },
       ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
+  findConversationSource(view, messageId)?.scrollIntoView({ block: "center", behavior: "instant" });
 }
 
 // ---------- 设置：一条一条的分组列表（大厂 App 那样）；复杂的（账号、人设、关于我）点进去编辑 ----------

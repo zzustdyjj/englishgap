@@ -46,6 +46,9 @@ class TTSIn(BaseModel):
 class GapPatch(BaseModel):
     recall_question: str | None = None
     answer: str | None = None
+    card_title: str | None = None
+    card_content: str | None = None
+    card_category: Literal["单词", "表达", "语法", "发音", "听力", "语用", "其他"] | None = None
     status: Literal["observing", "active", "solved"] | None = None
     gap_type: Literal["看不懂", "不会用", "说错写错", "听不出", "分不清"] | None = None
     skills: list[Literal["读", "听", "说", "写"]] | None = None

@@ -1,0 +1,216 @@
+from datetime import datetime
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app import models
+from app.db import Base
+from app.gap_card_import import save_day
+from app.serializers import gap_out
+from app.tenant import scope
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as db:
+            yield db
+    finally:
+        engine.dispose()
+
+
+def _gap(db):
+    unit = models.Unit(unit_type="word", key="penny", display="penny")
+    gap = models.Gap(unit=unit, gap_type="看不懂", category="单词", answer="旧版答案")
+    db.add(gap)
+    db.flush()
+    return gap
+
+
+def _conversation(db):
+    conv = models.Conversation()
+    db.add(conv)
+    db.flush()
+    return conv
+
+
+def _message(db, conv, role="user", **kwargs):
+    msg = models.Message(conversation_id=conv.id, role=role, **kwargs)
+    db.add(msg)
+    db.flush()
+    return msg
+
+
+def _ref(msg):
+    return {"message_id": msg.id, "revision": msg.revision}
+
+
+def test_night_import_matches_an_old_gap_without_resetting_reviews_and_reuses_receipt(db):
+    gap = _gap(db)
+    conv = _conversation(db)
+    at = datetime(2026, 11, 14, 12)
+    question = _message(db, conv, text="penny 是什么意思？", created_at=at)
+    reply = _message(db, conv, role="assistant", text="一便士。\n\n其他内容。", created_at=at)
+    gap.encounters.append(models.Encounter(conversation_id=conv.id, question="penny 的含义"))
+    gap.review_count, gap.status, gap.due_at = 3, 'active', at
+    item = {"title": "penny 在这句话里的意思", "category": "单词", "subtype": "词义理解",
+            "evidence_ids": [question.id], "answer_refs": [{"message_id": reply.id, "paragraphs": [1]}],
+            "content": [{"message_id": reply.id, "text": "一便士。"}]}
+    with scope('owner'):
+        result = save_day(db, '2026-11-14', 'a' * 64, [item])
+        assert result['matched'] == 1 and result['created'] == 0
+        assert save_day(db, '2026-11-14', 'a' * 64, [item])['reused']
+    assert (gap.review_count, gap.status, gap.due_at) == (3, 'active', at)
+    assert gap_out(gap)['card']['content'] == '一便士。'
+
+
+def test_night_import_rejects_foreign_quotes_and_other_accounts(db):
+    conv = _conversation(db)
+    at = datetime(2026, 11, 14, 12)
+    question = _message(db, conv, text="penny 是什么意思？", created_at=at)
+    reply = _message(db, _conversation(db), role="assistant", text="引用。", created_at=at)
+    item = {"title": "penny 的意思", "category": "单词", "subtype": "词义理解",
+            "evidence_ids": [question.id], "answer_refs": [{"message_id": reply.id, "paragraphs": [1]}],
+            "content": [{"message_id": reply.id, "text": "引用。"}]}
+    with scope('a' * 32), pytest.raises(ValueError, match='first001'):
+        save_day(db, '2026-11-14', 'b' * 64, [item])
+    with scope('owner'):
+        result = save_day(db, '2026-11-14', 'b' * 64, [item])
+    assert result['invalid'] == 1 and result['created'] == 0
+
+
+def test_legacy_card_links_to_known_live_conversation_without_guessing_message(db):
+    gap = _gap(db)
+    conv = _conversation(db)
+    _message(db, conv, text="无从核实是哪一句")
+    gap.encounters.append(models.Encounter(conversation_id=conv.id, image_path="legacy.png"))
+    db.flush()
+
+    assert gap_out(gap)["card"] == {
+        "title": "penny",
+        "content": "旧版答案",
+        "images": ["/uploads/legacy.png"],
+        "conversation_id": conv.id,
+        "message_id": None,
+        "category": "单词",
+        "subtype": "",
+    }
+
+
+def test_legacy_card_uses_verified_image_bearing_source(db):
+    gap = _gap(db)
+    first, latest, unrelated = (_conversation(db) for _ in range(3))
+    eligible = _message(db, first, image_path="one.png", more_images=["two.png"])
+    text_only = _message(db, latest)
+    wrong_conversation = _message(db, unrelated, image_path="wrong.png")
+    wrong_role = _message(db, latest, role="assistant", image_path="assistant.png")
+    deleted = _message(db, latest, deleted_at=datetime.now(), image_path="deleted.png")
+    gap.encounters.extend([
+        models.Encounter(conversation_id=first.id, source_records={str(eligible.id): {}}),
+        models.Encounter(conversation_id=latest.id, source_records={
+            str(text_only.id): {}, str(wrong_conversation.id): {},
+            str(wrong_role.id): {}, str(deleted.id): {}, "legacy": {},
+        }),
+    ])
+    db.flush()
+
+    card = gap_out(gap)["card"]
+    assert (card["conversation_id"], card["message_id"]) == (first.id, eligible.id)
+    assert card["images"] == ["/uploads/one.png", "/uploads/two.png"]
+
+
+def test_imported_card_reads_only_selected_live_answer_paragraphs(db):
+    gap = _gap(db)
+    first, second, unrelated = (_conversation(db) for _ in range(3))
+    text_only = _message(db, first)
+    images = _message(db, second, image_path="evidence.png", more_images=["another.png"])
+    answer = _message(db, first, role="assistant", text="[复习:42] 第一段\n \t\n第二段\n\n 第三段")
+    nearby = _message(db, unrelated, role="assistant", text="其他对话")
+    deleted = _message(db, second, role="assistant", text="垃圾箱", deleted_at=datetime.now())
+    changed = _message(db, second, role="assistant", text="重写后的回答", revision=1)
+    gap.card = models.GapCard(
+        title="新卡片", category="表达", subtype="常用搭配",
+        sources=[_ref(text_only), _ref(images)],
+        answer_refs=[
+            {**_ref(answer), "paragraphs": [1, 3, 999, 0]},
+            {**_ref(nearby), "paragraphs": [1]},
+            {**_ref(deleted), "paragraphs": [1]},
+            {**_ref(changed), "revision": 0, "paragraphs": [1]},
+            {**_ref(text_only), "paragraphs": [1]},
+        ],
+    )
+    db.flush()
+
+    result = gap_out(gap)
+    assert result["category"] == "单词"
+    assert result["card"] == {
+        "title": "新卡片",
+        "content": "第一段\n\n 第三段",
+        "images": ["/uploads/evidence.png", "/uploads/another.png"],
+        "conversation_id": second.id,
+        "message_id": images.id,
+        "category": "表达",
+        "subtype": "常用搭配",
+    }
+
+    text_only.deleted_at = datetime.now()
+    images.revision += 1
+    db.flush()
+    card = gap_out(gap)["card"]
+    assert (card["content"], card["images"], card["conversation_id"], card["message_id"]) == ("", [], None, None)
+
+
+def test_imported_card_with_no_citations_stays_blank(db):
+    gap = _gap(db)
+    gap.card = models.GapCard(title="没找到可引用段落")
+    db.flush()
+    assert gap_out(gap)["card"]["content"] == ""
+
+
+def test_manual_legacy_card_keeps_original_context_when_display_is_edited(db):
+    gap = _gap(db)
+    conv = _conversation(db)
+    original = _message(db, conv, image_path="original.png")
+    gap.encounters.append(models.Encounter(conversation_id=conv.id, source_records={str(original.id): {}}))
+    gap.card = models.GapCard(title=gap.unit.display, title_override="编辑后的题目")
+    db.flush()
+
+    card = gap_out(gap)["card"]
+    assert card["title"] == "编辑后的题目"
+    assert card["content"] == "旧版答案"
+    assert card["message_id"] == original.id
+    assert card["images"] == ["/uploads/original.png"]
+
+    gap.card.content_override = ""
+    db.flush()
+    assert gap_out(gap)["card"]["content"] == ""
+
+
+def test_editing_imported_title_cannot_restore_invalidated_source_text(db):
+    gap = _gap(db)
+    conv = _conversation(db)
+    original = _message(db, conv, image_path="old.png", revision=1)
+    answer = _message(db, conv, role="assistant", text="不应显示这段回答")
+    gap.card = models.GapCard(
+        title="原标题", title_override="明确编辑的标题",
+        sources=[{**_ref(original), "revision": 0}],
+        answer_refs=[{**_ref(answer), "paragraphs": [1]}],
+    )
+    db.flush()
+
+    card = gap_out(gap)["card"]
+    assert (card["title"], card["content"], card["images"]) == ("明确编辑的标题", "", [])
+
+
+def test_deleting_unloaded_gap_removes_card(db):
+    gap = _gap(db)
+    gap.card = models.GapCard(title="随 GAP 删除")
+    db.commit()
+    gap_id = gap.id
+    db.expunge_all()
+    db.delete(db.get(models.Gap, gap_id))
+    db.commit()
+    assert db.get(models.GapCard, gap_id) is None
