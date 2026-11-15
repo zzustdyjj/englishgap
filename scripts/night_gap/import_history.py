@@ -70,7 +70,8 @@ def main():
     parser.add_argument('--report-root', type=Path, required=True)
     parser.add_argument('--backup', type=Path)
     args = parser.parse_args()
-    if os.environ.get('ENGLISHGAP_CHANNEL') != 'first001' or not config.ACCOUNTS_ENABLED:
+    if (os.environ.get('ENGLISHGAP_CHANNEL') != 'first001' or not config.ACCOUNTS_ENABLED
+            or os.environ.get('ENGLISHGAP_NIGHT_ACCOUNT_ID', 'owner') != 'owner'):
         raise SystemExit('First001 server channel required')
     os.umask(0o077)
     with sqlite3.connect((config.STORAGE_ROOT / 'accounts.sqlite3').resolve().as_uri() + '?mode=ro', uri=True) as db:

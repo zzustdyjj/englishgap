@@ -5,7 +5,6 @@ from datetime import date, timedelta
 import hashlib
 import json
 import mimetypes
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -13,15 +12,13 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-if os.environ.get('ENGLISHGAP_CHANNEL') != 'first001':
-    raise SystemExit('The night GAP worker requires the first001 channel environment')
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import httpx
 from app import config, markers
 from app.grammar_points import GRAMMAR_POINTS
+from app.night_gap_scope import worker_settings
 
-owner_data = config.STORAGE_ROOT.resolve()
-report_root = Path(os.environ.get('ENGLISHGAP_NIGHT_REPORT_ROOT', '/opt/englishgap/reports/gap-night-harness')).resolve()
+account, account_data, report_root = worker_settings()
 
 taxonomy = {
     '单词': '词义理解、多义词辨析、近义词辨析、感情色彩、词形与构词、词的用法限制、拼写'.split('、'),
@@ -76,7 +73,7 @@ day = next((arg.partition('=')[2] for arg in sys.argv if arg.startswith('--day='
 learning_date = date.fromisoformat(day)
 start = f'{learning_date} 04:00:00'
 end = f'{learning_date + timedelta(days=1)} 04:00:00'
-db = sqlite3.connect((owner_data / 'app.db').as_uri() + '?mode=ro', uri=True)
+db = sqlite3.connect((account_data / 'app.db').as_uri() + '?mode=ro', uri=True)
 db.row_factory = sqlite3.Row
 rows = db.execute('''SELECT id,conversation_id,role,text,image_path,more_images,audio_path
     FROM messages WHERE deleted_at IS NULL AND role IN ('user','assistant')
@@ -121,7 +118,7 @@ ocr_seconds=None
 image_usage=Counter()
 parsed_images={}
 if with_parsed_images:
-    root = (owner_data / 'uploads').resolve()
+    root = (account_data / 'uploads').resolve()
 
     def read_image(task):
         mid,index,name=task
@@ -163,7 +160,7 @@ print('input', len(transcript), 'user', len(user_ids), 'raw images sent', image_
 
 user_content = json.dumps({'valid_user_evidence_ids':sorted(user_ids),'transcript':transcript}, ensure_ascii=False)
 if with_images:
-    root = (owner_data / 'uploads').resolve()
+    root = (account_data / 'uploads').resolve()
     user_content = [{'type':'text','text':'允许用作 GAP 证据的用户消息 ID：'+json.dumps(sorted(user_ids))+'。以下是按顺序排列的原对话。'}]
     pending = []
     for msg in transcript:
@@ -370,7 +367,7 @@ if prompt_override:
     suffix += '-' + prompt_variant
 if strict_schema:
     suffix += '-strict'
-folder = report_root / time.strftime(f'first001-qwen38-discover-{learning_date:%Y%m%d}-%H%M%S' + suffix)
+folder = report_root / time.strftime(f'{account}-qwen38-discover-{learning_date:%Y%m%d}-%H%M%S' + suffix)
 if extraction_dir:
     from gap_night_harness import atomic_text, stage_path
     folder = stage_path(extraction_dir, 'extraction')

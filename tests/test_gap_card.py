@@ -5,7 +5,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app import models
-from app.db import Base
+from app import accounts, config, night_gap_job
+from app.db import Base, SessionLocal, init_db
 from app.gap_card_import import save_day
 from app.serializers import gap_out
 from app.tenant import scope
@@ -46,6 +47,61 @@ def _message(db, conv, role="user", **kwargs):
 
 def _ref(msg):
     return {"message_id": msg.id, "revision": msg.revision}
+
+
+def test_nightly_developer_pair_is_scoped_and_cheng_starts_on_enrollment_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'STORAGE_ROOT', tmp_path)
+    monkeypatch.setattr(config, 'ACCOUNTS_ENABLED', True)
+    monkeypatch.setenv('ENGLISHGAP_CHANNEL', 'first001')
+    monkeypatch.setenv('ENGLISHGAP_NIGHT_REPORT_ROOT', str(tmp_path / 'night-reports'))
+    monkeypatch.setenv('ENGLISHGAP_NIGHT_CHENG_FROM', '2026-11-15')
+    accounts.initialize()
+    cheng, mma = 'c' * 32, 'd' * 32
+    with accounts.database() as db:
+        db.executemany('INSERT INTO users(id, username, created_at) VALUES (?, ?, 0)', [(cheng, 'cheng'), (mma, 'mma')])
+    with scope(cheng):
+        assert night_gap_job.enabled()
+        assert not night_gap_job.covers('2026-11-14')
+        assert night_gap_job.covers('2026-11-15')
+        monkeypatch.setenv('ENGLISHGAP_NIGHT_ACCOUNT_ID', cheng)
+        from app.night_gap_scope import worker_settings
+        assert worker_settings() == ('cheng', tmp_path / 'users' / cheng, tmp_path / 'night-reports' / 'cheng')
+    with scope('owner'):
+        assert night_gap_job.covers('2026-11-14')
+    with scope(mma):
+        assert not night_gap_job.enabled()
+    monkeypatch.setenv('ENGLISHGAP_NIGHT_ACCOUNT_ID', mma)
+    with pytest.raises(ValueError, match='night GAP'):
+        worker_settings()
+
+    from app import tenant
+    started = {}
+
+    def thread(*, target, args, **kwargs):
+        started[args[0]] = tenant.owner()
+        return type('MockThread', (), {'start': lambda self: None})()
+
+    monkeypatch.setattr(tenant, 'Thread', thread)
+    night_gap_job.start()
+    assert started == {'first001': 'owner', 'cheng': cheng}
+
+    with scope(cheng):
+        init_db()
+        with SessionLocal() as db:
+            conv = _conversation(db)
+            at = datetime(2026, 11, 15, 12)
+            question = _message(db, conv, text='penny 是什么意思？', created_at=at)
+            reply = _message(db, conv, role='assistant', text='一便士。', created_at=at)
+            item = {'title': 'penny 的含义', 'category': '单词', 'subtype': '词义理解',
+                    'evidence_ids': [question.id], 'answer_refs': [{'message_id': reply.id, 'paragraphs': [1]}],
+                    'content': [{'message_id': reply.id, 'text': '一便士。'}]}
+            assert save_day(db, '2026-11-15', 'a' * 64, [item])['created'] == 1
+            db.commit()
+    with scope('owner'):
+        init_db()
+        with SessionLocal() as db:
+            assert db.query(models.GapCard).count() == 0
+            assert not night_gap_job.admitted(db, '2026-11-15')
 
 
 def test_night_import_matches_an_old_gap_without_resetting_reviews_and_reuses_receipt(db):

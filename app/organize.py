@@ -96,13 +96,12 @@ def due(db, now: datetime | None = None) -> list[int]:
     today = daily.day_key(now)
     oldest = (date.fromisoformat(today) - timedelta(days=NIGHTLY_LOOKBACK_DAYS)).isoformat()
     ids = []
-    agent = night_gap_job.enabled()
     for c in db.scalars(select(Conversation).order_by(Conversation.id)):
         if c.organize_status in ("running", "failed"):
             continue
         day = daily.day_of(c)
-        if agent and oldest <= day < today and not night_gap_job.admitted(db, day):
-            continue  # The owner agent writes the new learning points first.
+        if oldest <= day < today and night_gap_job.covers(day) and not night_gap_job.admitted(db, day):
+            continue  # Let the account's night agent write the new learning points first.
         if oldest <= day < today and extract.pending_count(c):
             ids.append(c.id)
     return ids

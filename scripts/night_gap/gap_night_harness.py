@@ -11,14 +11,18 @@ import sys
 import time
 
 
-ROOT = Path(os.environ.get('ENGLISHGAP_NIGHT_REPORT_ROOT', '/opt/englishgap/reports/gap-night-harness'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from app.night_gap_scope import worker_settings
+
+
 VERSION = 'v1'
 
 
 def stage_path(value, stage):
+    account, _, root = worker_settings()
     path = Path(value).resolve()
-    if (path.name != stage or path.parent.parent != ROOT.resolve()
-            or not re.fullmatch(r'first001-\d{4}-\d{2}-\d{2}-v\d+-[a-f0-9]{64}', path.parent.name)):
+    if (path.name != stage or path.parent.parent != root
+            or not re.fullmatch(rf'{account}-\d{{4}}-\d{{2}}-\d{{2}}-v\d+-[a-f0-9]{{64}}', path.parent.name)):
         raise ValueError('stage directory outside the harness workspace')
     return path
 
@@ -135,9 +139,10 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     day = args.day.isoformat()
+    account, _, root = worker_settings()
     cmd = command(day)
     snapshot, user_count = fingerprint(cmd)
-    folder = ROOT / f'first001-{day}-{VERSION}-{snapshot}'
+    folder = root / f'{account}-{day}-{VERSION}-{snapshot}'
     folder.mkdir(parents=True, exist_ok=True)
 
     def worker(step, flags, timeout):

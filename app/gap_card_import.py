@@ -12,9 +12,10 @@ import unicodedata
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from . import markers, taxonomy, tenant
+from . import markers, taxonomy
 from .db import Base
 from .models import Encounter, Gap, GapCard, Message, Unit
+from .night_gap_scope import account_name
 from sqlalchemy import JSON, String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,9 +38,9 @@ def window(day):
     return start, start + timedelta(days=1)
 
 
-def read_completed(root, path):
+def read_completed(root, path, account='first001'):
     root, path = Path(root).resolve(), Path(path).resolve()
-    if path.parent != root or not path.name.startswith('first001-'):
+    if path.parent != root or not path.name.startswith(f'{account}-'):
         raise ValueError('GAP 报告不在账号的整理目录内')
     state = json.loads((path / 'state.json').read_text(encoding='utf-8'))
     report = json.loads((path / 'extraction/report.json').read_text(encoding='utf-8'))
@@ -51,7 +52,7 @@ def read_completed(root, path):
             or not isinstance(review.get('gaps'), list) or metrics.get('after') != len(review['gaps'])):
         raise ValueError('GAP 报告尚未完成或验收文件不一致')
     day = date.fromisoformat(report['day']).isoformat()
-    if day != metrics['day'] or not path.name.startswith(f'first001-{day}-'):
+    if day != metrics['day'] or not path.name.startswith(f'{account}-{day}-'):
         raise ValueError('GAP 报告日期不一致')
     return day, snapshot, review['gaps']
 
@@ -143,8 +144,8 @@ def label_for(category, subtype):
 
 def save_day(db, day, snapshot, candidates):
     """One transaction per day. The caller owns commit and rollback."""
-    if tenant.owner() != 'owner':
-        raise ValueError('历史整理只允许 first001')
+    if account_name() is None:
+        raise ValueError('GAP 整理只允许 first001 和 cheng')
     receipt = db.get(GapAgentDay, day)
     if receipt and receipt.snapshot == snapshot:
         return {**receipt.stats, 'reused': True}
@@ -250,7 +251,10 @@ def save_day(db, day, snapshot, candidates):
 
 
 def import_completed(db, root, path, expected_snapshot):
-    day, snapshot, cards = read_completed(root, path)
+    account = account_name()
+    if account is None:
+        raise ValueError('GAP 整理只允许 first001 和 cheng')
+    day, snapshot, cards = read_completed(root, path, account)
     if expected_snapshot != snapshot:
         raise ValueError('报告使用了过期的原对话快照')
     return save_day(db, day, snapshot, cards)
