@@ -1,5 +1,5 @@
 // Saturn：GAP 库。环由你的 GAP 组成，一个 GAP 一块石头——颜色是类别，越亮记得越牢，今天到期的在发光。
-// 两种看法（右上角小眼睛里切换，镜头飞过去）：全景——整颗土星，石头绕着转；
+// 右上角小眼睛中可切换全景、近景和独立星图。
 // 近景——贴近星环，星球只露出一角，斜着的环横穿屏幕，环由一道道彩色光丝和细尘组成，GAP 是其中更亮的光点。
 // 底部图例点一类：这一类亮着，其他的隐下去。右上角进 GAP 列表、库状态。
 // 在 App 里从首页左划进来（嵌在 iframe 里，背景透明，底下是 Iris 的雾）。
@@ -582,34 +582,83 @@ function applyUi(off) {
   $("#ui-toggle").setAttribute("aria-label", off ? "显示文字、换看法" : "看法、隐藏文字");
 }
 try { applyUi(localStorage.getItem("solarUiOff") === "1"); } catch {}
-// 小眼睛：点一下出一个小菜单——换一种看法（近景 / 全景），或者隐藏文字只看土星
+let constellationFrame, planetMode = "full", saturnVisible = !embedded;
+const inConstellation = () => document.body.dataset.view === "constellation";
+
+function syncConstellation() {
+  constellationFrame?.contentWindow?.postMessage({
+    type: "constellation:visibility", visible: saturnVisible && inConstellation(),
+    sat: getComputedStyle(document.documentElement).getPropertyValue("--sat").trim(),
+  }, location.origin);
+}
+
+function showConstellation() {
+  if (!constellationFrame) {
+    constellationFrame = document.createElement("iframe");
+    constellationFrame.id = "constellation-frame";
+    constellationFrame.src = "/static/saturn-constellation.html?v=20261116-1";
+    constellationFrame.title = "星图";
+    constellationFrame.addEventListener("load", syncConstellation);
+    canvas.after(constellationFrame);
+  }
+  constellationFrame.hidden = false;
+  syncConstellation();
+}
+
 function setView(mode, animate = true) {
+  const leavingConstellation = inConstellation() && mode !== "constellation";
+  document.body.dataset.view = mode;
+  $("#title").textContent = inConstellation() ? "星图" : "Saturn";
+  $("#ui-toggle").setAttribute("aria-label", "视图");
+  try { localStorage.setItem("saturnView", mode); } catch {}
+  if (inConstellation()) {
+    stop();
+    clearTimeout(loadTimer);
+    if (saturnVisible) showConstellation();
+    return;
+  }
+  if (constellationFrame) constellationFrame.hidden = true;
+  syncConstellation();
+  planetMode = mode;
+  try { localStorage.setItem("saturnPlanetView", mode); } catch {}
   near.target = mode === "near" ? 1 : 0;
   // Spend extra pixels only on the close-up's thin curves, without enabling MSAA.
   const ratio = Math.min(devicePixelRatio || 1, near.target ? 3 : 1.5); // 静态近景贴图按设备像素显示；全景保留原性能上限
   if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); resize(); }
   if (!animate) near.m = near.target;
   // （3D 的近景光丝不再用：过渡只留一套环）
-  document.body.dataset.view = mode;
-  try { localStorage.setItem("saturnView", mode); } catch {}
+  if (saturnVisible) start();
+  if (leavingConstellation && saturnVisible) load().catch(console.warn);
 }
-try { setView(localStorage.getItem("saturnView") === "near" ? "near" : "full", false); } catch { setView("full", false); }
+
+const otherPlanetView = () => planetMode === "near" ? "full" : "near";
+function labelPlanetView(selector, mode) {
+  const button = $(selector);
+  button.querySelector("b").textContent = mode === "full" ? "全景" : "近景";
+  button.querySelector("small").textContent = mode === "full" ? "整颗土星，石头绕着转" : "贴近星环，GAP 是环里的光点";
+}
 function toggleViewMenu(open = !$("#view-menu").classList.contains("open")) {
   $("#view-menu").classList.toggle("open", open);
   $("#ui-toggle").setAttribute("aria-expanded", String(open));
   if (!open) return;
-  const isNear = near.target === 1, off = document.body.classList.contains("ui-off");
-  $("#vm-view").querySelector("b").textContent = isNear ? "全景" : "近景";
-  $("#vm-view").querySelector("small").textContent = isNear ? "整颗土星，石头绕着转" : "贴近星环，GAP 是环里的光点";
+  const off = document.body.classList.contains("ui-off");
+  labelPlanetView("#vm-view", inConstellation() ? planetMode : otherPlanetView());
+  $("#vm-planet-alt").hidden = !inConstellation();
+  labelPlanetView("#vm-planet-alt", otherPlanetView());
+  $("#vm-constellation").hidden = inConstellation();
   $("#vm-ui").querySelector("b").textContent = off ? "显示文字" : "隐藏文字";
 }
 $("#ui-toggle").addEventListener("click", (e) => { e.stopPropagation(); toggleViewMenu(); });
-$("#vm-view").addEventListener("click", () => {
+function changeView(mode) {
   toggleViewMenu(false);
   tell({ type: "saturn:haptic", kind: "tick" });
   closeCard();
-  setView(near.target === 1 ? "full" : "near");
-});
+  closeCal();
+  setView(mode);
+}
+$("#vm-view").addEventListener("click", () => changeView(inConstellation() ? planetMode : otherPlanetView()));
+$("#vm-planet-alt").addEventListener("click", () => changeView(otherPlanetView()));
+$("#vm-constellation").addEventListener("click", () => changeView("constellation"));
 $("#vm-ui").addEventListener("click", () => {
   toggleViewMenu(false);
   const off = !document.body.classList.contains("ui-off");
@@ -847,11 +896,12 @@ async function load() {
 }
 
 // ---------- 动画：只在看得见时渲染 ----------
-let running = !embedded, last = performance.now(), loadTimer = 0;
+let running = false, frameId = 0, last = performance.now(), loadTimer = 0;
 // 近景星环随镜头推近浮现；3D 星球始终保留，沿用同一纹理坐标与自转时钟。
 const art = createNearArt(renderer);
 let artFade = 0;
 function frame(now) {
+  if (!running) return;
   const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const k = reduce ? 0.2 : 1;
@@ -940,46 +990,69 @@ function frame(now) {
     const focus = focusConv != null ? 99 : focusCat ? CAT_INDEX[focusCat] ?? -1 : -1;
     art.render({ time: t, spin: near.spin, fade: artFade, focus, light: daylight, sky: daySkyRaw, xf: artXf });
   }
-  if (running) requestAnimationFrame(frame);
+  if (running) frameId = requestAnimationFrame(frame);
 }
 function start() {
   if (running) return;
   running = true;
   last = performance.now();
-  requestAnimationFrame(frame);
+  frameId = requestAnimationFrame(frame);
+}
+function stop() {
+  running = false;
+  cancelAnimationFrame(frameId);
 }
 
 // App 里：父页面告诉我什么时候露出来、什么时候藏起来，以及状态栏的高度
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data) return;
+  if (e.source === constellationFrame?.contentWindow) {
+    if (inConstellation() && e.data.type === "constellation:back") changeView(planetMode);
+    return;
+  }
+  if (e.source !== parent) return;
   if (e.data.type === "saturn:show") {
     for (const k of ["sat", "sab"]) if (e.data[k]) document.documentElement.style.setProperty(`--${k}`, e.data[k]);
+    saturnVisible = true;
+    if (inConstellation()) return showConstellation();
     view.dist = baseDist() + 1.2; // 每次进来都从稍远处推近一点
     start();
     // 拉最新的 GAP 等滑进来以后再做：滑动途中解析数据、重建石头会顿一下
     clearTimeout(loadTimer);
     loadTimer = setTimeout(() => load().catch((err) => console.warn(err)), 450);
   } else if (e.data.type === "saturn:hide") {
-    running = false;
+    saturnVisible = false;
+    stop();
+    syncConstellation();
     toggleViewMenu(false);
     clearTimeout(loadTimer);
     closeCard();
     closeCal();
   } else if (e.data.type === "saturn:back") {
     if ($("#view-menu").classList.contains("open")) return toggleViewMenu(false);
+    if (inConstellation()) return changeView(planetMode);
     if (closeCal()) return;
     if ($("#card").classList.contains("open")) return closeCard();
     goHome();
   }
 });
 
+let savedView = "full";
+try {
+  if (localStorage.getItem("saturnPlanetView") === "near") planetMode = "near";
+  const saved = localStorage.getItem("saturnView");
+  if (["near", "constellation"].includes(saved)) savedView = saved;
+} catch {}
+setView(savedView, false);
+
 if (!embedded) {
   load().catch((e) => console.warn(e));
-  requestAnimationFrame(frame);
 } else {
   placeCamera();
   renderer.render(scene, camera);
   tell({ type: "saturn:ready" });
   // 在后台先装好时就把石头排好，第一次划进来就是满的
-  setTimeout(() => load().then(() => !running && renderer.render(scene, camera)).catch((err) => console.warn(err)), 800);
+  setTimeout(() => {
+    if (!inConstellation()) load().then(() => !running && !inConstellation() && renderer.render(scene, camera)).catch(console.warn);
+  }, 800);
 }

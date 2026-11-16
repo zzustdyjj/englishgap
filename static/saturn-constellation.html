@@ -1,0 +1,1218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#110e0d">
+<title>星图 · Saturn English</title>
+<style>
+:root { color-scheme: dark; --sat: env(safe-area-inset-top, 0px); }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+.sky { position: absolute; inset: 0; overflow: hidden; isolation: isolate; background: var(--bg, #110e0d); }
+.sky::before, .sky::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.sky::before { background: radial-gradient(ellipse at 48% 46%, var(--wash, #73513c), transparent 69%); opacity: var(--wash-opacity, 0); }
+.sky::after { background: linear-gradient(#0005, transparent 23%, transparent 76%, #0006); }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
+.overview { position: absolute; z-index: 1; top: calc(var(--sat) + 80px); left: 14px; width: 106px; height: 126px;
+  border-radius: 13px; border: 1px solid #c8a78a37; background: #17120eb5; overflow: hidden; margin: 0; pointer-events: none; }
+@media (min-width: 700px) { .overview { top: calc(var(--sat) + 94px); left: 28px; width: 144px; height: 167px; } }
+</style>
+</head>
+<body>
+<main class="sky" aria-label="星图">
+  <canvas id="sky" tabindex="0" aria-label="拖动探索星图，双指缩放"></canvas>
+  <figure class="overview" aria-label="星图全景，小土星标出镜头位置"><canvas id="overview-canvas" aria-hidden="true"></canvas></figure>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const canvas = $("sky");
+  const ctx = canvas.getContext("2d", { alpha: true });
+  const TAU = Math.PI * 2;
+  const DEG = Math.PI / 180;
+  const NEAR = .16;
+  const STAR_COUNT = 1080;
+  const bodies = ["sun", "arc", "comet"];
+  const embedded = parent !== window && location.protocol !== "file:";
+  let foreground = !embedded;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const settings = Object.freeze({
+    auto: !reducedMotion,
+    showOverview: true,
+    "speed": 2.7,
+    "pitchLimit": 10,
+    "pitchFollow": 140,
+    "fov": 70,
+    "orbitRadius": 1.8,
+    "heading": -180,
+    "lift": 0.4,
+    "smooth": 100,
+    "depth": 70,
+    "exposure": 190,
+    "planetSize": 68,
+    "background": "#110e0d",
+    "wash": "#474747",
+    "washStrength": 0,
+    "starColor": "#bdfff4",
+    "starSize": 230,
+    "starBrightness": 100,
+    "glow": 28,
+    "sizeSpread": 140,
+    "lightSpread": 75,
+    "bigFraction": 12,
+    "temperature": 100,
+    "shape": 100,
+    "twinkle": 67,
+    "twinkleRate": 152,
+    "lineColor": "#d1a789",
+    "selectedColor": "#6ae7f0",
+    "density": 54,
+    "opacity": 100,
+    "lineWidth": 2.04,
+    "maxLength": 1.44,
+    "edgeStyle": "dust",
+    "curve": 100,
+    "edgeTexture": 51,
+    "edgeDust": 51,
+    "dolly": 50,
+    "distanceDim": 55,
+    "nearCap": 3.2,
+    "dustClumps": 0,
+    "dustGap": 0,
+    "dustSpread": 100,
+    "focusThread": 46,
+    "arcBrightness": 86,
+    "arcSize": 4,
+    "arcDistance": 26,
+    "arcSpan": 178,
+    "arcAzimuth": 151,
+    "arcAltitude": 3.3,
+    "arcTilt": -37,
+    "arcColor": "#d28b2d",
+    "arcFeather": 62,
+    "cometBrightness": 72,
+    "cometSize": 3.3,
+    "sunDistance": 0, "sunAzimuth": 0, "sunAltitude": 0,
+    "cometDistance": 33.7, "cometAzimuth": 283, "cometAltitude": 6.10
+  });
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+  function random(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+  const rand = random(5137023);
+  const stars = Array.from({ length: STAR_COUNT }, (_, id) => {
+    const grit = random((Math.imul(id + 23, 52849511) ^ 938227) >>> 0);
+    const chance = grit(), sizeSeed = grit(), energy = grit(), warmth = grit(), angleSeed = grit();
+    const winks = grit() < .45, frequency = .6 + grit() * 2.2, phase = grit() * TAU;
+    const lobes = Array.from({length: 6}, () => .72 + grit() * .40);
+    const angle = rand() * TAU;
+    let z = (rand() - .5) * 8.8;
+    const shell = 3.56 * (1 + .10 * Math.sin(angle * 3 + z * 1.34) + .068 * Math.cos(z * 1.6));
+    const tapered = shell * (1 - .18 * (Math.abs(z) / 4.4) ** 4);
+    const radius = tapered * (id % 41 === 0 ? 1.07 + rand() * .26 : Math.sqrt(rand()));
+    if (id % 27 === 0) z += (rand() - .5) * .65;
+    rand(); rand(); // Preserve the layout seed used by the previous preview.
+    return {
+      id, chance, sizeSeed, energy, warmth, angle: angleSeed * TAU, lobes, winks, frequency, phase,
+      x: Math.cos(angle) * radius + .12 * Math.sin(z * 1.5),
+      y: Math.sin(angle) * radius + .18 * Math.cos(z * 1.2), z,
+      related: [], relations: [],
+      cameraX: 0, cameraY: 0, depth: 0, screenX: 0, screenY: 0,
+    };
+  });
+
+  const edges = [];
+  function connect(a, b) {
+    if (a.related.includes(b.id)) return;
+    a.related.push(b.id);
+    b.related.push(a.id);
+    const rnd = random((Math.imul(a.id + 1, 492876847) ^ Math.imul(b.id + 1, 178940551)) >>> 0);
+    const edge = { a, b, weight: rnd(), spark: rnd(), grains: Array.from({length: 10}, () => rnd()),
+      dustSeed: (Math.imul(a.id + 7, 814448527) ^ Math.imul(b.id + 11, 449161407)) >>> 0,
+      length: Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z) };
+    const bend = (rnd() - .5) * .64;
+    edge.arch = [(a.x + b.x)/2 + (b.y - a.y) * bend, (a.y + b.y)/2 - (b.x - a.x) * bend,
+      (a.z + b.z)/2 + (rnd() - .5) * edge.length * .42];
+    a.relations.push(edge);
+    b.relations.push(edge);
+    edges.push(edge);
+  }
+  for (const a of stars) {
+    if (a.id % 19 === 0) continue;
+    const neighbors = stars.map(b => [b, (a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2])
+      .filter(([b, distance]) => b !== a && b.id % 19 !== 0 && distance < 4.2)
+      .sort((u, v) => u[1] - v[1]);
+    for (const [b] of neighbors.slice(0, a.id % 3 === 0 ? 3 : 2)) {
+      if (rand() > .09) connect(a, b);
+    }
+    if (a.id % 4 === 0 && neighbors.length > 6) {
+      connect(a, neighbors[6 + Math.floor(rand() * Math.min(9, neighbors.length - 6))][0]);
+    }
+  }
+
+  let headMode = false;
+  function makeSunSprite() {
+    const sprite = document.createElement("canvas");
+    sprite.width = sprite.height = 192;
+    const g = sprite.getContext("2d");
+    const heat = random(278103);
+    g.translate(96, 96);
+
+    const corona = g.createRadialGradient(0, 0, 34, 0, 0, 94);
+    corona.addColorStop(0, "#ffedc0af");
+    corona.addColorStop(.38, "#f4a74755");
+    corona.addColorStop(.68, "#c8642d16");
+    corona.addColorStop(1, "#b54c1800");
+    g.fillStyle = corona;
+    g.fillRect(-96, -96, 192, 192);
+    g.lineCap = "round";
+    for (let i = 0; i < 140; i++) {
+      const angle = heat() * TAU;
+      const bloom = 49 + heat() ** 3 * 19;
+      const x = Math.cos(angle), y = Math.sin(angle);
+      g.beginPath();
+      g.moveTo(x * 47, y * 47);
+      g.quadraticCurveTo(x * bloom - y * 2, y * bloom + x * 3, x * (bloom + 1), y * (bloom + 1));
+      g.strokeStyle = i % 5 ? "#ffab4b1a" : "#ffdd8660";
+      g.lineWidth = .34 + .81 * heat();
+      g.stroke();
+    }
+
+    g.save();
+    g.beginPath();
+    g.arc(0, 0, 49, 0, TAU);
+    g.clip();
+    const sphere = g.createRadialGradient(-17, -23, 5, -3, -5, 65);
+    sphere.addColorStop(0, "#fff2bb");
+    sphere.addColorStop(.43, "#ffbb5d");
+    sphere.addColorStop(.78, "#e87930");
+    sphere.addColorStop(1, "#a13922");
+    g.fillStyle = sphere;
+    g.fillRect(-51, -51, 102, 102);
+    for (let i = 0; i < 850; i++) {
+      const x = heat() * 102 - 51, y = heat() * 102 - 51;
+      g.globalAlpha = .12 + heat() * .35;
+      g.fillStyle = i % 3 === 0 ? "#fff4cd" : i % 2 ? "#e16d2c" : "#ffcd78";
+      const radius = .20 + heat() ** 2 * 2.3;
+      g.beginPath();
+      g.arc(x, y, radius, 0, TAU);
+      g.fill();
+    }
+    g.restore();
+    g.beginPath();
+    g.arc(0, 0, 48.6, 0, TAU);
+    g.strokeStyle = "#ffe7aab0";
+    g.lineWidth = 1.1;
+    g.stroke();
+    return sprite;
+  }
+
+  function makeCometSprite() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const g = canvas.getContext("2d");
+    const spread = random(821417);
+    g.translate(128, 128);
+    for (let i = 0; i < 1800; i++) {
+      const t = spread() ** 1.34;
+      const narrow = i % 4 === 0;
+      const dust = (spread() + spread() - 1) * (narrow ? 2.5 : 5 + 21 * t);
+      const x = -114 * t + dust * .55;
+      const y = (narrow ? 43 : 54) * t + (narrow ? 2 : 22) * t*t + dust;
+      const light = (1 - t) ** (narrow ? .80 : 1.45);
+      g.globalAlpha = (.06 + spread() ** 1.7 * .47) * light;
+      g.fillStyle = narrow ? "#8db7c9" : i % 3 === 0 ? "#efdab5" : "#b7c3ba";
+      g.beginPath();
+      g.arc(x, y, .35 + spread() ** 2 * (narrow ? 1.2 : 2.1), 0, TAU);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    const coma = g.createRadialGradient(0,0,0,0,0,21);
+    coma.addColorStop(0,"#fff0c9");
+    coma.addColorStop(.18,"#e5e9d7d0");
+    coma.addColorStop(.45,"#a8d9c660");
+    coma.addColorStop(1,"#8dbeaf00");
+    g.fillStyle = coma;
+    g.fillRect(-22,-22,44,44);
+    return canvas;
+  }
+
+  function celestialPosition(key) {
+    const angle = settings[key + "Azimuth"] * DEG;
+    const distance = settings[key + "Distance"];
+    return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance, z: settings[key + "Altitude"] };
+  }
+
+  const sunSprite = makeSunSprite();
+  const exteriorBodies = [
+    { key: "comet", sprite: makeCometSprite() },
+  ];
+
+  function updateCelestialPositions() {
+    for (const body of [...planets, ...exteriorBodies]) Object.assign(body, celestialPosition(body.key));
+  }
+
+  function drawExteriorBodies() {
+    for (const body of exteriorBodies) {
+      const opacity = settings[body.key + "Brightness"] / 100;
+      body.visible = false;
+      if (!opacity) continue;
+      cameraSpace(body.x, body.y, body.z, body);
+      if (body.depth < NEAR) continue;
+      const half = settings[body.key + "Size"] * focal / body.depth;
+      const x = body.screenX, y = body.screenY;
+      if (x + half < 0 || x - half > width || y + half < 0 || y - half > height) continue;
+      body.visible = true;
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(body.sprite, x - half, y - half, half * 2, half * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  const planetTypes = [
+    { key: "sun", name: "太阳", kind: "sun", radius: .19 },
+  ];
+  const planets = planetTypes.map(planet => ({ ...planet, sprite: sunSprite }));
+  const visiblePlanets = [];
+
+  function projectPlanets() {
+    visiblePlanets.length = 0;
+    if (!settings.planetSize) return;
+    const displaySize = settings.planetSize / 100;
+    for (const planet of planets) {
+      cameraSpace(planet.x, planet.y, planet.z, planet);
+      const worldRadius = planet.radius * displaySize;
+      if (planet.depth < NEAR || planet.range < worldRadius * .93) continue;
+      const pixels = clamp(focal * worldRadius / planet.depth, 1.8, Math.min(width, height) * .21);
+      if (planet.screenX < -pixels * 2 || planet.screenX > width + pixels * 2 ||
+          planet.screenY < -pixels * 2 || planet.screenY > height + pixels * 2) continue;
+      planet.pixels = pixels;
+      visiblePlanets.push(planet);
+    }
+  }
+
+  function drawPlanet(planet) {
+    const { screenX: x, screenY: y, pixels } = planet;
+    const spriteHalf = pixels * 96 / 49;
+    ctx.globalAlpha = clamp((planet.range / (planet.radius * settings.planetSize / 100) - .93) * 2, 0, 1);
+    ctx.drawImage(planet.sprite, x - spriteHalf, y - spriteHalf, spriteHalf * 2, spriteHalf * 2);
+    ctx.globalAlpha = 1;
+    if (pixels < 5.5) return;
+    ctx.font = "11px 'Microsoft YaHei', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#f1e3d4";
+    ctx.strokeStyle = "#191310";
+    ctx.lineWidth = 2.5;
+    const label = y + pixels + 5;
+    ctx.strokeText(planet.name, x, label);
+    ctx.fillText(planet.name, x, label);
+  }
+
+  const SHELL_RADIUS = 3.56, SHELL_HEIGHT = 4.4;
+  const INNER_RADIUS = SHELL_RADIUS * .70, INNER_HEIGHT = SHELL_HEIGHT * .70;
+  const configuredRadius = () => Math.min(settings.orbitRadius, INNER_RADIUS);
+  const camera = {
+    yaw: 0, pitch: 0, z: 0, x: configuredRadius(), y: 0, fov: settings.fov,
+    radius: configuredRadius(), heading: settings.heading,
+  };
+  const target = { yaw: 0, x: camera.x, y: 0, z: 0, tilt: 0, lookOffset: 0, radius: camera.radius };
+  let width = 0, height = 0, pixels = 1, focal = 1, frame = 0, lastFrame = 0;
+  let selected = null, visibleBaseEdges = [];
+  const pointers = new Map();
+  let pairStart = null, pairPending = false;
+  const visible = [];
+  const view = {};
+  const dust = [];
+  const shortest = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+
+  function positionInBounds(x, y, z) {
+    const r = Math.hypot(x, y);
+    const scale = r > INNER_RADIUS ? INNER_RADIUS / r : 1;
+    return [x * scale, y * scale, clamp(z, -INNER_HEIGHT, INNER_HEIGHT)];
+  }
+
+  function nudge(x, y, z) {
+    const r = Math.hypot(target.x, target.y);
+    if (r > INNER_RADIUS * .7) {
+      const nx = target.x / r, ny = target.y / r;
+      const outward = Math.max(0, x * nx + y * ny);
+      const resistance = clamp(1 - (INNER_RADIUS - r) / (INNER_RADIUS * .30), 0, 1);
+      x -= outward * resistance * nx;
+      y -= outward * resistance * ny;
+    }
+    if (z * target.z > 0) {
+      const remaining = INNER_HEIGHT - Math.abs(target.z);
+      z *= clamp(Math.sqrt(Math.max(0, remaining) / (INNER_HEIGHT * .28)), 0, 1);
+    }
+    [target.x, target.y, target.z] = positionInBounds(target.x + x, target.y + y, target.z + z);
+  }
+
+  function switchMode(free) {
+    if (free === headMode) return;
+    const gaze = camera.yaw + camera.heading * DEG;
+    if (free) {
+      target.x = camera.x;
+      target.y = camera.y;
+      target.yaw = camera.yaw;
+    } else {
+      const r = Math.hypot(camera.x, camera.y);
+      const azimuth = r > .002 ? Math.atan2(camera.y, camera.x) : camera.yaw;
+      target.yaw = camera.yaw = azimuth;
+      target.radius = camera.radius = r;
+      camera.heading = shortest(gaze - azimuth) / DEG;
+      target.lookOffset = camera.heading - settings.heading;
+    }
+    headMode = free;
+    applySettings();
+  }
+
+  function adjustVertical(dy, adjustTilt = true) {
+    nudge(0, 0, -dy * settings.lift * .011);
+    if (adjustTilt) target.tilt = clamp(target.tilt - dy * settings.pitchFollow * .000078, -4, 4);
+  }
+
+  function turn(dx, dy, adjustTilt = true) {
+
+    const angle = dx * TAU / Math.max(480, width * 1.72);
+    if (headMode) target.lookOffset -= angle / DEG;
+    else target.yaw -= angle;
+    adjustVertical(dy, adjustTilt);
+    invalidate();
+  }
+
+  function moveInView(amount) {
+    if (Math.abs(amount) < .0001) return;
+
+    const azimuth = target.yaw + (settings.heading + target.lookOffset) * DEG;
+    const pitch = settings.pitchLimit * DEG * Math.tanh(target.tilt);
+    const horizontal = amount * Math.cos(pitch);
+    nudge(Math.cos(azimuth) * horizontal, Math.sin(azimuth) * horizontal, amount * Math.sin(pitch));
+  }
+
+  function spin(dt) {
+    const delta = -settings.speed * DEG * dt / 1000;
+    target.yaw += delta;
+    camera.yaw += delta;
+    if (headMode) {
+      const cos = Math.cos(delta), sin = Math.sin(delta);
+      for (const pose of [target, camera]) {
+        const x = pose.x * cos - pose.y * sin;
+        const y = pose.x * sin + pose.y * cos;
+        if (Math.hypot(x, y) > INNER_RADIUS) [pose.x, pose.y] = positionInBounds(x, y, pose.z);
+        else { pose.x = x; pose.y = y; }
+      }
+    }
+  }
+
+  function advance(dt) {
+    if (settings.auto) spin(dt);
+    const pitchTarget = settings.pitchLimit * DEG * Math.tanh(target.tilt);
+    const smoothing = 37 + settings.smooth * .68;
+    function ease(current, next, time) {
+      if (Math.abs(next - current) < .00008) return next;
+      return current + (next - current) * (1 - Math.exp(-dt / time));
+    }
+    camera.yaw = ease(camera.yaw, target.yaw, pointers.size ? 25 : 52);
+    if (headMode) {
+      camera.x = ease(camera.x, target.x, 54);
+      camera.y = ease(camera.y, target.y, 54);
+      camera.radius = Math.hypot(camera.x, camera.y);
+    } else {
+      camera.radius = ease(camera.radius, target.radius, 84);
+      camera.x = target.x = Math.cos(camera.yaw) * camera.radius;
+      camera.y = target.y = Math.sin(camera.yaw) * camera.radius;
+    }
+    camera.z = ease(camera.z, target.z, pointers.size ? Math.min(smoothing, 58) : smoothing);
+    const desiredHeading = settings.heading + target.lookOffset;
+    camera.pitch = ease(camera.pitch, pitchTarget, pointers.size ? 49 : 84);
+    camera.fov = ease(camera.fov, settings.fov, 65);
+    camera.heading = ease(camera.heading, desiredHeading, 79);
+    updateFocal();
+    const movement = camera.yaw !== target.yaw || camera.z !== target.z || camera.pitch !== pitchTarget ||
+      camera.fov !== settings.fov || camera.heading !== desiredHeading ||
+      (headMode ? camera.x !== target.x || camera.y !== target.y : camera.radius !== target.radius);
+    if (movement || settings.auto ||
+        (settings.twinkle && !reducedMotion)) invalidate();
+  }
+
+  function updateFocal() {
+    focal = Math.min(width, height) / (2 * Math.tan(camera.fov * DEG / 2));
+  }
+
+  function invalidate() {
+    if (foreground && !document.hidden && !frame && width && height) frame = requestAnimationFrame(render);
+  }
+
+  function resize() {
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    pixels = Math.min(1.75, window.devicePixelRatio || 1);
+    canvas.width = Math.round(width * pixels);
+    canvas.height = Math.round(height * pixels);
+    updateFocal();
+    invalidate();
+  }
+
+  function cameraSpace(x, y, z, point) {
+    const u = x - view.x, v = y - view.y, w = z - camera.z;
+    const forward = u * view.cos + v * view.sin;
+    point.cameraX = v * view.cos - u * view.sin;
+    point.cameraY = w * view.pitchCos - forward * view.pitchSin;
+    point.depth = forward * view.pitchCos + w * view.pitchSin;
+    point.range = Math.hypot(u, v, w);
+    if (point.depth >= NEAR) {
+      point.screenX = width / 2 + focal * point.cameraX / point.depth;
+      point.screenY = height / 2 - focal * point.cameraY / point.depth;
+    }
+  }
+
+  function project() {
+    const look = camera.yaw + camera.heading * DEG;
+    view.x = camera.x;
+    view.y = camera.y;
+    view.sin = Math.sin(look);
+    view.cos = Math.cos(look);
+    view.pitchSin = Math.sin(camera.pitch);
+    view.pitchCos = Math.cos(camera.pitch);
+    visible.length = 0;
+    for (const star of stars) {
+      cameraSpace(star.x, star.y, star.z, star);
+      if (star.depth < NEAR) continue;
+      if (star.screenX >= -13 && star.screenX <= width + 13 &&
+          star.screenY >= -13 && star.screenY <= height + 13) visible.push(star);
+    }
+  }
+
+  function segment(a, b) {
+    if (a.depth < NEAR && b.depth < NEAR) return null;
+    let ax = a.screenX, ay = a.screenY, bx = b.screenX, by = b.screenY;
+    if (a.depth < NEAR || b.depth < NEAR) {
+      const front = a.depth >= NEAR ? a : b;
+      const back = front === a ? b : a;
+      const t = (NEAR - back.depth) / (front.depth - back.depth);
+      const x = width / 2 + focal * (back.cameraX + t * (front.cameraX - back.cameraX)) / NEAR;
+      const y = height / 2 - focal * (back.cameraY + t * (front.cameraY - back.cameraY)) / NEAR;
+      if (front === a) { bx = x; by = y; } else { ax = x; ay = y; }
+    }
+    if ((ax < 0 && bx < 0) || (ay < 0 && by < 0) ||
+        (ax > width && bx > width) || (ay > height && by > height)) return null;
+    return [ax, ay, bx, by];
+  }
+
+  function updateBaseEdges() {
+    visibleBaseEdges = edges.filter(edge => edge.weight < settings.density / 100 && edge.length <= settings.maxLength);
+  }
+
+  const control = {};
+  const alphaHex = value => Math.round(clamp(value, 0, 1) * 255).toString(16).padStart(2, "0");
+
+  const edgePoint = {};
+
+  function dustAlongEdge(edge, opacity, color, active) {
+    const { a, b } = edge;
+    const curve = settings.curve / 100;
+    const clustering = settings.dustClumps / 100;
+    const blank = settings.dustGap / 100;
+    const flecks = settings.edgeDust / 100;
+    const spread = settings.dustSpread / 100;
+    if (!flecks) return;
+    const rnd = random(edge.dustSeed);
+    const peak = .19 + rnd() * .15;
+    const second = .61 + rnd() * .20;
+    const midpoint = (peak + second)/2;
+    const gapWidth = .035 + rnd() * .055;
+    const control = edge.arch.map((value, i) => {
+      const key = ["x","y","z"][i];
+      const mid = (a[key] + b[key])/2;
+      return mid + (value - mid)*curve;
+    });
+    const both = Math.hypot(b.x - a.x, b.y - a.y);
+    const tx = both > .01 ? -(b.y - a.y)/both : 1;
+    const ty = both > .01 ? (b.x - a.x)/both : 0;
+    const count = Math.round(15 + edge.length * 16);
+    for (let i = 0; i < count; i++) {
+      const t = (i + .09 + rnd()*.82)/count;
+      const u = 1 - t;
+      const choose = rnd(), shine = rnd(), radiusSeed = rnd(), drift = (rnd()-.5)*2, rise = (rnd()-.5)*2;
+      const mass = clamp(Math.exp(-((t - peak) ** 2)/.010) +
+        (.46 + edge.spark*.3) * Math.exp(-((t - second) ** 2)/.018), 0, 1);
+      const hollow = Math.exp(-((t - midpoint) ** 2)/(gapWidth ** 2)) * blank;
+      const appearance = (1 - clustering + clustering * (.10 + .90*mass)) * (1 - .89*hollow);
+      if (choose > flecks * appearance || t < .02 || t > .98) continue;
+      const flank = (.011 + mass*.014 + shine**3*.034) * spread;
+      cameraSpace(
+        u*u*a.x + 2*u*t*control[0] + t*t*b.x + tx*drift*flank,
+        u*u*a.y + 2*u*t*control[1] + t*t*b.y + ty*drift*flank,
+        u*u*a.z + 2*u*t*control[2] + t*t*b.z + rise*flank*.63,
+        edgePoint,
+      );
+      const { screenX: x, screenY: y, depth } = edgePoint;
+      if (depth < NEAR || x < -2 || x > width + 2 || y < -2 || y > height + 2) continue;
+      const radius = ((active ? .31 : .23) + radiusSeed**2 * .78)
+        * clamp(.88 + .25 / Math.max(.7, edgePoint.range), .8, 1.21);
+      const light = opacity * (.34 + .66 * shine**1.25) * (.44 + .56 * mass);
+      dust.push([x, y, radius, color, light]);
+    }
+  }
+
+  function edgeStroke(edge, active) {
+    const { a, b } = edge;
+    const piece = segment(a, b);
+    if (!piece) return;
+    const [ax, ay, bx, by] = piece;
+    const dx = bx - ax, dy = by - ay;
+    const length = Math.hypot(dx, dy);
+    if (length < 1.5) return;
+    const distance = (a.range + b.range) / 2;
+    const emphasis = settings.opacity / 100;
+    const opacity = active ? .16 + emphasis * .69 : emphasis * clamp(.74 - distance * .075, .20, .68);
+    const color = active ? settings.selectedColor : settings.lineColor;
+    const weight = settings.lineWidth * (active ? 1.43 : .73 + edge.spark * .42);
+    let cx = (ax + bx) / 2, cy = (ay + by) / 2;
+    const texture = settings.edgeTexture / 100;
+    const curvature = settings.curve / 100;
+    if (curvature && edgeStyle() !== "line" && a.depth > NEAR && b.depth > NEAR) {
+      const [x, y, z] = edge.arch;
+      cameraSpace(x, y, z, control);
+      if (control.depth > NEAR) {
+        const shiftX = control.screenX - cx, shiftY = control.screenY - cy;
+        const cap = Math.min(length * .24, 74) / Math.max(1, Math.hypot(shiftX, shiftY));
+        cx += shiftX * curvature * Math.min(1, cap);
+        cy += shiftY * curvature * Math.min(1, cap);
+      }
+    }
+    ctx.lineCap = "round";
+    function path() {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(cx, cy, bx, by);
+    }
+
+    const mode = edgeStyle();
+    if (mode === "line") {
+      ctx.globalAlpha = opacity;
+      ctx.lineWidth = weight;
+      ctx.strokeStyle = color;
+      path();
+      ctx.stroke();
+      return;
+    }
+
+    if (mode === "dust") {
+      if (active && settings.focusThread > 0) {
+        path();
+        ctx.globalAlpha = opacity * settings.focusThread / 125;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(.44, weight);
+        ctx.stroke();
+      }
+      dustAlongEdge(edge, opacity, color, active);
+      return;
+    }
+
+    if (mode === "silk") {
+      const gradient = ctx.createLinearGradient(ax, ay, bx, by);
+      const lobe = .28 + edge.spark * .44;
+      gradient.addColorStop(0, color + alphaHex(opacity * .12));
+      gradient.addColorStop(Math.max(.10, lobe - .21), color + alphaHex(opacity * .37));
+      gradient.addColorStop(lobe, color + alphaHex(opacity));
+      gradient.addColorStop(Math.min(.94, lobe + .18), color + alphaHex(opacity * .45));
+      gradient.addColorStop(1, color + alphaHex(opacity * .08));
+      ctx.strokeStyle = gradient;
+      path();
+      if (texture) {
+        ctx.globalAlpha = .29 * texture;
+        ctx.lineWidth = weight + 2.1 * texture;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = weight;
+      ctx.stroke();
+
+      // A finer filament peels off the bright section and rejoins the main stroke.
+      if (texture > .08 && length > 27) {
+        const start = Math.max(.10, lobe - .22);
+        const end = Math.min(.94, lobe + .28);
+        const offset = texture * (active ? 4.1 : 2.95) * (edge.spark > .5 ? 1 : -1);
+        ctx.beginPath();
+        for (let i = 0; i <= 9; i++) {
+          const f = i / 9, t = start + (end - start) * f, u = 1 - t;
+          const peel = Math.sin(f * Math.PI) * offset;
+          const x = u*u*ax + 2*u*t*cx + t*t*bx - dy / length * peel;
+          const y = u*u*ay + 2*u*t*cy + t*t*by + dx / length * peel;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.globalAlpha = .37 * texture;
+        ctx.lineWidth = Math.max(.24, weight * .58);
+        ctx.stroke();
+      }
+    }
+
+    const count = Math.round(settings.edgeDust / 100 * clamp(length / 15, 2, 12));
+    for (let i = 0; i < count; i++) {
+      const q = edge.grains[i % edge.grains.length];
+      const t = (i + .13 + q * .76) / count;
+      const u = 1 - t;
+      const spread = (q - .5) * (active ? 4.5 : 3.1) * texture;
+      const x = u * u * ax + 2 * u * t * cx + t * t * bx - dy / length * spread;
+      const y = u * u * ay + 2 * u * t * cy + t * t * by + dx / length * spread;
+      if (x <= -2 || x >= width + 2 || y <= -2 || y >= height + 2) continue;
+      const radius = (active ? .50 : .28) + q * .48;
+      dust.push([x, y, radius, color, opacity * (.31 + q * .92)]);
+    }
+  }
+
+  const edgeStyle = () => settings.edgeStyle;
+
+  function drawEdges() {
+    dust.length = 0;
+    if (settings.opacity === 0) return;
+    for (const edge of visibleBaseEdges) {
+      if (edge.a.id !== selected && edge.b.id !== selected) edgeStroke(edge, false);
+    }
+    if (selected != null) for (const edge of stars[selected].relations) edgeStroke(edge, true);
+    for (const [x, y, radius, color, opacity] of dust) {
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  const sprite = document.createElement("canvas");
+  sprite.width = sprite.height = 48;
+  const spriteCtx = sprite.getContext("2d");
+  const rgb = hex => [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  function starTints() {
+    const base = rgb(settings.starColor);
+    const variation = settings.temperature / 100;
+    for (const star of stars) {
+      const mix = Math.abs(star.warmth - .5) * 2 * variation * .53;
+      const tint = star.warmth < .5 ? [234, 241, 255] : [255, 176, 112];
+      star.tint = "rgb(" + base.map((value, index) => Math.round(value * (1 - mix) + tint[index] * mix)).join(",") + ")";
+    }
+  }
+  function tintGlow() {
+    spriteCtx.clearRect(0, 0, 48, 48);
+    const gradient = spriteCtx.createRadialGradient(24, 24, 0, 24, 24, 24);
+    gradient.addColorStop(0, settings.starColor + "a0");
+    gradient.addColorStop(.32, settings.starColor + "39");
+    gradient.addColorStop(1, settings.starColor + "00");
+    spriteCtx.fillStyle = gradient;
+    spriteCtx.fillRect(0, 0, 48, 48);
+    starTints();
+  }
+
+  function starCore(star, chosen, related, distance, lens) {
+    const large = star.chance < settings.bigFraction / 100;
+    const intrinsic = large ? 1.09 + star.sizeSeed ** 1.38 * 1.50
+      : .40 + star.sizeSeed ** 2.32 * .58;
+    const ownSize = .83 + (intrinsic - .83) * settings.sizeSpread / 100;
+    const perspective = clamp((1.85 / (distance + .36)) * lens, .26, 2.9);
+    const scale = 1 + (perspective - 1) * settings.depth / 100;
+    const ordinary = clamp(ownSize * scale * settings.starSize / 100, .24, settings.nearCap);
+    return { large, radius: chosen ? Math.max(ordinary, 3.0) : related ? Math.max(ordinary, 1.85) : ordinary };
+  }
+
+  function drawStar(star, related, now) {
+    const active = star.id === selected;
+    const member = related.has(star.id);
+    const lightSpread = settings.lightSpread / 100;
+    const rangeLight = clamp(1.28 - star.range * .185, .36, 1.12);
+    const lens = Math.tan(35 * DEG) / Math.tan(camera.fov * DEG / 2);
+    const { large: big, radius: size } = starCore(star, active, member, star.range, lens);
+    const strength = .30 + .70 * star.energy ** 1.86;
+    const rate = settings.twinkleRate / 100;
+    const twinkle = reducedMotion ? 0 : settings.twinkle / 100;
+    const scintillation = star.winks && twinkle ? 1 - twinkle * .5 * (1 + Math.sin(now * .001 * star.frequency * rate + star.phase)) : 1;
+    const x = star.screenX, y = star.screenY;
+    if (settings.glow && (active || member || big || star.energy > .91)) {
+      const radius = size * (active ? 5.4 : 3.5);
+      ctx.globalAlpha = settings.glow / 100 * (active ? 1 : member ? .7 : .72 * strength * scintillation);
+      ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+    }
+    ctx.globalAlpha = active || member ? 1 : clamp(settings.starBrightness / 100
+      * (.85 + (strength - .85) * lightSpread) * (1 + (rangeLight - 1) * settings.distanceDim / 100) * scintillation, .055, 1);
+    ctx.fillStyle = active || member ? settings.selectedColor : star.tint;
+    ctx.beginPath();
+    if (settings.shape && size > 1.03 && !active) {
+      const amount = settings.shape / 100;
+      for (let i = 0; i < 6; i++) {
+        const radius = size * (1 + (star.lobes[i] - 1) * amount);
+        const sx = x + Math.cos(star.angle + i * TAU / 6) * radius;
+        const sy = y + Math.sin(star.angle + i * TAU / 6) * radius;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+    } else ctx.arc(x, y, Math.max(.26, size), 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  const distantArc = {};
+  const arcSprite = document.createElement("canvas");
+  arcSprite.width = arcSprite.height = 240;
+  const arcPaint = arcSprite.getContext("2d");
+  let arcStyleKey = "";
+
+  function renderArcTexture() {
+    const key = [settings.arcColor, settings.arcSpan, settings.arcFeather].join("/");
+    if (arcStyleKey === key) return;
+    arcStyleKey = key;
+    const g = arcPaint, c = 120, limb = 101;
+    g.clearRect(0, 0, c*2, c*2);
+    const spread = settings.arcFeather / 100;
+    const half = settings.arcSpan * DEG / 2;
+    const hue = settings.arcColor;
+    const randArc = random(743183);
+    const glow = g.createRadialGradient(45, 48, 15, c, c, limb);
+    glow.addColorStop(0, "#1d131400");
+    glow.addColorStop(.65, "#1b131100");
+    glow.addColorStop(1, "#47271d18");
+    g.fillStyle = glow;
+    g.beginPath();
+    g.arc(c, c, limb - .5, 0, TAU);
+    g.fill();
+    g.lineCap = "round";
+    for (let i = 0; i < 76; i++) {
+      const t = (i + .5) / 76;
+      const angle = -Math.PI * .5 + (t * 2 - 1) * half;
+      const taper = Math.sin(t * Math.PI) ** 1.38;
+      const gleam = .49 + .37 * Math.exp(-((t - .38) ** 2) / .028) + randArc() * .14;
+      const extent = half / 73;
+      if (spread > .01) {
+        g.beginPath();
+        g.arc(c, c, limb + .7, angle - extent, angle + extent);
+        g.lineWidth = 2 + spread * (3.8 + 4.8 * taper);
+        g.strokeStyle = hue + alphaHex(taper * gleam * spread * .17);
+        g.stroke();
+      }
+      g.beginPath();
+      g.arc(c, c, limb, angle - extent, angle + extent);
+      g.lineWidth = .44 + taper * (.79 + randArc() * .66);
+      g.strokeStyle = hue + alphaHex(taper * gleam * .93);
+      g.stroke();
+      if (t > .16 && t < .72 && spread > .2 && randArc() > .69) {
+        const r = limb - 1.4 - spread * randArc() * 4.4;
+        g.beginPath();
+        g.arc(c,c,r,angle - extent,angle + extent);
+        g.lineWidth = .39 + randArc() * .48;
+        g.strokeStyle = hue + alphaHex(taper * spread * .32);
+        g.stroke();
+      }
+    }
+  }
+
+  function drawDistantArc() {
+    distantArc.visible = false;
+    if (settings.arcBrightness <= 0) return;
+    const pose = celestialPosition("arc");
+    cameraSpace(pose.x, pose.y, pose.z, distantArc);
+    if (distantArc.depth < NEAR) return;
+    const size = settings.arcSize * focal / distantArc.depth;
+    const px = distantArc.screenX, py = distantArc.screenY;
+    if (px + size < 0 || px - size > width || py + size < 0 || py - size > height) return;
+    distantArc.visible = true;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(settings.arcTilt * DEG);
+    ctx.globalAlpha = settings.arcBrightness / 100;
+    const full = size * 240 / 101;
+    ctx.drawImage(arcSprite, -full/2, -full/2, full, full);
+    ctx.restore();
+  }
+
+  const overview = $("overview-canvas");
+  const mapCtx = overview.getContext("2d");
+  const mapStars = stars.filter(star => star.id % 13 === 0);
+  const mapAngle = -.52;
+  let mapWidth = 0, mapHeight = 0;
+  const mapPixels = Math.min(2, window.devicePixelRatio || 1);
+
+  function mapProject(x, y, z) {
+    const scale = Math.min(mapWidth / 10.8, (mapHeight - 25) / 12.4);
+    const right = x * Math.cos(mapAngle) - y * Math.sin(mapAngle);
+    const depth = x * Math.sin(mapAngle) + y * Math.cos(mapAngle);
+    return [mapWidth * .53 + right * scale, mapHeight * .54 - (z * .94 + depth * .39) * scale];
+  }
+
+  function celestialMapPoint(key) {
+    const {x, y, z} = celestialPosition(key);
+    const radius = Math.hypot(x, y);
+    const compressedRadius = radius <= SHELL_RADIUS ? radius
+      : SHELL_RADIUS + 2.23 * (1 - Math.exp(-(radius - SHELL_RADIUS) / 14));
+    const factor = radius ? compressedRadius / radius : 1;
+    const extraHeight = Math.abs(z) - SHELL_HEIGHT;
+    const compressedHeight = extraHeight <= 0 ? z
+      : Math.sign(z) * (SHELL_HEIGHT + 2.34 * (1 - Math.exp(-extraHeight / 6)));
+    const point = mapProject(x * factor, y * factor, compressedHeight);
+    const inset = 8;
+    return [clamp(point[0], inset, mapWidth - inset), clamp(point[1], inset, mapHeight - inset)];
+  }
+
+  function drawCelestialSymbol(key, x, y) {
+    const g = mapCtx;
+    const pad = mapWidth >= 124 ? 1 : .89;
+    g.save();
+    g.translate(x,y);
+    g.scale(pad,pad);
+    g.lineWidth = 1;
+    g.lineCap = "round";
+    function disk(x,y,r,color) {
+      g.beginPath();
+      g.arc(x,y,r,0,TAU);
+      g.fillStyle = color;
+      g.fill();
+    }
+    function stroke(color,width,draw) {
+      g.beginPath();
+      draw();
+      g.lineWidth = width;
+      g.strokeStyle = color;
+      g.stroke();
+    }
+
+    if (key === "sun") {
+      disk(0,0,2.45,"#ffcb7e");
+      stroke("#f3b76c",.85,() => {
+        for (let i=0;i<8;i++) {
+          const a = i * TAU/8;
+          g.moveTo(Math.cos(a)*3.35,Math.sin(a)*3.35);
+          g.lineTo(Math.cos(a)*4.85,Math.sin(a)*4.85);
+        }
+      });
+    } else if (key === "saturn") {
+      disk(0,0,2.73,"#d8b77e");
+      stroke("#e4ca9a",.91,() => g.ellipse(0,0,5.25,1.57,-.43,0,TAU));
+    } else if (key === "arc") {
+      g.rotate(settings.arcTilt * DEG);
+      disk(.13,.46,3.91,"#342417");
+      const half = Math.min(1.38, settings.arcSpan * DEG/2 + .25);
+      stroke("#dca96e",1.12,() => g.arc(0,0,3.9,-Math.PI/2-half,-Math.PI/2+half));
+    } else if (key === "comet") {
+      stroke("#8ab7c1",1.22,() => {
+        g.moveTo(-4.95,3.2);
+        g.quadraticCurveTo(-1.8,2.25,1.3,-1);
+      });
+      stroke("#b3d5d3",.78,() => {
+        g.moveTo(-3.75,.96);
+        g.quadraticCurveTo(-1.6,.17,.8,-.78);
+      });
+      disk(1.33,-1.16,1.7,"#dbebe2");
+    }
+    g.restore();
+  }
+
+  function drawCelestialMarkers() {
+    for (const key of bodies) {
+      const [x, y] = celestialMapPoint(key);
+      drawCelestialSymbol(key, x, key === "arc" ? Math.min(mapHeight - 8, y + 4) : y);
+    }
+  }
+
+  function mapPath(points, close = false) {
+    mapCtx.beginPath();
+    mapCtx.moveTo(...points[0]);
+    for (const point of points.slice(1)) mapCtx.lineTo(...point);
+    if (close) mapCtx.closePath();
+  }
+
+  function drawOverview() {
+    if (!settings.showOverview || !mapWidth || !mapHeight) return;
+    mapCtx.setTransform(mapPixels, 0, 0, mapPixels, 0, 0);
+    mapCtx.clearRect(0, 0, mapWidth, mapHeight);
+    mapCtx.lineWidth = .75;
+    mapCtx.strokeStyle = "#bda38774";
+    const ring = (z, radius) => Array.from({length: 36}, (_, index) => {
+      const a = index * TAU / 36;
+      return mapProject(Math.cos(a) * radius, Math.sin(a) * radius, z);
+    });
+    for (const z of [-SHELL_HEIGHT, SHELL_HEIGHT]) {
+      mapPath(ring(z, SHELL_RADIUS), true);
+      mapCtx.stroke();
+    }
+    for (const a of [-mapAngle, Math.PI-mapAngle, Math.PI / 2-mapAngle, -Math.PI / 2-mapAngle]) {
+      const x = Math.cos(a) * SHELL_RADIUS, y = Math.sin(a) * SHELL_RADIUS;
+      mapCtx.setLineDash(Math.abs(Math.sin(a + mapAngle)) > .5 ? [2, 2] : []);
+      mapPath([mapProject(x, y, -SHELL_HEIGHT), mapProject(x, y, SHELL_HEIGHT)]);
+      mapCtx.stroke();
+    }
+    mapCtx.setLineDash([2, 2]);
+    mapCtx.strokeStyle = "#f3c69365";
+    for (const z of [-INNER_HEIGHT, INNER_HEIGHT]) {
+      mapPath(ring(z, INNER_RADIUS), true);
+      mapCtx.stroke();
+    }
+    for (const angle of [-mapAngle, Math.PI-mapAngle]) {
+      const x = Math.cos(angle) * INNER_RADIUS, y = Math.sin(angle) * INNER_RADIUS;
+      mapPath([mapProject(x, y, -INNER_HEIGHT),mapProject(x,y,INNER_HEIGHT)]);
+      mapCtx.stroke();
+    }
+    mapCtx.setLineDash([]);
+    mapCtx.fillStyle = "#dfc7ab65";
+    for (const star of mapStars) {
+      const [x, y] = mapProject(star.x, star.y, star.z);
+      mapCtx.fillRect(x, y, 1.1, 1.1);
+    }
+
+    const yaw = camera.yaw + camera.heading * DEG;
+    const x = view.x, y = view.y;
+    if (!headMode && camera.radius > .05) {
+      mapCtx.setLineDash([1.5, 2.5]);
+      mapCtx.strokeStyle = "#c194785d";
+      mapPath(Array.from({length: 28}, (_, i) => {
+        const angle = i * TAU / 28;
+        return mapProject(Math.cos(angle)*camera.radius, Math.sin(angle)*camera.radius, camera.z);
+      }), true);
+      mapCtx.stroke();
+      mapCtx.setLineDash([]);
+    }
+    const here = mapProject(x, y, camera.z);
+    const horizontalHalfAngle = Math.atan(width / (2 * focal));
+    const fanPoint = angle => {
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const dot = x*dx + y*dy;
+      const radial = -dot + Math.sqrt(Math.max(0, dot*dot + SHELL_RADIUS**2 - x*x - y*y));
+      const rise = Math.sin(camera.pitch);
+      const high = rise > 0 ? SHELL_HEIGHT - camera.z : SHELL_HEIGHT + camera.z;
+      const reach = Math.min(2.9, radial / Math.cos(camera.pitch), rise ? high/Math.abs(rise) : Infinity);
+      return mapProject(x+dx*reach*Math.cos(camera.pitch),y+dy*reach*Math.cos(camera.pitch),camera.z+reach*rise);
+    };
+    const rim = Array.from({length: 16}, (_, i) => fanPoint(yaw - horizontalHalfAngle + i * horizontalHalfAngle * 2 / 15));
+    mapPath([here, ...rim], true);
+    mapCtx.fillStyle = "#eed2a64f";
+    mapCtx.strokeStyle = "#edc69b98";
+    mapCtx.fill();
+    mapCtx.stroke();
+    mapPath([here, fanPoint(yaw)]);
+    mapCtx.stroke();
+    drawCelestialMarkers();
+    drawCelestialSymbol("saturn", ...here);
+  }
+
+  function resizeOverview() {
+    mapWidth = overview.clientWidth;
+    mapHeight = overview.clientHeight;
+    overview.width = Math.round(mapWidth * mapPixels);
+    overview.height = Math.round(mapHeight * mapPixels);
+    invalidate();
+  }
+
+  function render(now) {
+    frame = 0;
+    if (!foreground || document.hidden) return;
+    const dt = lastFrame ? clamp(now - lastFrame, 1, 36) : 16;
+    lastFrame = now;
+    flushPair();
+    advance(dt);
+    ctx.setTransform(pixels, 0, 0, pixels, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    project();
+    drawDistantArc();
+    drawExteriorBodies();
+    projectPlanets();
+    drawEdges();
+    const selectedStar = selected == null ? null : stars[selected];
+    const related = new Set(selectedStar?.related);
+    const objects = [...visible, ...visiblePlanets].sort((a, b) => b.depth - a.depth);
+    for (const object of objects) {
+      if (object === selectedStar) continue;
+      if (object.sprite) drawPlanet(object);
+      else drawStar(object, related, now);
+    }
+    if (visible.includes(selectedStar)) drawStar(selectedStar, related, now);
+    drawOverview();
+  }
+
+  function select(star) {
+    selected = star?.id ?? null;
+    invalidate();
+  }
+  function pick(x, y) {
+    let best = null, distance = 19;
+    for (const star of visible) {
+      const delta = Math.hypot(x - star.screenX, y - star.screenY);
+      if (delta < distance) { best = star; distance = delta; }
+    }
+    select(best);
+  }
+
+  function pairPose() {
+    const [a, b] = pointers.values();
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return { span: Math.max(12, Math.hypot(dx, dy)), angle: Math.atan2(dy, dx), middle: (a.y + b.y) / 2 };
+  }
+
+  function flushPair() {
+    if (!pairPending || !pairStart || pointers.size !== 2) return;
+
+    pairPending = false;
+    const pose = pairPose();
+    target.lookOffset -= shortest(pose.angle - pairStart.angle) / DEG;
+    moveInView(Math.log(pose.span / pairStart.span) * settings.dolly * .023);
+    adjustVertical((pose.middle - pairStart.middle) * .82);
+    pairStart = pose;
+  }
+
+  canvas.addEventListener("pointerdown", event => {
+    const isMouse = event.pointerType === "mouse";
+    if (pointers.size >= 2 || (event.button !== 0 && !(isMouse && event.button === 2))) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, isMouse, button: event.button,
+      axis: null, time: event.timeStamp, verticalSpeed: 0, didPinch: false });
+    canvas.setPointerCapture(event.pointerId);
+    if (pointers.size === 2) {
+      for (const p of pointers.values()) p.didPinch = true;
+      switchMode(true);
+      pairStart = pairPose();
+    }
+    invalidate();
+  });
+  canvas.addEventListener("pointermove", event => {
+    const p = pointers.get(event.pointerId);
+    if (!p) return;
+    const dx = event.clientX - p.x, dy = event.clientY - p.y;
+    if (pointers.size === 2) {
+      p.x = event.clientX;
+      p.y = event.clientY;
+      pairPending = true;
+      invalidate();
+      return;
+    }
+    if (!p.axis) {
+      if (Math.hypot(dx, dy) < 6) return;
+      p.axis = Math.abs(dx) > Math.abs(dy) * 1.24 ? "horizontal"
+        : Math.abs(dy) > Math.abs(dx) * 1.24 ? "vertical" : "both";
+    }
+    if (p.isMouse) {
+      switchMode(true);
+      if (p.button === 2) {
+
+        target.lookOffset -= dx * 360 / Math.max(480, width * 1.72);
+        target.tilt = clamp(target.tilt - dy * settings.pitchFollow * .000078, -4, 4);
+        invalidate();
+        p.x = event.clientX;
+        p.y = event.clientY;
+        return;
+      }
+    }
+    const vertical = p.axis === "horizontal" ? 0 : dy;
+    const elapsed = clamp(event.timeStamp - p.time, 8, 55);
+    p.verticalSpeed = p.verticalSpeed * .56 + vertical / elapsed * .44;
+    p.time = event.timeStamp;
+    turn(p.axis === "vertical" ? 0 : dx, vertical);
+    p.x = event.clientX;
+    p.y = event.clientY;
+  });
+  const finish = event => {
+    const p = pointers.get(event.pointerId);
+    if (!p) return;
+    const wasPair = pointers.size === 2;
+    if (wasPair) flushPair();
+    pointers.delete(event.pointerId);
+    pairStart = null;
+    if (wasPair) {
+      const other = pointers.values().next().value;
+      other.time = event.timeStamp;
+      other.verticalSpeed = 0;
+      other.axis = null;
+    } else if (event.type === "pointerup" && !p.axis && !p.didPinch && p.button === 0) {
+      const rect = canvas.getBoundingClientRect();
+      pick(event.clientX - rect.left, event.clientY - rect.top);
+    } else if (p.axis && p.button === 0 && event.type === "pointerup" && event.timeStamp - p.time < 90) {
+      const glide = clamp(p.verticalSpeed * settings.smooth * .92, -115, 115);
+      if (Math.abs(glide) > 1) turn(0, glide, false);
+    }
+    invalidate();
+  };
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", finish);
+  canvas.addEventListener("lostpointercapture", finish);
+
+  canvas.addEventListener("contextmenu", event => event.preventDefault());
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    if (!event.deltaY) return;
+    switchMode(true);
+    const delta = event.deltaMode === 1 ? event.deltaY * 28
+      : event.deltaMode === 2 ? event.deltaY * 110 : event.deltaY;
+    moveInView(clamp(-delta, -160, 160) * settings.dolly * (event.ctrlKey ? .000055 : .000043));
+    invalidate();
+  }, { passive: false });
+
+  function reset() {
+
+    target.yaw = camera.yaw = 0;
+    target.x = camera.x = configuredRadius();
+    target.y = camera.y = 0;
+    target.z = camera.z = 0;
+    target.radius = camera.radius = configuredRadius();
+    target.tilt = camera.pitch = 0;
+    target.lookOffset = 0;
+    camera.heading = settings.heading;
+    select(null);
+  }
+  function applySettings() {
+    const surface = canvas.parentElement;
+    surface.style.setProperty("--bg", settings.background);
+    surface.style.setProperty("--wash", settings.wash);
+    canvas.style.filter = "brightness(" + settings.exposure / 100 + ")";
+    surface.style.setProperty("--wash-opacity", Math.min(.85, settings.washStrength / 100 * settings.exposure / 100));
+    updateCelestialPositions();
+    updateBaseEdges();
+    updateFocal();
+    tintGlow();
+    renderArcTexture();
+    invalidate();
+  }
+
+  canvas.addEventListener("keydown", event => {
+    const keys = { ArrowLeft: [20, 0], ArrowRight: [-20, 0], ArrowUp: [0, -13], ArrowDown: [0, 13] };
+    if (keys[event.key]) { event.preventDefault(); turn(...keys[event.key]); }
+    else if (event.key === "Home") { event.preventDefault(); reset(); }
+    else if (event.key === "Escape") {
+      if (embedded) parent.postMessage({ type: "constellation:back" }, location.origin);
+      else select(null);
+    }
+  });
+  function refreshRendering() {
+    if (foreground && !document.hidden) {
+      lastFrame = 0;
+      invalidate();
+    } else {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pointers.clear();
+      pairStart = null;
+      pairPending = false;
+    }
+  }
+
+  if (embedded) {
+    addEventListener("message", event => {
+      if (event.source !== parent || event.origin !== location.origin ||
+          event.data?.type !== "constellation:visibility") return;
+      foreground = event.data.visible === true;
+      document.documentElement.style.setProperty("--sat", event.data.sat || "0px");
+      refreshRendering();
+    });
+  }
+  document.addEventListener("visibilitychange", refreshRendering);
+  new ResizeObserver(resize).observe(canvas);
+  new ResizeObserver(resizeOverview).observe(overview);
+  resize();
+  resizeOverview();
+  applySettings();
+})();
+</script>
+</body>
+</html>
