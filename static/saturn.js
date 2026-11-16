@@ -586,9 +586,11 @@ let constellationFrame, planetMode = "full", saturnVisible = !embedded;
 const inConstellation = () => document.body.dataset.view === "constellation";
 
 function syncConstellation() {
+  const style = getComputedStyle(document.documentElement);
   constellationFrame?.contentWindow?.postMessage({
     type: "constellation:visibility", visible: saturnVisible && inConstellation(),
-    sat: getComputedStyle(document.documentElement).getPropertyValue("--sat").trim(),
+    sat: style.getPropertyValue("--sat").trim(), sab: style.getPropertyValue("--sab").trim(),
+    account: window.saturnAccountId || parent.saturnAccountId,
   }, location.origin);
 }
 
@@ -596,7 +598,7 @@ function showConstellation() {
   if (!constellationFrame) {
     constellationFrame = document.createElement("iframe");
     constellationFrame.id = "constellation-frame";
-    constellationFrame.src = "/static/saturn-constellation.html?v=20261116-1";
+    constellationFrame.src = "/static/saturn-constellation.html?v=20261116-tuning";
     constellationFrame.title = "星图";
     constellationFrame.addEventListener("load", syncConstellation);
     canvas.after(constellationFrame);
@@ -1030,7 +1032,14 @@ addEventListener("message", (e) => {
     closeCal();
   } else if (e.data.type === "saturn:back") {
     if ($("#view-menu").classList.contains("open")) return toggleViewMenu(false);
-    if (inConstellation()) return changeView(planetMode);
+    if (inConstellation()) {
+      const panel = constellationFrame?.contentDocument?.getElementById("settings");
+      if (panel && !panel.hidden) {
+        constellationFrame.contentWindow.postMessage({ type: "constellation:close-settings" }, location.origin);
+        return;
+      }
+      return changeView(planetMode);
+    }
     if (closeCal()) return;
     if ($("#card").classList.contains("open")) return closeCard();
     goHome();

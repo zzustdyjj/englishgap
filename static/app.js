@@ -1595,7 +1595,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261116-constellation", title: "GAP 库：土星" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261116-tuning", title: "GAP 库：土星" });
   $("#saturn-layer").append(saturnFrame);
 }
 function saturnShow() {

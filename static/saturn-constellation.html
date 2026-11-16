@@ -6,7 +6,9 @@
 <meta name="theme-color" content="#110e0d">
 <title>星图 · Saturn English</title>
 <style>
-:root { color-scheme: dark; --sat: env(safe-area-inset-top, 0px); }
+:root { color-scheme: dark; --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
+  color: #f3e9da; font: 14px/1.45 "Microsoft YaHei", system-ui, sans-serif; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
 .sky { position: absolute; inset: 0; overflow: hidden; isolation: isolate; background: var(--bg, #110e0d); }
 .sky::before, .sky::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
@@ -16,14 +18,41 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: 
 canvas:active { cursor: grabbing; }
 canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
 .overview { position: absolute; z-index: 1; top: calc(var(--sat) + 80px); left: 14px; width: 106px; height: 126px;
-  border-radius: 13px; border: 1px solid #c8a78a37; background: #17120eb5; overflow: hidden; margin: 0; pointer-events: none; }
+  margin: 0; pointer-events: none; }
 @media (min-width: 700px) { .overview { top: calc(var(--sat) + 94px); left: 28px; width: 144px; height: 167px; } }
+.tune-button { min-height: 42px; border: 1px solid #e8be8d32; border-radius: 13px; padding: 0 13px;
+  background: #231c17ed; color: inherit; font: inherit; touch-action: manipulation; }
+#settings-open { position: absolute; z-index: 2; right: 14px; bottom: calc(var(--sab) + 12px); }
+.settings { position: absolute; z-index: 3; right: 10px; bottom: calc(var(--sab) + 10px);
+  width: min(390px, calc(100% - 20px)); max-height: calc(100% - var(--sat) - var(--sab) - 72px);
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border-radius: 18px;
+  background: #211a16f6; border: 1px solid #e8be8d32; }
+.settings header { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 6px 15px; }
+.settings h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.settings h2 { margin: 10px 0 4px; color: #e4c39e; font-size: 13px; font-weight: 600; }
+.settings-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 15px 12px; }
+.settings-scroll p { margin: 0; color: #c8b5a1; font-size: 12px; }
+.settings section + section { margin-top: 12px; border-top: 1px solid #e8be8d25; }
+.tune { display: grid; grid-template-columns: 7em 1fr 4em; align-items: center; gap: 6px; min-height: 36px; }
+.tune input { width: 100%; min-width: 0; margin: 0; accent-color: #dcb889; }
+.tune input[type=color] { grid-column: span 2; height: 32px; }
+.tune output { text-align: right; color: #d7b997; font-variant-numeric: tabular-nums; font-size: 12px; }
+.settings footer { padding: 6px 10px; display: flex; justify-content: flex-end; }
 </style>
 </head>
 <body>
 <main class="sky" aria-label="星图">
   <canvas id="sky" tabindex="0" aria-label="拖动探索星图，双指缩放"></canvas>
   <figure class="overview" aria-label="星图全景，小土星标出镜头位置"><canvas id="overview-canvas" aria-hidden="true"></canvas></figure>
+  <button id="settings-open" class="tune-button" type="button" aria-controls="settings" aria-expanded="false">调参</button>
+  <aside id="settings" class="settings" aria-labelledby="settings-title" hidden>
+    <header><h1 id="settings-title">星图参数</h1><button id="settings-close" class="tune-button" type="button" aria-label="关闭调参">×</button></header>
+    <div class="settings-scroll">
+      <section id="camera-settings"><h2>运动与视角</h2><p>自转是原地转向，公转是绕中心移动。0 停止，负值反向。</p></section>
+      <section id="star-settings"><h2>星点</h2></section>
+    </div>
+    <footer><button id="reset-settings" class="tune-button" type="button">恢复默认</button></footer>
+  </aside>
 </main>
 <script>
 (() => {
@@ -39,12 +68,12 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
   const embedded = parent !== window && location.protocol !== "file:";
   let foreground = !embedded;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const settings = Object.freeze({
-    auto: !reducedMotion,
+  const defaults = Object.freeze({
+    spinSpeed: reducedMotion ? 0 : 2.7,
+    orbitSpeed: reducedMotion ? 0 : 2.7,
     showOverview: true,
-    "speed": 2.7,
     "pitchLimit": 10,
-    "pitchFollow": 140,
+    "pitchFollow": 100,
     "fov": 70,
     "orbitRadius": 1.8,
     "heading": -180,
@@ -99,6 +128,26 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     "cometDistance": 33.7, "cometAzimuth": 283, "cometAltitude": 6.10
   });
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const tuning = {
+    camera: [
+      ["spinSpeed", "自转速度", -14, 14, .1, "°/s"], ["orbitSpeed", "公转速度", -14, 14, .1, "°/s"],
+      ["orbitRadius", "公转半径", 0, 2.48, .02, ""], ["heading", "视线偏转", -180, 180, 1, "°"],
+      ["fov", "视野宽度", 34, 112, 1, "°"], ["pitchLimit", "俯仰上限", 0, 45, 1, "°"],
+      ["pitchFollow", "俯仰跟手", 0, 200, 1, "%"], ["lift", "升降灵敏度", .35, 2.5, .05, "×"],
+      ["smooth", "升降惯性", 0, 100, 1, "%"], ["dolly", "双指移动", 25, 200, 1, "%"],
+    ],
+    star: [
+      ["starColor", "星点颜色"], ["selectedColor", "选中高光"], ["starSize", "星点大小", 35, 230, 1, "%"],
+      ["sizeSpread", "大小差异", 0, 140, 1, "%"], ["starBrightness", "星点亮度", 12, 100, 1, "%"],
+      ["lightSpread", "亮度差异", 0, 115, 1, "%"], ["bigFraction", "大颗粒占比", 0, 35, 1, "%"],
+      ["shape", "形状不规则", 0, 100, 1, "%"], ["temperature", "色温差异", 0, 100, 1, "%"],
+      ["glow", "星点光晕", 0, 100, 1, "%"], ["twinkle", "闪烁幅度", 0, 100, 1, "%"],
+      ["twinkleRate", "闪烁速度", 10, 200, 1, "%"], ["depth", "透视大小差", 0, 100, 1, "%"],
+      ["distanceDim", "距离亮度衰减", 0, 100, 1, "%"], ["nearCap", "近点大小上限", 1.5, 7, .1, "px"],
+    ],
+  };
+  const settings = { ...defaults };
+  let settingsKey = "";
 
   function random(seed) {
     return () => {
@@ -398,11 +447,14 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
   }
 
   function spin(dt) {
-    const delta = -settings.speed * DEG * dt / 1000;
-    target.yaw += delta;
-    camera.yaw += delta;
-    if (headMode) {
-      const cos = Math.cos(delta), sin = Math.sin(delta);
+    const orbit = -settings.orbitSpeed * DEG * dt / 1000;
+    const relativeLook = -(settings.spinSpeed - settings.orbitSpeed) * dt / 1000;
+    target.yaw += orbit;
+    camera.yaw += orbit;
+    target.lookOffset += relativeLook;
+    camera.heading += relativeLook;
+    if (headMode && orbit) {
+      const cos = Math.cos(orbit), sin = Math.sin(orbit);
       for (const pose of [target, camera]) {
         const x = pose.x * cos - pose.y * sin;
         const y = pose.x * sin + pose.y * cos;
@@ -413,7 +465,8 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
   }
 
   function advance(dt) {
-    if (settings.auto) spin(dt);
+    const auto = settings.spinSpeed !== 0 || settings.orbitSpeed !== 0;
+    if (auto) spin(dt);
     const pitchTarget = settings.pitchLimit * DEG * Math.tanh(target.tilt);
     const smoothing = 37 + settings.smooth * .68;
     function ease(current, next, time) {
@@ -439,7 +492,7 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     const movement = camera.yaw !== target.yaw || camera.z !== target.z || camera.pitch !== pitchTarget ||
       camera.fov !== settings.fov || camera.heading !== desiredHeading ||
       (headMode ? camera.x !== target.x || camera.y !== target.y : camera.radius !== target.radius);
-    if (movement || settings.auto ||
+    if (movement || auto ||
         (settings.twinkle && !reducedMotion)) invalidate();
   }
 
@@ -1175,6 +1228,98 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     invalidate();
   }
 
+  const controls = new Map();
+  function setOrbitRadius() {
+    const radius = configuredRadius();
+    target.radius = radius;
+    if (headMode) {
+      const angle = Math.hypot(target.x, target.y) > .001 ? Math.atan2(target.y, target.x) : target.yaw;
+      target.x = radius * Math.cos(angle);
+      target.y = radius * Math.sin(angle);
+    }
+  }
+
+  function saveSettings() {
+    if (!settingsKey) return;
+    const values = Object.fromEntries([...controls.keys()].map(key => [key, settings[key]]));
+    try { localStorage.setItem(settingsKey, JSON.stringify(values)); } catch {}
+  }
+
+  function refreshControls() {
+    for (const [key, { input, output, unit }] of controls) {
+      input.value = settings[key];
+      if (output) output.value = input.value + unit;
+    }
+  }
+
+  function loadSettings(account) {
+    const key = "saturn-constellation-tuning-v1:" + (account || "device");
+    if (settingsKey === key) return;
+    settingsKey = key;
+    Object.assign(settings, defaults);
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+    for (const [name, { input }] of controls) {
+      const value = saved?.[name];
+      if (input.type === "color" && /^#[\da-f]{6}$/i.test(value)) settings[name] = value;
+      if (input.type === "range" && Number.isFinite(value)) settings[name] = clamp(value, Number(input.min), Number(input.max));
+    }
+    refreshControls();
+    reset();
+    applySettings();
+  }
+
+  for (const [group, fields] of Object.entries(tuning)) {
+    const section = $(group + "-settings");
+    for (const [key, name, min, max, step, unit = ""] of fields) {
+      const row = document.createElement("div");
+      row.className = "tune";
+      const label = document.createElement("label"), input = document.createElement("input");
+      input.id = label.htmlFor = "tune-" + key;
+      label.textContent = name;
+      input.type = min == null ? "color" : "range";
+      row.append(label, input);
+      let output;
+      if (input.type === "range") {
+        Object.assign(input, { min, max, step });
+        output = document.createElement("output");
+        output.setAttribute("for", input.id);
+        row.append(output);
+      }
+      section.append(row);
+      controls.set(key, { input, output, unit });
+      input.addEventListener("input", () => {
+        settings[key] = output ? input.valueAsNumber : input.value;
+        if (output) output.value = input.value + unit;
+        if (key === "orbitRadius") setOrbitRadius();
+        if (key === "starColor" || key === "temperature") tintGlow();
+        invalidate();
+      });
+      input.addEventListener("change", saveSettings);
+    }
+  }
+
+  function showSettings(open) {
+    if (!open && $("settings").hidden) return;
+    $("settings").hidden = !open;
+    $("settings-open").setAttribute("aria-expanded", String(open));
+    if (!open) saveSettings();
+  }
+  $("settings-open").addEventListener("click", () => showSettings(true));
+  $("settings-close").addEventListener("click", () => showSettings(false));
+  $("reset-settings").addEventListener("click", () => {
+    Object.assign(settings, defaults);
+    refreshControls();
+    reset();
+    applySettings();
+    saveSettings();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || $("settings").hidden) return;
+    event.stopPropagation();
+    showSettings(false);
+  }, true);
+
   canvas.addEventListener("keydown", event => {
     const keys = { ArrowLeft: [20, 0], ArrowRight: [-20, 0], ArrowUp: [0, -13], ArrowDown: [0, 13] };
     if (keys[event.key]) { event.preventDefault(); turn(...keys[event.key]); }
@@ -1199,10 +1344,14 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
 
   if (embedded) {
     addEventListener("message", event => {
-      if (event.source !== parent || event.origin !== location.origin ||
-          event.data?.type !== "constellation:visibility") return;
+      if (event.source !== parent || event.origin !== location.origin) return;
+      if (event.data?.type === "constellation:close-settings") return showSettings(false);
+      if (event.data?.type !== "constellation:visibility") return;
       foreground = event.data.visible === true;
+      if (foreground && (event.data.account || !settingsKey)) loadSettings(event.data.account);
+      if (!foreground) showSettings(false);
       document.documentElement.style.setProperty("--sat", event.data.sat || "0px");
+      document.documentElement.style.setProperty("--sab", event.data.sab || "0px");
       refreshRendering();
     });
   }
@@ -1211,7 +1360,8 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
   new ResizeObserver(resizeOverview).observe(overview);
   resize();
   resizeOverview();
-  applySettings();
+  if (embedded) refreshControls();
+  else loadSettings();
 })();
 </script>
 </body>
