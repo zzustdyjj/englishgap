@@ -11,6 +11,10 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    page.add_init_script('''if (window === top && !sessionStorage.getItem('tuning-fixture')) {
+        localStorage.setItem('saturn-constellation-tuning-v1:device', JSON.stringify({fov: 76, starColor: '#ddddee'}));
+        sessionStorage.setItem('tuning-fixture', '1');
+    }''')
     page.goto(base, wait_until='domcontentloaded')
     page.wait_for_function("typeof openSaturn === 'function'")
     page.evaluate('openSaturn()')
@@ -34,6 +38,7 @@ with sync_playwright() as playwright:
     expect(stars.locator('#tune-pitchFollow')).to_have_value('100')
     expect(stars.locator('#tune-spinSpeed')).to_be_visible()
     expect(stars.locator('#tune-orbitSpeed')).to_be_visible()
+    expect(stars.locator('#tune-fov')).to_have_value('76')
     expect(stars.locator('#star-settings input')).to_have_count(15)
     stars.locator('#tune-twinkle').scroll_into_view_if_needed()
     assert stars.locator('.settings-scroll').evaluate('panel => panel.scrollTop > 0')
@@ -55,10 +60,15 @@ with sync_playwright() as playwright:
     saturn.locator('#ui-toggle').tap()
     saturn.locator('#vm-constellation').tap()
     expect(saturn.locator('#constellation-frame')).to_be_visible()
+    page.reload(wait_until='domcontentloaded')
+    page.wait_for_function("typeof openSaturn === 'function'")
+    page.evaluate('openSaturn()')
+    expect(saturn.locator('body')).to_have_attribute('data-view', 'constellation')
     stars.get_by_role('button', name='调参').tap()
     expect(stars.locator('#tune-fov')).to_have_value('84')
-    stars.get_by_role('button', name='恢复默认').tap()
-    expect(stars.locator('#tune-fov')).to_have_value('70')
+    stars.get_by_role('button', name='恢复基准').tap()
+    expect(stars.locator('#tune-fov')).to_have_value('76')
+    expect(stars.locator('#tune-starColor')).to_have_value('#ddddee')
     stars.get_by_role('button', name='关闭调参').tap()
     page.evaluate('window.irisBack()')
     expect(saturn.locator('body')).to_have_attribute('data-view', 'near')

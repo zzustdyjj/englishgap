@@ -51,7 +51,7 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
       <section id="camera-settings"><h2>运动与视角</h2><p>自转是原地转向，公转是绕中心移动。0 停止，负值反向。</p></section>
       <section id="star-settings"><h2>星点</h2></section>
     </div>
-    <footer><button id="reset-settings" class="tune-button" type="button">恢复默认</button></footer>
+    <footer><button id="reset-settings" class="tune-button" type="button">恢复基准</button></footer>
   </aside>
 </main>
 <script>
@@ -147,6 +147,7 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     ],
   };
   const settings = { ...defaults };
+  let baseSettings = { ...defaults };
   let settingsKey = "";
 
   function random(seed) {
@@ -887,6 +888,8 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
 
   const overview = $("overview-canvas");
   const mapCtx = overview.getContext("2d");
+  const mapPlate = document.createElement("canvas");
+  const plateCtx = mapPlate.getContext("2d");
   const mapStars = stars.filter(star => star.id % 13 === 0);
   const mapAngle = -.52;
   let mapWidth = 0, mapHeight = 0;
@@ -901,20 +904,14 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
 
   function celestialMapPoint(key) {
     const {x, y, z} = celestialPosition(key);
-    const radius = Math.hypot(x, y);
-    const compressedRadius = radius <= SHELL_RADIUS ? radius
-      : SHELL_RADIUS + 2.23 * (1 - Math.exp(-(radius - SHELL_RADIUS) / 14));
-    const factor = radius ? compressedRadius / radius : 1;
-    const extraHeight = Math.abs(z) - SHELL_HEIGHT;
-    const compressedHeight = extraHeight <= 0 ? z
-      : Math.sign(z) * (SHELL_HEIGHT + 2.34 * (1 - Math.exp(-extraHeight / 6)));
-    const point = mapProject(x * factor, y * factor, compressedHeight);
-    const inset = 8;
-    return [clamp(point[0], inset, mapWidth - inset), clamp(point[1], inset, mapHeight - inset)];
+    const distance = Math.hypot(x, y, z);
+    const displayDistance = distance <= SHELL_RADIUS ? distance
+      : SHELL_RADIUS + 2.65 * (1 - Math.exp(-(distance - SHELL_RADIUS) / 14));
+    const factor = distance ? displayDistance / distance : 1;
+    return mapProject(x * factor, y * factor, z * factor);
   }
 
-  function drawCelestialSymbol(key, x, y) {
-    const g = mapCtx;
+  function drawCelestialSymbol(g, key, x, y) {
     const pad = mapWidth >= 124 ? 1 : .89;
     g.save();
     g.translate(x,y);
@@ -936,8 +933,12 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     }
 
     if (key === "sun") {
-      disk(0,0,2.45,"#ffcb7e");
-      stroke("#f3b76c",.85,() => {
+      const glow = g.createRadialGradient(0, 0, 1, 0, 0, 9);
+      glow.addColorStop(0, "#f0b6678c");
+      glow.addColorStop(1, "#f0b66700");
+      disk(0, 0, 9, glow);
+      disk(0, 0, 2.1, "#fff0c9");
+      stroke("#e8b477b5", .55, () => {
         for (let i=0;i<8;i++) {
           const a = i * TAU/8;
           g.moveTo(Math.cos(a)*3.35,Math.sin(a)*3.35);
@@ -945,88 +946,124 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
         }
       });
     } else if (key === "saturn") {
-      disk(0,0,2.73,"#d8b77e");
-      stroke("#e4ca9a",.91,() => g.ellipse(0,0,5.25,1.57,-.43,0,TAU));
+      const glow = g.createRadialGradient(0, 0, 1, 0, 0, 9);
+      glow.addColorStop(0, "#f9d0a279");
+      glow.addColorStop(1, "#f9d0a200");
+      disk(0, 0, 9, glow);
+      const lit = g.createLinearGradient(-2.7, -2, 2.7, 2);
+      lit.addColorStop(0, "#fff0c7");
+      lit.addColorStop(.55, "#d8a26e");
+      lit.addColorStop(1, "#7b4832");
+      disk(0, 0, 2.75, lit);
+      stroke("#f7d7a0", .8, () => g.ellipse(0, 0, 5.65, 1.58, -.43, 0, TAU));
     } else if (key === "arc") {
       g.rotate(settings.arcTilt * DEG);
       disk(.13,.46,3.91,"#342417");
       const half = Math.min(1.38, settings.arcSpan * DEG/2 + .25);
       stroke("#dca96e",1.12,() => g.arc(0,0,3.9,-Math.PI/2-half,-Math.PI/2+half));
     } else if (key === "comet") {
-      stroke("#8ab7c1",1.22,() => {
-        g.moveTo(-4.95,3.2);
-        g.quadraticCurveTo(-1.8,2.25,1.3,-1);
+      const tail = g.createLinearGradient(-8, 4, 0, 0);
+      tail.addColorStop(0, "#92c5cf00");
+      tail.addColorStop(1, "#cbe1da");
+      stroke(tail, 1.1, () => {
+        g.moveTo(-8, 4);
+        g.quadraticCurveTo(-3, 3, 0, 0);
       });
-      stroke("#b3d5d3",.78,() => {
-        g.moveTo(-3.75,.96);
-        g.quadraticCurveTo(-1.6,.17,.8,-.78);
+      stroke(tail, .5, () => {
+        g.moveTo(-6, .5);
+        g.quadraticCurveTo(-3, 1, 0, 0);
       });
-      disk(1.33,-1.16,1.7,"#dbebe2");
+      disk(0, 0, 1.45, "#edf8e9");
     }
     g.restore();
   }
 
-  function drawCelestialMarkers() {
+  function drawCelestialMarkers(g) {
     for (const key of bodies) {
       const [x, y] = celestialMapPoint(key);
-      drawCelestialSymbol(key, x, key === "arc" ? Math.min(mapHeight - 8, y + 4) : y);
+      drawCelestialSymbol(g, key, x, key === "arc" ? Math.min(mapHeight - 8, y + 4) : y);
     }
   }
 
-  function mapPath(points, close = false) {
-    mapCtx.beginPath();
-    mapCtx.moveTo(...points[0]);
-    for (const point of points.slice(1)) mapCtx.lineTo(...point);
-    if (close) mapCtx.closePath();
+  function mapPath(g, points, close = false) {
+    g.beginPath();
+    g.moveTo(...points[0]);
+    for (const point of points.slice(1)) g.lineTo(...point);
+    if (close) g.closePath();
+  }
+
+  function ringOnMap(z, radius, start = 0, span = TAU) {
+    return Array.from({ length: 37 }, (_, index) => {
+      const angle = start + index * span / 36 - mapAngle;
+      return mapProject(Math.cos(angle) * radius, Math.sin(angle) * radius, z);
+    });
+  }
+
+  function drawOverviewPlate() {
+    const g = plateCtx;
+    g.setTransform(mapPixels, 0, 0, mapPixels, 0, 0);
+    const [mx, my] = mapProject(0, 0, 0);
+    const haze = g.createRadialGradient(mx, my, 0, mx, my, mapWidth * .45);
+    haze.addColorStop(0, "#bb7d441c");
+    haze.addColorStop(1, "#bb7d4400");
+    g.fillStyle = haze;
+    g.fillRect(0, 0, mapWidth, mapHeight);
+
+    const metal = g.createLinearGradient(0, mapHeight * .16, mapWidth, mapHeight * .88);
+    metal.addColorStop(0, "#ba86634f");
+    metal.addColorStop(.44, "#e8bc86a3");
+    metal.addColorStop(1, "#8d593b56");
+    g.lineWidth = .65;
+    g.strokeStyle = metal;
+    for (const angle of [-mapAngle, Math.PI - mapAngle]) {
+      const x = Math.cos(angle) * SHELL_RADIUS, y = Math.sin(angle) * SHELL_RADIUS;
+      mapPath(g, [mapProject(x, y, -SHELL_HEIGHT), mapProject(x, y, SHELL_HEIGHT)]);
+      g.stroke();
+    }
+    for (const z of [-SHELL_HEIGHT, 0, SHELL_HEIGHT]) {
+      g.globalAlpha = z ? .37 : .21;
+      mapPath(g, ringOnMap(z, SHELL_RADIUS, Math.PI, Math.PI));
+      g.stroke();
+      g.globalAlpha = z ? 1 : .44;
+      mapPath(g, ringOnMap(z, SHELL_RADIUS, 0, Math.PI));
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.strokeStyle = "#d0a77755";
+    for (const z of [-SHELL_HEIGHT, SHELL_HEIGHT]) {
+      const steps = 8;
+      for (let index = 1; index < steps; index++) {
+        const angle = index * Math.PI / steps - mapAngle;
+        const x = Math.cos(angle), y = Math.sin(angle);
+        mapPath(g, [mapProject(x * (SHELL_RADIUS - .2), y * (SHELL_RADIUS - .2), z),
+          mapProject(x * SHELL_RADIUS, y * SHELL_RADIUS, z)]);
+        g.stroke();
+      }
+    }
+    g.fillStyle = "#e6c29e";
+    for (const star of mapStars) {
+      g.globalAlpha = .19 + star.energy * .28;
+      const [x, y] = mapProject(star.x, star.y, star.z);
+      const size = .52 + star.energy * .69;
+      g.fillRect(x - size / 2, y - size / 2, size, size);
+    }
+    g.globalAlpha = 1;
+    drawCelestialMarkers(g);
   }
 
   function drawOverview() {
     if (!settings.showOverview || !mapWidth || !mapHeight) return;
     mapCtx.setTransform(mapPixels, 0, 0, mapPixels, 0, 0);
     mapCtx.clearRect(0, 0, mapWidth, mapHeight);
-    mapCtx.lineWidth = .75;
-    mapCtx.strokeStyle = "#bda38774";
-    const ring = (z, radius) => Array.from({length: 36}, (_, index) => {
-      const a = index * TAU / 36;
-      return mapProject(Math.cos(a) * radius, Math.sin(a) * radius, z);
-    });
-    for (const z of [-SHELL_HEIGHT, SHELL_HEIGHT]) {
-      mapPath(ring(z, SHELL_RADIUS), true);
-      mapCtx.stroke();
-    }
-    for (const a of [-mapAngle, Math.PI-mapAngle, Math.PI / 2-mapAngle, -Math.PI / 2-mapAngle]) {
-      const x = Math.cos(a) * SHELL_RADIUS, y = Math.sin(a) * SHELL_RADIUS;
-      mapCtx.setLineDash(Math.abs(Math.sin(a + mapAngle)) > .5 ? [2, 2] : []);
-      mapPath([mapProject(x, y, -SHELL_HEIGHT), mapProject(x, y, SHELL_HEIGHT)]);
-      mapCtx.stroke();
-    }
-    mapCtx.setLineDash([2, 2]);
-    mapCtx.strokeStyle = "#f3c69365";
-    for (const z of [-INNER_HEIGHT, INNER_HEIGHT]) {
-      mapPath(ring(z, INNER_RADIUS), true);
-      mapCtx.stroke();
-    }
-    for (const angle of [-mapAngle, Math.PI-mapAngle]) {
-      const x = Math.cos(angle) * INNER_RADIUS, y = Math.sin(angle) * INNER_RADIUS;
-      mapPath([mapProject(x, y, -INNER_HEIGHT),mapProject(x,y,INNER_HEIGHT)]);
-      mapCtx.stroke();
-    }
-    mapCtx.setLineDash([]);
-    mapCtx.fillStyle = "#dfc7ab65";
-    for (const star of mapStars) {
-      const [x, y] = mapProject(star.x, star.y, star.z);
-      mapCtx.fillRect(x, y, 1.1, 1.1);
-    }
+    mapCtx.drawImage(mapPlate, 0, 0, mapWidth, mapHeight);
 
     const yaw = camera.yaw + camera.heading * DEG;
     const x = view.x, y = view.y;
     if (!headMode && camera.radius > .05) {
-      mapCtx.setLineDash([1.5, 2.5]);
-      mapCtx.strokeStyle = "#c194785d";
-      mapPath(Array.from({length: 28}, (_, i) => {
-        const angle = i * TAU / 28;
-        return mapProject(Math.cos(angle)*camera.radius, Math.sin(angle)*camera.radius, camera.z);
-      }), true);
+      mapCtx.lineWidth = .55;
+      mapCtx.setLineDash([.8, 1.8]);
+      mapCtx.strokeStyle = "#d4a27b69";
+      mapPath(mapCtx, ringOnMap(camera.z, camera.radius), true);
       mapCtx.stroke();
       mapCtx.setLineDash([]);
     }
@@ -1042,15 +1079,20 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
       return mapProject(x+dx*reach*Math.cos(camera.pitch),y+dy*reach*Math.cos(camera.pitch),camera.z+reach*rise);
     };
     const rim = Array.from({length: 16}, (_, i) => fanPoint(yaw - horizontalHalfAngle + i * horizontalHalfAngle * 2 / 15));
-    mapPath([here, ...rim], true);
-    mapCtx.fillStyle = "#eed2a64f";
-    mapCtx.strokeStyle = "#edc69b98";
+    const ahead = fanPoint(yaw);
+    const distance = Math.max(1, Math.hypot(ahead[0] - here[0], ahead[1] - here[1]));
+    const light = mapCtx.createRadialGradient(...here, 0, ...here, distance);
+    light.addColorStop(0, "#ffe4b157");
+    light.addColorStop(1, "#d79b5120");
+    mapPath(mapCtx, [here, ...rim], true);
+    mapCtx.fillStyle = light;
+    mapCtx.strokeStyle = "#e8bb887b";
+    mapCtx.lineWidth = .7;
     mapCtx.fill();
     mapCtx.stroke();
-    mapPath([here, fanPoint(yaw)]);
+    mapPath(mapCtx, [here, ahead]);
     mapCtx.stroke();
-    drawCelestialMarkers();
-    drawCelestialSymbol("saturn", ...here);
+    drawCelestialSymbol(mapCtx, "saturn", ...here);
   }
 
   function resizeOverview() {
@@ -1058,6 +1100,9 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     mapHeight = overview.clientHeight;
     overview.width = Math.round(mapWidth * mapPixels);
     overview.height = Math.round(mapHeight * mapPixels);
+    mapPlate.width = overview.width;
+    mapPlate.height = overview.height;
+    if (mapWidth && mapHeight) drawOverviewPlate();
     invalidate();
   }
 
@@ -1239,10 +1284,17 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     }
   }
 
+  function readSettings(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+  }
+
+  function writeSettings(key, values) {
+    const snapshot = Object.fromEntries([...controls.keys()].map(name => [name, values[name]]));
+    try { localStorage.setItem(key, JSON.stringify(snapshot)); } catch {}
+  }
+
   function saveSettings() {
-    if (!settingsKey) return;
-    const values = Object.fromEntries([...controls.keys()].map(key => [key, settings[key]]));
-    try { localStorage.setItem(settingsKey, JSON.stringify(values)); } catch {}
+    if (settingsKey) writeSettings(settingsKey, settings);
   }
 
   function refreshControls() {
@@ -1252,18 +1304,25 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
     }
   }
 
+  function restoreValues(initial, saved) {
+    const values = { ...initial };
+    for (const [name, { input }] of controls) {
+      const value = saved?.[name];
+      if (input.type === "color" && /^#[\da-f]{6}$/i.test(value)) values[name] = value;
+      if (input.type === "range" && Number.isFinite(value)) values[name] = clamp(value, Number(input.min), Number(input.max));
+    }
+    return values;
+  }
+
   function loadSettings(account) {
     const key = "saturn-constellation-tuning-v1:" + (account || "device");
     if (settingsKey === key) return;
     settingsKey = key;
-    Object.assign(settings, defaults);
-    let saved;
-    try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
-    for (const [name, { input }] of controls) {
-      const value = saved?.[name];
-      if (input.type === "color" && /^#[\da-f]{6}$/i.test(value)) settings[name] = value;
-      if (input.type === "range" && Number.isFinite(value)) settings[name] = clamp(value, Number(input.min), Number(input.max));
-    }
+    const baseKey = key + ":base";
+    const saved = readSettings(key), savedBase = readSettings(baseKey);
+    baseSettings = restoreValues(defaults, savedBase ?? saved);
+    if (savedBase == null) writeSettings(baseKey, baseSettings);
+    Object.assign(settings, restoreValues(baseSettings, saved));
     refreshControls();
     reset();
     applySettings();
@@ -1308,7 +1367,7 @@ canvas:focus-visible { outline: 1px solid #e6c692; outline-offset: -3px; }
   $("settings-open").addEventListener("click", () => showSettings(true));
   $("settings-close").addEventListener("click", () => showSettings(false));
   $("reset-settings").addEventListener("click", () => {
-    Object.assign(settings, defaults);
+    Object.assign(settings, baseSettings);
     refreshControls();
     reset();
     applySettings();
