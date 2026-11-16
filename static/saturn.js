@@ -598,7 +598,7 @@ function showConstellation() {
   if (!constellationFrame) {
     constellationFrame = document.createElement("iframe");
     constellationFrame.id = "constellation-frame";
-    constellationFrame.src = "/static/saturn-constellation.html?v=20261116-tuning";
+    constellationFrame.src = "/static/saturn-constellation.html?v=20261116-tuning2";
     constellationFrame.title = "星图";
     constellationFrame.addEventListener("load", syncConstellation);
     canvas.after(constellationFrame);
