@@ -98,6 +98,12 @@ def existing_sources(gap, origins):
             anchor = normalized(quote)
             if len(anchor) >= 5:
                 result.update(origins.get((event.conversation_id, anchor), ()))
+            legacy = re.match(r'^想表达\s*[:：]\s*(.+)$', quote or '', re.DOTALL)
+            if legacy:
+                anchor = normalized(legacy[1])
+                candidates = origins.get((event.conversation_id, anchor), ())
+                if len(anchor) >= 5 and len(candidates) == 1:
+                    result.update(candidates)
     return result
 
 

@@ -56,6 +56,7 @@ const PAGES = {
   settings: { title: "设置", load: () => loadSettings() },
   export: { title: "导出", load: () => loadExportTab() },
   review: { title: "复习", load: () => loadReview() },
+  "grouped-review": { title: "复习", load: () => window.GroupedReview.load() },
 };
 let currentPage = null, navigationEpoch = 0;
 // 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
@@ -1666,7 +1667,7 @@ window.irisBack = () => {
 };
 const DRAWER_PAGES = new Set(["gaps", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
-const SATURN_FROM = (page) => page !== "settings";
+const SATURN_FROM = (page) => page !== "settings" && page !== "grouped-review";
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
@@ -4636,6 +4637,7 @@ async function showMemVersions(key) {
 // 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；返回键、‹、从左往右划都退回上一层。
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
+  if (currentPage === "grouped-review") return { title: "复习", back: () => showPage(navStack.pop() || "gaps", { back: true }) };
   if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;
@@ -4650,7 +4652,7 @@ function subSlide(el, dir) {
 // 从左往右划：这一层跟着手指往右退，过了三分之一（或甩一下）就退回上一层（和系统的返回手势一个意思）
 const subSwipe = { id: null };
 $("#main").addEventListener("pointerdown", (e) => {
-  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
+  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills, .grouped-review-card, .grouped-review-tabs")) return;
   Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
 }, true);
 addEventListener("pointermove", (e) => {

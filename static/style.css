@@ -936,3 +936,34 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #bar-live[data-voice-state="error"] .live-dot { width:3px; height:11px; border-radius:1px; color:var(--danger,#c66c58); }
 @keyframes voice-breathe { 0%,100% { opacity:.45 } 50% { opacity:1 } }
 @media(prefers-reduced-motion:reduce) { #bar-live[data-voice-state] .live-dot { animation:none; } }
+
+.gap-library-toolbar { display: flex; align-items: center; gap: 8px; }
+.gap-library-toolbar button { min-height: 42px; flex: none; }
+#page-grouped-review { min-height: calc(100dvh - 64px); display: flex; flex-direction: column; }
+#grouped-review-cards { flex: 1; }
+.grouped-review-card {
+  border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 10px;
+  background: var(--card); touch-action: pan-y; overflow-wrap: anywhere;
+}
+.grouped-review-question {
+  width: 100%; text-align: left; border: 0; padding: 5px 2px; background: transparent;
+  font-weight: 600; color: var(--text); line-height: 1.5;
+}
+.grouped-review-question small { color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 4px; }
+.grouped-review-question small:not([hidden]) { display: block; }
+.grouped-review-card audio { display: block; width: 100%; margin: 8px 0; }
+.grouped-review-images { display: flex; gap: 6px; flex-wrap: wrap; }
+.grouped-review-images img { object-fit: contain; max-width: 100%; max-height: 180px; border-radius: 6px; }
+.grouped-review-answer { border-top: 1px solid var(--border); margin-top: 8px; padding: 10px 2px 5px; }
+.grouped-review-actions:not([hidden]) { display: flex; gap: 6px; justify-content: space-between; margin-top: 6px; }
+.grouped-review-actions button { min-height: 42px; }
+.grouped-review-footer {
+  position: sticky; bottom: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto;
+  align-items: center; column-gap: 8px; background: var(--bg); margin: 0 -4px;
+  padding: 7px 4px max(7px, env(safe-area-inset-bottom, 0px));
+}
+#grouped-review-progress { color: var(--muted); font-size: 12px; margin: 0; }
+.grouped-review-tabs:not([hidden]) { grid-column: 1 / -1; display: flex; gap: 4px; margin-top: 5px; }
+.grouped-review-tabs button { min-height: 42px; flex: 1 0 auto; padding: 4px; font-size: 12px; white-space: nowrap; }
+.grouped-review-tabs button[aria-pressed="true"], .grouped-review-actions button[aria-pressed="true"] { border-color: var(--muted); }
+.grouped-review-tabs button span { color: var(--muted); }

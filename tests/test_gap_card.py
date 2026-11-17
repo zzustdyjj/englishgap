@@ -1,6 +1,7 @@
 from datetime import datetime
 
 import pytest
+from fastapi import HTTPException, Response
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -121,6 +122,57 @@ def test_night_import_matches_an_old_gap_without_resetting_reviews_and_reuses_re
         assert save_day(db, '2026-11-14', 'a' * 64, [item])['reused']
     assert (gap.review_count, gap.status, gap.due_at) == (3, 'active', at)
     assert gap_out(gap)['card']['content'] == '一便士。'
+
+
+def test_night_import_reuses_legacy_prefixed_source_across_categories(db):
+    conv = _conversation(db)
+    at = datetime(2026, 11, 14, 22)
+    question = _message(db, conv, text="你知道有款游戏叫俄罗斯方块吗？", created_at=at)
+    reply = _message(db, conv, role="assistant", text="这个游戏叫 Tetris。", created_at=at)
+    old = models.Gap(unit=models.Unit(unit_type="expression", key="tetris", display="Tetris"),
+                     gap_type="不会用", category="表达", answer="Tetris")
+    old.encounters.append(models.Encounter(conversation_id=conv.id,
+                                            question=f"想表达：{question.text}"))
+    db.add(old)
+    item = {"title": "俄罗斯方块的英文名 Tetris", "category": "单词", "subtype": "词义理解",
+            "evidence_ids": [question.id], "answer_refs": [{"message_id": reply.id, "paragraphs": [1]}],
+            "content": [{"message_id": reply.id, "text": reply.text}]}
+    with scope('owner'):
+        result = save_day(db, '2026-11-14', 'b' * 64, [item])
+    assert result['matched'] == 1 and result['created'] == 0
+    assert old.card.sources == [_ref(question)]
+
+
+def test_grouped_review_aliases_preserve_exact_source_day_and_are_owner_only(db, monkeypatch):
+    from app.api.grouped_review import grouped_cards
+
+    legacy = _gap(db)
+    legacy.created_at = datetime(2026, 11, 15, 11)
+    legacy.recall_question = "penny 是什么意思？"
+    conv = _conversation(db)
+    at = datetime(2026, 11, 14, 22)
+    source = _message(db, conv, text="penny 是什么意思？", created_at=at)
+    reply = _message(db, conv, role="assistant", text="一便士。", created_at=at)
+    refined = models.Gap(unit=models.Unit(unit_type="word", key="penny-refined", display="penny 的含义"),
+                         gap_type="看不懂", category="单词", recall_question="penny 的含义",
+                         created_at=legacy.created_at, card=models.GapCard(title="penny 的含义", category="单词",
+                             sources=[_ref(source)], answer_refs=[{**_ref(reply), "paragraphs": [1]}]))
+    db.add(refined)
+    db.flush()
+    monkeypatch.setenv("FIRST001_GROUPED_REVIEW_ALIASES", f"{legacy.id}:{refined.id}")
+    with scope('owner'):
+        response = Response()
+        payload = grouped_cards(response, db)
+        assert response.headers["Cache-Control"] == "private, no-store"
+    assert payload["account"] == "first001"
+    cards = {card["id"]: card for card in payload["cards"]}
+    assert cards[legacy.id]["reviewDuplicateOf"] == refined.id
+    assert cards[refined.id]["learnedOn"] == "2026-11-14"
+    assert cards[refined.id]["reviewPrompt"] == "penny 是什么意思？"
+    assert cards[refined.id]["answer"] == "一便士。"
+    with scope('a' * 32), pytest.raises(HTTPException) as denied:
+        grouped_cards(Response(), db)
+    assert denied.value.status_code == 404
 
 
 def test_night_import_rejects_foreign_quotes_and_other_accounts(db):

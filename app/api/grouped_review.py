@@ -1,0 +1,86 @@
+"""Account-scoped cards for the date-grouped review page."""
+
+import os
+from datetime import timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from .. import markers, taxonomy
+from ..db import get_db
+from ..models import Gap, Message, Unit
+from ..night_gap_scope import account_name
+from ..serializers import _card_refs, _gap_card_out, _image_url
+
+router = APIRouter()
+CHINA = timezone(timedelta(hours=8))
+
+
+def _day(timestamp):
+    if timestamp.tzinfo:
+        timestamp = timestamp.astimezone(CHINA)
+    return timestamp.date().isoformat()
+
+
+def _aliases(account):
+    if account != "first001":
+        return {}
+    pairs = {}
+    for entry in os.getenv("FIRST001_GROUPED_REVIEW_ALIASES", "").split(","):
+        duplicate, _, primary = entry.partition(":")
+        if duplicate.isascii() and duplicate.isdigit() and primary.isascii() and primary.isdigit():
+            duplicate, primary = int(duplicate), int(primary)
+            if duplicate != primary:
+                pairs[duplicate] = primary
+    return {duplicate: primary for duplicate, primary in pairs.items() if primary not in pairs}
+
+
+@router.get("/api/review/grouped")
+def grouped_cards(response: Response, db: Session = Depends(get_db)):
+    account = account_name()
+    if account is None:
+        raise HTTPException(404, "复习入口未开放")
+    response.headers["Cache-Control"] = "private, no-store"
+    gaps = db.scalars(select(Gap).join(Unit).where(Unit.ignored.is_(False)).options(
+        selectinload(Gap.unit), selectinload(Gap.card), selectinload(Gap.encounters))).all()
+    source_ids = {ref["message_id"] for gap in gaps if gap.card for ref in _card_refs(gap.card.sources)}
+    sources = {}
+    ids = sorted(source_ids)
+    for offset in range(0, len(ids), 400):
+        query = select(Message.id, Message.revision, Message.created_at).where(
+            Message.id.in_(ids[offset:offset + 400]), Message.role == "user", Message.deleted_at.is_(None))
+        sources.update(((row.id, row.revision), _day(row.created_at)) for row in db.execute(query))
+
+    cards = {}
+    for gap in gaps:
+        category = gap.category or taxonomy.guess_category(gap.unit.unit_type, gap.gap_type)
+        content = _gap_card_out(gap, category)
+        question = markers.strip(gap.recall_question or content["title"] or "").strip()
+        answer = markers.strip(content["content"] or "").strip()
+        listening = content["category"] == "听力"
+        clip = next((_image_url(e.clip_path) for e in reversed(gap.encounters) if e.clip_path), None) if listening else None
+        if not question or not answer or (listening and not clip):
+            continue
+        dates = [_day(gap.created_at), *(_day(e.created_at) for e in gap.encounters)]
+        for ref in _card_refs(gap.card.sources if gap.card else []):
+            if seen := sources.get((ref["message_id"], ref["revision"])):
+                dates.append(seen)
+        prior = None
+        if gap.review_count and gap.last_reviewed_at and gap.due_at:
+            prior = {"last": _day(gap.last_reviewed_at), "due": _day(gap.due_at), "stable": gap.status == "solved"}
+        cards[gap.id] = {"id": gap.id, "learnedOn": min(dates), "reviewReady": True,
+                         "reviewPrompt": question, "answer": answer, "images": content["images"],
+                         "audio": clip, "priorReview": prior}
+
+    for duplicate, primary in _aliases(account).items():
+        if duplicate not in cards or primary not in cards:
+            continue
+        extra, main = cards[duplicate], cards[primary]
+        extra["reviewDuplicateOf"] = primary
+        main["learnedOn"] = min(main["learnedOn"], extra["learnedOn"])
+        if main["reviewPrompt"][-1] not in "？?" and extra["reviewPrompt"][-1] in "？?":
+            main["reviewPrompt"] = extra["reviewPrompt"]
+        if extra["priorReview"] and (not main["priorReview"] or extra["priorReview"]["last"] > main["priorReview"]["last"]):
+            main["priorReview"] = extra["priorReview"]
+    return {"account": account, "cards": list(cards.values())}

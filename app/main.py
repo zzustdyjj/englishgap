@@ -27,6 +27,7 @@ from .schemas import (AttachIn, ConversationIn, ConversationPatch, DeleteConvers
                       LinkIn, MaterialPatch, MisheardIn, OpenerIn, SelfReviewIn, TTSIn, UnitMerge, UnitPatch)
 from .serializers import message_out, gap_out, attempt_out, _image_url
 from .api import memory as memory_api, templates as templates_api, trash as trash_api
+from .api.grouped_review import router as grouped_review_router
 from . import trash
 from .template_store import resolve_spec as _resolve_spec
 from .uploads import save_audio_chunks, save_images
@@ -70,6 +71,7 @@ app = FastAPI(title="Personal English Agent")
 app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
+app.include_router(grouped_review_router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
