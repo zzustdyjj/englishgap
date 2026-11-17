@@ -937,8 +937,6 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 @keyframes voice-breathe { 0%,100% { opacity:.45 } 50% { opacity:1 } }
 @media(prefers-reduced-motion:reduce) { #bar-live[data-voice-state] .live-dot { animation:none; } }
 
-.gap-library-toolbar { display: flex; align-items: center; gap: 8px; }
-.gap-library-toolbar button { min-height: 42px; flex: none; }
 #page-grouped-review { min-height: calc(100dvh - 64px); display: flex; flex-direction: column; }
 #grouped-review-cards { flex: 1; }
 .grouped-review-card {

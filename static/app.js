@@ -1665,14 +1665,14 @@ window.irisBack = () => {
   toast("再按一次返回键退出", 2000);
   return true;
 };
-const DRAWER_PAGES = new Set(["gaps", "materials", "settings", "history", "chat"]);
+const DRAWER_PAGES = new Set(["gaps", "grouped-review", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
 const SATURN_FROM = (page) => page !== "settings" && page !== "grouped-review";
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
   if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
-      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet")) return;
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-card, .grouped-review-tabs")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
 
@@ -4637,7 +4637,6 @@ async function showMemVersions(key) {
 // 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；返回键、‹、从左往右划都退回上一层。
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
-  if (currentPage === "grouped-review") return { title: "复习", back: () => showPage(navStack.pop() || "gaps", { back: true }) };
   if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;
@@ -4652,7 +4651,7 @@ function subSlide(el, dir) {
 // 从左往右划：这一层跟着手指往右退，过了三分之一（或甩一下）就退回上一层（和系统的返回手势一个意思）
 const subSwipe = { id: null };
 $("#main").addEventListener("pointerdown", (e) => {
-  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills, .grouped-review-card, .grouped-review-tabs")) return;
+  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
   Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
 }, true);
 addEventListener("pointermove", (e) => {

@@ -134,6 +134,5 @@
     display();
     window.scrollTo(0, 0);
   });
-  $("#gap-review-open").addEventListener("click", () => showPage("grouped-review"));
   window.GroupedReview = { load };
 })();
