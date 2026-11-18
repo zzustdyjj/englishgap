@@ -8,7 +8,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from .. import accounts, config, tenant, voice
+from .. import config, release_scope, voice
 from ..models import Message
 from .coaching_models import CoachingObservation
 from .preferences import EffectivePreferences, CHOICES
@@ -21,9 +21,7 @@ DEVELOPERS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 def enabled():
     if not config.ACCOUNTS_ENABLED:
         return os.environ.get('TUTOR_COACHING_DEV') == '1'
-    with accounts.database() as db:
-        row = db.execute('SELECT username FROM users WHERE id=?', (tenant.owner(),)).fetchone()
-    return bool(row and row['username'] in DEVELOPERS)
+    return release_scope.enabled_for(release_scope.account_username(), DEVELOPERS)
 
 
 class Evidence(BaseModel):

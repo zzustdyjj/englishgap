@@ -1,3 +1,4 @@
+from .. import release_scope
 from .models import TutorFeature
 
 FEATURES = frozenset({'teaching_policy', 'exports', 'preferences', 'audio_control', 'voice_evidence'})
@@ -7,7 +8,7 @@ def feature_enabled(db, name: str) -> bool:
     if name not in FEATURES:
         return False
     row = db.get(TutorFeature, name)
-    return bool(row and row.enabled)
+    return row.enabled if row is not None else release_scope.public_main()
 
 
 def set_feature(db, name: str, enabled: bool):

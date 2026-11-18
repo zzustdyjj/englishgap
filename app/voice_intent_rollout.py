@@ -1,6 +1,6 @@
 """Authenticated, per-call opt-in. Never trusts URL or client account claims."""
 import os
-from . import config
+from . import config, release_scope
 
 ACCOUNTS=frozenset({'first001','mma','sunny','cheng'})
 
@@ -12,5 +12,5 @@ def learning_allowed(message):
 
 def enabled(account):
     from .tutor.jev_choice import provider_settings
-    return bool(config.ACCOUNTS_ENABLED and account and account.get('username') in ACCOUNTS
+    return bool(config.ACCOUNTS_ENABLED and account and release_scope.enabled_for(account.get('username'), ACCOUNTS)
                 and os.getenv('VOICE_INTENT_MODE','off')=='on' and provider_settings()[1])

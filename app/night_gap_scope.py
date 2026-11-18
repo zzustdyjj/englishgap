@@ -1,26 +1,30 @@
-"""Resolve the main development accounts and their private night GAP storage."""
+"""Resolve eligible accounts and their private night GAP storage."""
 
 import os
 from pathlib import Path
+import re
 
-from . import accounts, config, tenant
+from . import config, release_scope, tenant
+
+PREVIEW_ACCOUNTS = frozenset({'first001', 'cheng'})
+
+
+def worker_channel_enabled():
+    channel = os.getenv('ENGLISHGAP_CHANNEL')
+    return config.ACCOUNTS_ENABLED and (
+        channel == 'first001' or (release_scope.public_main() and channel in {'stable', 'mma'}))
 
 
 def account_name():
-    identity = tenant.owner()
-    if identity == 'owner':
+    if not config.ACCOUNTS_ENABLED and tenant.owner() == 'owner':
         return 'first001'
-    if config.ACCOUNTS_ENABLED:
-        with accounts.database() as db:
-            row = db.execute("SELECT 1 FROM users WHERE id=? AND username='cheng'", (identity,)).fetchone()
-        if row:
-            return 'cheng'
-    return None
+    name = release_scope.account_username()
+    return name if release_scope.enabled_for(name, PREVIEW_ACCOUNTS) else None
 
 
 def account_report_root(base, name):
-    if name not in ('first001', 'cheng'):
-        raise ValueError('night GAP account is outside the main development group')
+    if not name or not re.fullmatch(r'[a-z0-9_]{3,32}', name) or not release_scope.enabled_for(name, PREVIEW_ACCOUNTS):
+        raise ValueError('night GAP account is outside the release scope')
     base = Path(base).resolve()
     root = base if name == 'first001' else base / name
     if root.resolve() != root:
@@ -29,12 +33,12 @@ def account_report_root(base, name):
 
 
 def worker_settings():
-    if os.getenv('ENGLISHGAP_CHANNEL') != 'first001' or not config.ACCOUNTS_ENABLED:
-        raise ValueError('night GAP worker requires the main development channel')
+    if not worker_channel_enabled():
+        raise ValueError('night GAP worker requires an enabled release channel')
     with tenant.scope(os.getenv('ENGLISHGAP_NIGHT_ACCOUNT_ID') or 'owner'):
         name = account_name()
         if name is None:
-            raise ValueError('night GAP account is outside the main development group')
+            raise ValueError('night GAP account is outside the release scope')
         data = tenant.data_dir().absolute()
         if data.resolve() != data or any((data / entry).is_symlink() for entry in ('app.db', 'uploads')):
             raise ValueError('night GAP data path must not be shared across accounts')

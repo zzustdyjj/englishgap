@@ -10,19 +10,18 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from . import accounts, config, daily, tenant
+from . import accounts, config, daily, release_scope, tenant
 from .db import SessionLocal
 from .gap_card_import import GapAgentDay, import_completed, window
 from .models import Message
-from .night_gap_scope import account_name, account_report_root
+from .night_gap_scope import account_name, account_report_root, worker_channel_enabled
 
 
 log = logging.getLogger(__name__)
 
 
 def _available():
-    return (config.ACCOUNTS_ENABLED and os.getenv('ENGLISHGAP_CHANNEL') == 'first001'
-            and bool(os.getenv('ENGLISHGAP_NIGHT_REPORT_ROOT')))
+    return worker_channel_enabled() and bool(os.getenv('ENGLISHGAP_NIGHT_REPORT_ROOT'))
 
 
 def _start_date():
@@ -32,6 +31,8 @@ def _start_date():
     if name == 'first001':
         return date.min.isoformat()
     if name == 'cheng' and (day := os.getenv('ENGLISHGAP_NIGHT_CHENG_FROM')):
+        return date.fromisoformat(day).isoformat()
+    if name and release_scope.public_main() and (day := os.getenv('ENGLISHGAP_NIGHT_PUBLIC_FROM')):
         return date.fromisoformat(day).isoformat()
     return None
 
@@ -89,16 +90,38 @@ def start():
     if not _available():
         return
 
+    def process_recent(name):
+        start_day = _start_date()
+        if start_day is None:
+            return
+        today = date.fromisoformat(daily.day_key())
+        for ago in range(7, 0, -1):
+            day = (today - timedelta(days=ago)).isoformat()
+            if day < start_day:
+                continue
+            try:
+                run_day(day)
+            except Exception as exc:
+                log.warning('Night GAP %s day %s failed: %s', name, day, type(exc).__name__)
+
     def loop(name):
         while True:
-            today = date.fromisoformat(daily.day_key())
-            for ago in range(7, 0, -1):
-                day = (today - timedelta(days=ago)).isoformat()
-                try:
-                    run_day(day)
-                except Exception as exc:
-                    log.warning('Night GAP %s day %s failed: %s', name, day, type(exc).__name__)
+            process_recent(name)
             time.sleep(3600)
+
+    if release_scope.public_main():
+        def process_channel():
+            while True:
+                try:
+                    for identity in accounts.account_ids():
+                        with tenant.scope(identity):
+                            process_recent(account_name())
+                except Exception as exc:
+                    log.warning('Night GAP channel scan failed: %s', type(exc).__name__)
+                time.sleep(3600)
+
+        tenant.Thread(target=process_channel, daemon=True, name='night-gap-channel').start()
+        return
 
     for identity in accounts.account_ids():
         with tenant.scope(identity):

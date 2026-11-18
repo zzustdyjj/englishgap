@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from sqlalchemy import select, text
-from . import accounts, config, tenant
+from . import config, release_scope
 from .db import SessionLocal
 from .models import Message
 
@@ -25,9 +25,7 @@ extra补充正文之外的有用信息：可选适用场景、真实的用法区
 def enabled():
     if os.getenv('VOICE_LEARNING_NOTES','off') != 'on': return False
     if not config.ACCOUNTS_ENABLED: return True
-    with accounts.database() as db:
-        row=db.execute('SELECT username FROM users WHERE id=?',(tenant.owner(),)).fetchone()
-    return bool(row and row['username'] in {'first001','cheng'})
+    return release_scope.enabled_for(release_scope.account_username(), {'first001', 'cheng'})
 
 
 def normalize(value):

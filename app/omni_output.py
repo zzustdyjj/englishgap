@@ -8,7 +8,7 @@ import time
 from websockets.sync.client import connect
 from PIL import Image, ImageOps
 from sqlalchemy import text as sql_text
-from . import config, tenant, accounts, voice
+from . import config, release_scope, voice
 
 log = logging.getLogger('uvicorn.error.omni_output')
 NATIVE_RULES = ('本次直接生成给用户听的语音及对应字幕。根据要求调整实际语速和节奏。'
@@ -22,9 +22,7 @@ class OutputError(RuntimeError): pass
 def enabled():
     if os.getenv('VOICE_UNIFIED_OUTPUT','off') != 'on': return False
     if not config.ACCOUNTS_ENABLED: return True
-    with accounts.database() as db:
-        row=db.execute('SELECT username FROM users WHERE id=?',(tenant.owner(),)).fetchone()
-    return bool(row and row['username'] in {'first001','cheng'})
+    return release_scope.enabled_for(release_scope.account_username(), {'first001', 'cheng'})
 
 
 def image_bytes(url):
