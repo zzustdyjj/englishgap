@@ -130,7 +130,7 @@ const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0
 const todayKey = () => ymd(new Date(Date.now() - 4 * 3600 * 1000)); // 凌晨 4 点前算前一天
 
 // 简单的选择对话框：返回点中的按钮的 value，点遮罩或按 Esc 返回 null
-function chooseDialog(message, buttons) {
+function chooseDialog(message, buttons, { title } = {}) {
   return new Promise((resolve) => {
     const close = (value) => {
       overlay.remove();
@@ -139,11 +139,15 @@ function chooseDialog(message, buttons) {
     };
     const onKey = (e) => e.key === "Escape" && close(null);
     const overlay = h("div", { class: "dialog-overlay", onclick: (e) => e.target === overlay && close(null) },
-      h("div", { class: "dialog card" }, h("p", {}, message),
+      h("div", { class: "dialog card", role: title ? "dialog" : null,
+        "aria-modal": title ? "true" : null, "aria-label": title },
+        title && h("h2", { class: "dialog-title" }, title),
+        message instanceof Node ? message : h("p", {}, message),
         h("div", { class: "dialog-actions" }, ...buttons.map((b) =>
-          h("button", { class: b.class || null, onclick: () => close(b.value) }, b.label)))));
+          h("button", { type: "button", class: b.class || null, onclick: () => close(b.value) }, b.label)))));
     document.addEventListener("keydown", onKey);
     document.body.append(overlay);
+    if (title) overlay.querySelector("button")?.focus({ preventScroll: true });
   });
 }
 
@@ -4694,6 +4698,27 @@ addEventListener("pointercancel", endSubSwipe);
 
 // ---------- 启动 ----------
 
+async function showReviewUpdate() {
+  const account = state.status.account_id;
+  if (!account || PREVIEW_NEW_DAY) return;
+  const key = `saturn-update-date-review-v1:${account}`;
+  try { if (localStorage.getItem(key)) return; } catch {}
+
+  const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
+  if (edgePending?.pending || edgeRequest?.preparing || currentPage !== "home" ||
+      state.awake || state.sending || hc.refs.length || document.body.classList.contains("composing")) return;
+  const selected = await chooseDialog(h("div", {},
+    h("p", {}, "每天聊到的英语问题会在夜间整理成 GAP，第二天就可以到侧边栏的「复习」回顾到期内容。"),
+    h("p", {}, "参考艾宾浩斯遗忘曲线，默认在学完后的第 1、3、7、15、30 天复习。点题目翻答案，左滑「记得」可以拉长间隔，右滑「还不熟」会加一次复习。"),
+    h("p", {}, "把底部每个日期下的到期卡片都翻完，才算完成这一批。中途退出，下次可以接着翻。")
+  ), [
+    { label: "去复习", value: "review", class: "primary" },
+    { label: "知道了", value: "dismiss" },
+  ], { title: "更新日志 · 新增复习" });
+  try { localStorage.setItem(key, "1"); } catch {}
+  if (selected === "review") showPage("grouped-review");
+}
+
 (async function init() {
   state.status = await api("/api/status");
   $("#mock-banner").classList.toggle("hidden", !state.status.mock);
@@ -4710,4 +4735,5 @@ addEventListener("pointercancel", endSubSwipe);
   firstRunIntro();
   listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
   listenToEdge();
+  showReviewUpdate();
 })();

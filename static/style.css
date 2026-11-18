@@ -235,6 +235,7 @@ button.btn-danger { background: var(--danger); border-color: var(--danger); colo
 .dialog-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center;
                   padding: 16px; z-index: 55; }
 .dialog { max-width: 420px; width: 100%; }
+.dialog-title { font-size: 18px; line-height: 1.4; margin: 0 0 14px; }
 .dialog p { margin: 0 0 14px; white-space: pre-line; }
 .dialog-actions { display: flex; flex-direction: column; gap: 8px; }
 
