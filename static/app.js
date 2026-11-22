@@ -3541,14 +3541,15 @@ async function loadGaps() {
   if (hit) openUnitSheet(hit.unit.id, hit.id);
 }
 
-// GAP 库：一个总览。上面只有搜索框和右边的筛选键（大类、排列方式收在筛选面板里）；
-// 下面默认按大类折叠，只露出类名和张数；展开后一行只有一句问题，答案、方向、小类都在点开的卡片里。
-// 忽略了的单元平时不显示，在筛选里选“已忽略”才看得到，点开可以取消忽略
+// GAP 库：一个总览。顶部是搜索框和两个选择器：日期（日历）、类型（小菜单），旁边的上下箭头跳到相邻的日期或类型。
+// 什么都不选：六个大类折叠着，只露出类名和张数；选了日期：那天的卡按对话段排，伴随卡挂在主卡下面；
+// 选了类型：只看这一类。一行只有一句问题，答案、方向、小类都在点开的卡片里。
+// 忽略了的单元平时不显示，在类型里选“已忽略”才看得到，点开可以取消忽略
 const IGNORED = "已忽略";
 const ROLE_ORDER = { main: 0, side: 1, error: 2 };
 const WEEKDAYS = "日一二三四五六";
 gapState.open = new Set();
-try { gapState.view = localStorage.getItem("gap-view-v2") || "tree"; } catch { gapState.view = "tree"; }
+gapState.day = "";
 
 function gapCounts() {
   const all = gapState.all.filter((g) => !g.unit.ignored);
@@ -3557,25 +3558,41 @@ function gapCounts() {
   const ignored = new Set(gapState.all.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
   return { count, cats, ignored };
 }
+// 类型选项的顺序（上下箭头按这个走）
+function typeOptions() {
+  const { cats, ignored } = gapCounts();
+  return ["", ...cats, ...(ignored ? [IGNORED] : [])];
+}
+// 有卡的日子，最新的在前（上下箭头按这个走）；跟着当前类型
+function cardDays() {
+  const days = new Map();
+  for (const g of gapState.all) {
+    if (gapState.category === IGNORED ? !g.unit.ignored : g.unit.ignored) continue;
+    if (gapState.category && gapState.category !== IGNORED && gapCategory(g) !== gapState.category) continue;
+    days.set(gapDay(g), (days.get(gapDay(g)) || 0) + 1);
+  }
+  return new Map([...days].sort((a, b) => b[0].localeCompare(a[0])));
+}
 
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";
   const found = gapState.all.filter((g) => matchesSearch(g, q));
-  const list = gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
-    : found.filter((g) => !g.unit.ignored && (!gapState.category || gapCategory(g) === gapState.category));
-  // 筛选键上的小点 + 搜索框下一行可以点掉的条件：只在不是默认状态时出现
-  const active = $("#gap-active");
-  active.hidden = !gapState.category;
-  active.replaceChildren(...(gapState.category ? [h("button", { type: "button", class: "gl-chip", onclick: () => {
-    gapState.category = ""; haptic("tick"); renderGaps();
-  } }, gapState.category, h("span", { "aria-hidden": "true" }, "×"))] : []));
-  $("#gap-filter-btn .gl-filter-dot").hidden = !gapState.category;
+  const list = (gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
+    : found.filter((g) => !g.unit.ignored && (!gapState.category || gapCategory(g) === gapState.category)))
+    .filter((g) => !gapState.day || gapDay(g) === gapState.day);
+  const day = gapState.day;
+  $("#gap-date-label").textContent = day ? `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}` : "日期";
+  $("#gap-date-ctl").classList.toggle("on", !!day);
+  $("#gap-type-label").textContent = gapState.category || "类型";
+  $("#gap-type-ctl").classList.toggle("on", !!gapState.category);
   const box = $("#gap-list");
   const searching = !!q;
-  const byDay = gapState.view === "date" || gapState.category === IGNORED;
-  const groups = byDay ? groupByDay(list) : groupByCategory(list, !searching && !gapState.category);
-  const total = h("p", { class: "gl-total" }, searching ? `找到 ${list.length} 张` : `共 ${list.length} 张 · ${byDay ? "按日期" : "按大类"}`);
+  let groups;
+  if (day) groups = groupByDay(list).map((group) => ({ ...group, forceOpen: true }));
+  else if (gapState.category) groups = groupByCategory(list).map((group) => ({ ...group, forceOpen: true }));
+  else groups = groupByCategory(list, !searching);
+  const total = h("p", { class: "gl-total" }, searching ? `找到 ${list.length} 张` : `共 ${list.length} 张`);
   box.replaceChildren(...(list.length ? [total] : []), ...groups.map((group) => renderGapFold(group, searching)));
   if (!list.length) {
     box.append(h("div", { class: "empty" }, gapState.category === IGNORED ? "没有忽略的 GAP。"
@@ -3584,6 +3601,80 @@ function renderGaps() {
   if (gapState.sheet != null) renderUnitSheet(); // 卡片开着：跟着刷新
 }
 $("#gap-search").addEventListener("input", renderGaps);
+
+// 上下箭头：日期在“全部 / 有卡的日子（新→旧）”里走，类型在“全部 / 六类 / 已忽略”里走；到头就停
+$("#gap-date-ctl .gl-step").addEventListener("click", (event) => {
+  const step = Number(event.target.closest("button")?.dataset.step);
+  if (!step) return;
+  const options = ["", ...cardDays().keys()];
+  const next = options[Math.max(0, Math.min(options.length - 1, options.indexOf(gapState.day) + step))];
+  if (next !== gapState.day) { gapState.day = next ?? ""; haptic("tick"); renderGaps(); }
+});
+$("#gap-type-ctl .gl-step").addEventListener("click", (event) => {
+  const step = Number(event.target.closest("button")?.dataset.step);
+  if (!step) return;
+  const options = typeOptions();
+  const next = options[Math.max(0, Math.min(options.length - 1, options.indexOf(gapState.category) + step))];
+  if (next !== gapState.category) { gapState.category = next; keepDay(); haptic("tick"); renderGaps(); }
+});
+// 换了类型，选中的那天如果在这一类里没有卡，就回到全部日期
+function keepDay() {
+  if (gapState.day && !cardDays().has(gapState.day)) gapState.day = "";
+}
+
+// 类型菜单：从图标下面弹出，一点就选
+$("#gap-type-btn").addEventListener("click", () => {
+  haptic("tick");
+  const { count, ignored } = gapCounts();
+  const close = () => { overlay.remove(); };
+  const item = (c) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(gapState.category === c),
+    class: gapState.category === c ? "on" : "", onclick: () => { gapState.category = c; keepDay(); close(); renderGaps(); } },
+    h("i", { style: c && CAT_COLORS[c] ? `background:${CAT_COLORS[c]}` : "" }), c || "全部类型",
+    h("small", {}, String(c === IGNORED ? ignored : count(c))));
+  const rect = $("#gap-type-ctl").getBoundingClientRect();
+  const menu = h("div", { class: "gl-menu", role: "menu", style: `top:${rect.bottom + 8}px;right:${Math.max(12, innerWidth - rect.right)}px` },
+    ...typeOptions().map(item));
+  const overlay = h("div", { class: "gl-pop", onclick: (e) => { if (e.target === overlay) close(); } }, menu);
+  document.body.append(overlay);
+});
+
+// 日历：屏幕中间弹出，有卡的日子下面一个点；点一天只看那天
+$("#gap-date-btn").addEventListener("click", () => {
+  haptic("tick");
+  const days = cardDays();
+  const latest = gapState.day || [...days.keys()][0] || todayKey();
+  let month = latest.slice(0, 7);
+  const overlay = h("div", { class: "gl-pop center", onclick: (e) => { if (e.target === overlay) overlay.remove(); } });
+  const pick = (day) => { gapState.day = day; overlay.remove(); renderGaps(); };
+  function draw() {
+    const [y, m] = month.split("-").map(Number);
+    const first = new Date(y, m - 1, 1);
+    const lead = (first.getDay() + 6) % 7; // 周一开头
+    const total = new Date(y, m, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push(h("span", {}));
+    for (let d = 1; d <= total; d++) {
+      const key = `${month}-${String(d).padStart(2, "0")}`;
+      const n = days.get(key);
+      cells.push(h("button", { type: "button", class: `${n ? "has" : ""}${key === gapState.day ? " on" : ""}${key === todayKey() ? " today" : ""}`,
+        disabled: n ? null : "", "aria-label": n ? `${m} 月 ${d} 日，${n} 张` : `${m} 月 ${d} 日`, onclick: () => pick(key) },
+        String(d), n ? h("i", {}) : null));
+    }
+    const shift = (delta) => { const t = new Date(y, m - 1 + delta, 1); month = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; draw(); };
+    overlay.replaceChildren(h("div", { class: "gl-cal", role: "dialog", "aria-label": "选日期" },
+      h("div", { class: "gl-cal-head" },
+        h("button", { type: "button", "aria-label": "上个月", onclick: () => shift(-1) }, "‹"),
+        h("strong", {}, `${y} 年 ${m} 月`),
+        h("button", { type: "button", "aria-label": "下个月", onclick: () => shift(1) }, "›")),
+      h("div", { class: "gl-cal-week" }, ..."一二三四五六日".split("").map((w) => h("span", {}, w))),
+      h("div", { class: "gl-cal-grid" }, ...cells),
+      h("div", { class: "gl-cal-foot" },
+        h("button", { type: "button", onclick: () => pick("") }, "全部日期"),
+        h("button", { type: "button", class: "primary", onclick: () => overlay.remove() }, "关闭"))));
+  }
+  draw();
+  document.body.append(overlay);
+});
 
 // 按大类：大类 → 卡片，大类里按分类树的分支排，分支名只做一行淡淡的小标题
 function groupByCategory(list, everyCategory = false) {
@@ -3603,7 +3694,7 @@ function groupByCategory(list, everyCategory = false) {
   });
 }
 
-// 按日期：最新的一天在上；同一天里按对话段的先后，伴随和说错卡缩进挂在主卡下面
+// 某一天：按对话段的先后，伴随和说错卡缩进挂在主卡下面
 function groupByDay(list) {
   const days = new Map();
   for (const g of list) {
@@ -3626,7 +3717,7 @@ function renderGapFold(group, searching) {
       group.dot && h("i", { class: "gl-dot", style: `background:${group.dot}` }),
       h("span", { class: "gl-title" }, group.title), h("span", { class: "gl-num" }, "0")));
   }
-  const open = searching || gapState.open.has(group.key);
+  const open = searching || group.forceOpen || gapState.open.has(group.key);
   const rows = [];
   let lastSection = null;
   group.gaps.forEach((g, i) => {
@@ -3649,33 +3740,10 @@ function renderGapFold(group, searching) {
     h("div", { class: "gl-rows" }, ...rows));
   fold.open = open;
   fold.addEventListener("toggle", () => {
-    if (searching) return;
+    if (searching || group.forceOpen) return;
     fold.open ? gapState.open.add(group.key) : gapState.open.delete(group.key);
   });
   return fold;
-}
-
-// 筛选面板：排列方式 + 大类（带张数）+ 已忽略
-$("#gap-filter-btn").addEventListener("click", () => { haptic("tick"); renderGapFilter(); });
-function renderGapFilter() {
-  const { count, cats, ignored } = gapCounts();
-  const view = (v, label) => h("button", { type: "button", "aria-pressed": String(gapState.view === v), onclick: () => {
-    gapState.view = v; gapState.open.clear(); haptic("tick");
-    try { localStorage.setItem("gap-view-v2", v); } catch {}
-    renderGaps(); renderGapFilter();
-  } }, label);
-  const pick = (c, label, dot) => h("button", { type: "button", class: `gl-pick${gapState.category === c ? " on" : ""}`,
-    "aria-pressed": String(gapState.category === c), onclick: () => {
-      gapState.category = c; haptic("tick"); renderGaps(); renderGapFilter();
-    } }, dot && h("i", { style: `background:${dot}` }), label, h("small", {}, String(c === IGNORED ? ignored : count(c))));
-  showSheet(h("div", { class: "gl-filter" },
-    h("h3", {}, "筛选"),
-    h("p", { class: "gl-filter-label" }, "排列"),
-    h("div", { class: "gl-views", role: "group" }, view("tree", "按大类"), view("date", "按日期")),
-    h("p", { class: "gl-filter-label" }, "大类"),
-    h("div", { class: "gl-picks" }, pick("", "全部"), ...cats.map((c) => pick(c, c, CAT_COLORS[c])),
-      ignored ? pick(IGNORED, IGNORED) : null),
-    h("button", { type: "button", class: "gl-done", onclick: () => closeSheet() }, "完成")));
 }
 
 function openUnitSheet(unitId, gapId) {

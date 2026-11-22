@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261122-gap-overview">
+<link rel="stylesheet" href="/static/style.css?v=20261122-gap-pickers">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
@@ -123,13 +123,22 @@
   <!-- GAP 库 -->
   <section id="page-gaps" class="page hidden">
     <div class="gl-toolbar">
-      <input id="gap-search" type="search" placeholder="搜索单词、表达、原句、我的原话">
-      <button id="gap-filter-btn" type="button" class="gl-filter-btn" aria-label="筛选和排列" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-        <i class="gl-filter-dot" hidden></i>
-      </button>
+      <input id="gap-search" type="search" placeholder="搜索">
+      <div class="gl-ctl" id="gap-date-ctl">
+        <button type="button" class="gl-ctl-main" id="gap-date-btn" aria-label="选日期" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+          <span id="gap-date-label">日期</span>
+        </button>
+        <span class="gl-step"><button type="button" data-step="-1" aria-label="后一天"></button><button type="button" data-step="1" aria-label="前一天"></button></span>
+      </div>
+      <div class="gl-ctl" id="gap-type-ctl">
+        <button type="button" class="gl-ctl-main" id="gap-type-btn" aria-label="选类型" aria-haspopup="menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>
+          <span id="gap-type-label">类型</span>
+        </button>
+        <span class="gl-step"><button type="button" data-step="-1" aria-label="上一个类型"></button><button type="button" data-step="1" aria-label="下一个类型"></button></span>
+      </div>
     </div>
-    <div id="gap-active" class="gl-active" hidden></div>
     <div id="gap-cats" class="cat-pills" hidden></div>
     <div id="gap-list"></div>
   </section>
@@ -215,7 +224,7 @@
   <script src="/static/tutor-audio.js"></script>
   <script src="/static/tutor-player.js"></script>
 <script src="/static/core/review-engine.js?v=1"></script>
-<script src="/static/app.js?v=20261122-gap-overview"></script>
+<script src="/static/app.js?v=20261122-gap-pickers"></script>
 <script src="/static/grouped-review.js?v=3"></script>
 <script src="/static/listening.js"></script>
 <script src="/static/templates.js"></script>
