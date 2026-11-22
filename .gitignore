@@ -11,3 +11,7 @@ release/
 output/
 .env.siliconflow.local
 .env.inkstone.local
+
+# 本地产物：演示材料、宣传片工程、实验结果、部署归档（都不进 git）
+outputs/
+mobile/android/.idea/
