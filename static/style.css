@@ -531,25 +531,14 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 /* 只压一半：深色那边是压暗、雾还隐约可见；浅色这边压浅，主界面的雾也要隐约透出来，不能变成一张白纸 */
 :root[data-theme="light"] #home-veil { background: rgba(246, 242, 238, .55); }
 @media (prefers-color-scheme: light) { :root[data-theme="system"] #home-veil { background: rgba(246, 242, 238, .55); } }
-#saturn-layer { position: fixed; inset: 0; z-index: 46; pointer-events: auto; }
-body.saturn-open #saturn-layer { pointer-events: auto; }
-#saturn-layer iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
 /* 位移由 app.js 的 navApply 直接写在元素上 */
 @media (max-width: 899px) {
   #home { background: none; overflow: visible; will-change: transform; } /* 雾在它里面，但不能被它的边裁掉 */
   #iris-stage { will-change: transform; background: radial-gradient(circle at 50% 42%, var(--iris-glow), var(--iris-bg) 62%); }
-  #saturn-layer { transform: translate3d(100vw,0,0); will-change: transform; }
   body.on-home #drawer { transition: none; }
   body.on-home #drawer-backdrop { background: transparent; }
   #drawer-backdrop { touch-action: none; } /* 在露出来的首页上往左拖收抽屉：横向手势归我们，别让浏览器收走 */
 }
-@media (min-width: 900px) { /* 宽屏：抽屉常驻，土星整页滑进来 */
-  #saturn-layer { background: #07060b; transform: translateX(100%); visibility: hidden;
-                  transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
-  body.saturn-open #saturn-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
-  :root[data-theme="light"] #saturn-layer { background: var(--iris-bg); }
-}
-@media (min-width: 900px) and (prefers-color-scheme: light) { :root[data-theme="system"] #saturn-layer { background: var(--iris-bg); } }
 
 /* ---------- 精听：对话上方的进度条（整段 + 当前附近按句放大） ---------- */
 #listen-panel { position: fixed; z-index: 45; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px));
@@ -1183,7 +1172,19 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #graph-layer { position: fixed; inset: 0; z-index: 45; overflow: hidden; color: var(--iris-fg);
   background: radial-gradient(circle at 50% 46%, var(--iris-glow), var(--iris-bg) 70%); transform: translate3d(100vw,0,0);
   will-change: transform; touch-action: none; user-select: none; -webkit-user-select: none; }
-#graph-stage { position: absolute; inset: 0; }
+/* 两种形态：图谱画在 canvas 上；土星近景是下面一层 iframe。外层按钮、图例、日历两种形态共用 */
+#graph-saturn { position: absolute; inset: 0; display: none; }
+#graph-saturn iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
+#graph-layer[data-mode="saturn"] #graph-saturn { display: block; }
+#graph-layer[data-mode="saturn"] .gm-canvas { display: none; }
+#graph-stage { position: absolute; inset: 0; pointer-events: none; }  /* 透过空白处点到下面的土星 */
+#graph-stage > :not(.gm-top) { pointer-events: auto; }
+#graph-stage > .gm-legend { left: 50%; right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); }
+#graph-stage > .gm-legend.away { transform: translate(-50%, 10px); }
+/* 小眼睛：藏起标题、日历、图例，只看土星 */
+.text-off :is(.gm-title, .gm-legend, .gm-cal-btn) { opacity: 0 !important; pointer-events: none !important; }
+.gm-icon .slash { display: none; }
+.text-off .gm-icon .slash { display: inline; }
 #graph-status:not([hidden]) { position: absolute; inset: 46% 0 auto; text-align: center; color: var(--iris-muted); font-size: 14px; }
 #graph-status button { background: transparent; border: 1px solid var(--iris-line); color: var(--iris-fg); border-radius: 999px; padding: 8px 16px; }
 @media (min-width: 900px) {
@@ -1198,7 +1199,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .gm-canvas:active { cursor: grabbing; }
 /* 顶部：中间一行淡淡的当前筛选，右上日历和视图（同土星） */
 .gm-top { position: absolute; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: center; z-index: 3; pointer-events: none; }
-.gm-spacer { width: 88px; }
+.gm-icons-left { width: 88px; }
 .gm-title { flex: 1; text-align: center; font: 500 13px/1.4 var(--font-ui, system-ui); letter-spacing: .12em; color: var(--iris-muted); }
 .gm-icons { display: flex; }
 .gm-icon { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--iris-fg); opacity: .45;

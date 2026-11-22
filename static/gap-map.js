@@ -1,8 +1,10 @@
-// GAP 图谱：整屏的一层（GAP 库往左划、或右上「视图」进来），Canvas 自绘 + 力模拟，手感照着 Obsidian 的关系图做。
-// 单指拖画布、双指缩放、拖节点邻居会跟着走；点一下高亮它和邻居，别的变暗。
-// 画布有边界：整张图快要全部移出屏幕时会被弹力拉住，松手弹回来。
-// 界面照土星近景：底部图例（色点 + 类名，点一类只亮这一类），右上日历（点一天只亮那天）和视图菜单。
-import {visibleIds, seedPositions, createSim, FORCES} from "./gap-graph-layout.js?v=obs3";
+// GAP 视图：整屏的一层（GAP 库往左划、或右上「视图」进来），两种形态——图谱和土星近景，右上角一个按钮来回切。
+// 两种形态共用：右上日历（点一天只亮那天）、底部六类图例（点一类只亮这一类）、顶部一行当前筛选。
+// 左上角跟着形态变：图谱是参数设置，土星是小眼睛（隐藏文字，只看土星）。
+// 图谱：Canvas 自绘 + 力模拟，手感照着 Obsidian 的关系图做。单指拖画布、双指缩放、拖节点邻居会跟着走；
+// 点一下高亮它和邻居，别的变暗。画布有边界：图的边缘最多拖到屏幕中线，再往外有弹力，松手弹回。
+// 土星近景在 iframe 里（app.js 管装载），这里只通过 options.saturn 告诉它显隐和筛选。
+import {visibleIds, seedPositions, createSim, FORCES} from "./gap-graph-layout.js?v=view1";
 
 const CATS = ["单词", "表达", "语法", "语音", "语篇", "语用"];
 // 六类彼此拉开色相：黄、红、蓝、紫、绿、青
@@ -12,17 +14,19 @@ const PALETTE = {
 };
 const DEFAULTS = {full: false, cards: true, episodes: false, color: "category",
   nodeSize: 1, linkWidth: 1, textFade: 1, anchor: 1, repel: 1, link: 1, linkLen: 1};
-const SETTINGS_KEY = "gap-graph-settings";
+const SETTINGS_KEY = "gap-graph-settings", MODE_KEY = "gap-view-mode";
+// 土星近景的环是画好的图，颜色固定：土星形态下图例用它的颜色
+const SATURN_COLORS = ["#f6c77a", "#f0955a", "#e0607a", "#b65cc0", "#6f86e6", "#3fbfb2"];
 const BASE = {category: 7, branch: 4.2, leaf: 3.2, gap: 2.4};
 const MIN_PX = {category: 5.5, branch: 2.4, leaf: 2, gap: 1.7};
 const SHOW_AT = {branch2: .42, branch: .85, leaf: 1, gap: 1.7, gapLong: 2.9};
 // 边界：图的边缘最多拖到屏幕中线，再往外是橡皮筋（越拉越费劲），松手弹回
 const ICONS = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>',
-  view: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg>',
+  graph: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg>',
   saturn: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="4.2"/></svg>',
-  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
-  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/></svg>',
+  tune: '<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/><path class="slash" d="M4 4l16 16"/></svg>',
 };
 
 function loadSettings() {
@@ -52,18 +56,18 @@ export function createGapMap(root, graph, options) {
   };
   const canvas = el("canvas", {class: "gm-canvas", "aria-label": "GAP 图谱：双指缩放，点节点看详情"});
   const title = el("div", {class: "gm-title"});
-  const calBtn = el("button", {type: "button", class: "gm-icon", "aria-label": "日历：只看某一天", html: ICONS.cal, onclick: () => cal.hidden ? openCal() : closeCal()});
-  const viewBtn = el("button", {type: "button", class: "gm-icon", "aria-label": "视图", html: ICONS.view, onclick: () => menu.hidden ? openMenu() : closeMenu()});
-  const top = el("div", {class: "gm-top"}, el("span", {class: "gm-spacer"}), title, el("div", {class: "gm-icons"}, calBtn, viewBtn));
+  const calBtn = el("button", {type: "button", class: "gm-icon gm-cal-btn", "aria-label": "日历：只看某一天", html: ICONS.cal, onclick: () => cal.hidden ? openCal() : closeCal()});
+  const modeBtn = el("button", {type: "button", class: "gm-icon gm-mode", onclick: () => setMode(mode === "graph" ? "saturn" : "graph")});
+  const leftBtn = el("button", {type: "button", class: "gm-icon gm-left", onclick: () => mode === "graph" ? (panel.hidden ? openPanel() : closePanel()) : toggleText()});
+  const top = el("div", {class: "gm-top"}, el("div", {class: "gm-icons gm-icons-left"}, leftBtn), title, el("div", {class: "gm-icons"}, calBtn, modeBtn));
   const legend = el("div", {class: "gm-legend"});
   const info = el("div", {class: "gm-info", hidden: true});
   const infoTitle = el("strong"), infoSub = el("small"), infoBtn = el("button", {type: "button"});
   info.append(el("div", {}, infoTitle, infoSub), infoBtn);
-  const menu = el("div", {class: "gm-menu", role: "menu", hidden: true});
   const cal = el("div", {class: "gm-cal", role: "dialog", "aria-label": "日历", hidden: true});
   const panel = el("div", {class: "gm-panel", hidden: true});
   const chip = el("button", {type: "button", class: "gm-chip", hidden: true});
-  root.replaceChildren(canvas, top, legend, info, menu, cal, panel, chip);
+  root.replaceChildren(canvas, top, legend, info, cal, panel, chip);
   const ctx = canvas.getContext("2d");
 
   // ---------- 数据 ----------
@@ -105,6 +109,8 @@ export function createGapMap(root, graph, options) {
   const view = {x: 0, y: 0, k: .3};
   let anim = null, fling = null;
   let theme = {}, shades = new Map();
+  let mode = "graph", textOff = false;
+  try { mode = localStorage.getItem(MODE_KEY) === "saturn" ? "saturn" : "graph"; } catch {}
   function readTheme() {
     const css = getComputedStyle(root);
     const bg = css.getPropertyValue("--iris-bg").trim() || "#0e0c12";
@@ -213,8 +219,9 @@ export function createGapMap(root, graph, options) {
     for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
     legend.classList.toggle("picking", !!filter.category);
     if (!cal.hidden) renderCal();
+    options.saturn?.filter({...filter});
     clearSelection();
-    if (fly) fitTo(lit && lit.size > 1 ? lit : null);
+    if (fly && mode === "graph") fitTo(lit && lit.size > 1 ? lit : null);
   }
   const isLit = id => focus ? focus.has(id) : !lit || lit.has(id);
 
@@ -307,8 +314,6 @@ export function createGapMap(root, graph, options) {
         if (n.kind === "leaf" && !n.count) {
           ctx.lineWidth = 1 / k; ctx.strokeStyle = color; ctx.globalAlpha = alpha * .7; ctx.stroke();
         } else { ctx.fillStyle = color; ctx.fill(); }
-        // 说错的卡：外面一圈细环
-        if (n.role === "error" && !memory) { ctx.globalAlpha = alpha * .85; ctx.lineWidth = 1.1 / k; ctx.strokeStyle = theme.fg; ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.8 / k, 0, 7); ctx.stroke(); }
         if (n.id === selected?.id) { ctx.globalAlpha = 1; ctx.lineWidth = 2 / k; ctx.strokeStyle = theme.fg; ctx.beginPath(); ctx.arc(s.x, s.y, r + 3.5 / k, 0, 7); ctx.stroke(); }
       }
     }
@@ -358,7 +363,8 @@ export function createGapMap(root, graph, options) {
 
   // ---------- 循环 ----------
   let raf = 0, dirty = true, disposed = false;
-  function wake() { dirty = true; if (!raf && !disposed) raf = requestAnimationFrame(frame); }
+  // 土星形态时图谱不画（看不见）；切回来再接着画
+  function wake() { dirty = true; if (!raf && !disposed && mode === "graph") raf = requestAnimationFrame(frame); }
   function frame(t) {
     raf = 0;
     let busy = false;
@@ -430,7 +436,7 @@ export function createGapMap(root, graph, options) {
   function select(n) {
     if (!n || n.kind === "root") { clearSelection(); return; }
     if (selected?.id === n.id && n.kind === "gap") { options.openCard(n); return; }
-    closeMenu(); closeCal();
+    closePanel(); closeCal();
     selected = n; focus = focusSet(n);
     showInfo(n);
     if (n.kind === "gap") {
@@ -464,7 +470,6 @@ export function createGapMap(root, graph, options) {
     const [x, y] = local(e);
     pts.set(e.pointerId, {x, y});
     anim = null; fling = null; touched = true;
-    closeMenu();
     if (pts.size === 1) {
       gesture = {type: "one", x0: x, y0: y, t0: performance.now(), node: hitTest(x, y), moved: false, vx: 0, vy: 0,
         lx: x, ly: y, lt: performance.now(), vx0: view.x, vy0: view.y, L: limits()};
@@ -544,9 +549,10 @@ export function createGapMap(root, graph, options) {
   // ---------- 图例：点一类只亮这一类，再点恢复 ----------
   function buildLegend() {
     const cats = CATS.filter(c => byId.has(c));
+    const dot = c => mode === "saturn" ? SATURN_COLORS[CATS.indexOf(c)] : baseColor(c);
     legend.replaceChildren(...cats.map(c => el("button", {type: "button", "data-cat": c,
       onclick: () => { filter.category = filter.category === c ? "" : c; applyFilter(); }},
-      el("i", {style: `background:${baseColor(c)}`}), c)));
+      el("i", {style: `background:${dot(c)}`}), c)));
     for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
     legend.classList.toggle("picking", !!filter.category);
   }
@@ -581,7 +587,7 @@ export function createGapMap(root, graph, options) {
            el("button", {type: "button", onclick: () => { filter.day = ""; applyFilter(); }}, "看全部日期")]
         : [el("span", {}, "有点的日子整理过 GAP，点一天只看那天的卡")]));
   }
-  function openCal() { closeMenu(); clearSelection(); renderCal(); cal.hidden = false; legend.classList.add("away"); calBtn.classList.add("on"); }
+  function openCal() { closePanel(); clearSelection(); renderCal(); cal.hidden = false; legend.classList.add("away"); calBtn.classList.add("on"); }
   function closeCal() {
     if (cal.hidden) return false;
     cal.hidden = true; calBtn.classList.remove("on"); legend.classList.toggle("away", !info.hidden);
@@ -589,17 +595,31 @@ export function createGapMap(root, graph, options) {
     return true;
   }
 
-  // ---------- 视图菜单 ----------
-  function openMenu() {
-    const item = (icon, label, sub, fn, attrs = {}) => el("button", {type: "button", role: "menuitem", ...attrs, onclick: () => { closeMenu(); fn(); }},
-      el("span", {class: "gm-mi", html: icon}), el("span", {}, el("b", {}, label), sub && el("small", {}, sub)));
-    menu.replaceChildren(
-      item(ICONS.saturn, "土星近景", "一个 GAP 一块石头", () => options.openSaturn?.()),
-      item(ICONS.play, "生长回放", "一天一天看图谱长出来", play, {disabled: days.length < 2}),
-      item(ICONS.gear, "图谱设置", "显示、外观、力的大小", openPanel));
-    menu.hidden = false; viewBtn.classList.add("on");
+  // ---------- 两种形态：图谱 / 土星近景 ----------
+  function setMode(next, first = false) {
+    if (next === mode && !first) return;
+    mode = next;
+    try { localStorage.setItem(MODE_KEY, mode); } catch {}
+    closePanel(); clearSelection(); stop();
+    root.dataset.mode = mode;
+    modeBtn.innerHTML = mode === "graph" ? ICONS.saturn : ICONS.graph;
+    modeBtn.setAttribute("aria-label", mode === "graph" ? "切到土星近景" : "切到图谱");
+    leftBtn.innerHTML = mode === "graph" ? ICONS.tune : ICONS.eye;
+    leftBtn.setAttribute("aria-label", mode === "graph" ? "图谱设置" : textOff ? "显示文字" : "隐藏文字");
+    if (mode === "graph") { textOff = false; root.classList.remove("text-off"); leftBtn.classList.remove("on"); }
+    buildLegend();
+    if (mode === "saturn") { options.saturn?.show(); options.saturn?.filter({...filter}); }
+    else { options.saturn?.hide(); resize(); wake(); }
+    options.onMode?.(mode);
   }
-  function closeMenu() { if (menu.hidden) return false; menu.hidden = true; viewBtn.classList.remove("on"); return true; }
+  // 小眼睛：藏起标题、日历、图例，只看土星
+  function toggleText() {
+    textOff = !textOff;
+    root.classList.toggle("text-off", textOff);
+    leftBtn.classList.toggle("on", textOff);
+    leftBtn.setAttribute("aria-label", textOff ? "显示文字" : "隐藏文字");
+    if (textOff) closeCal();
+  }
 
   // ---------- 设置面板 ----------
   const toggles = [["full", "完整分类骨架", "没有卡的分支也画出来"], ["cards", "GAP 卡片"], ["episodes", "一直显示同段连线", "关掉时，选中卡片才显示"]];
@@ -629,8 +649,10 @@ export function createGapMap(root, graph, options) {
       }
       rows.push(sec);
     }
-    rows.push(el("footer", {}, el("button", {type: "button", onclick: () => {
-      settings = {...DEFAULTS}; saveSettings(settings); applyForces(); relayout(); buildPanel(); fitTo(null); }}, "恢复默认")));
+    rows.push(el("footer", {},
+      el("button", {type: "button", class: "gm-play", disabled: days.length < 2, onclick: () => { closePanel(); play(); }}, "▶ 生长回放"),
+      el("button", {type: "button", onclick: () => {
+        settings = {...DEFAULTS}; saveSettings(settings); applyForces(); relayout(); buildPanel(); fitTo(null); }}, "恢复默认")));
     panel.replaceChildren(...rows);
   }
   function set(key, value, save = true) {
@@ -641,8 +663,8 @@ export function createGapMap(root, graph, options) {
     if (key === "color") buildPanel();
     labelCache.clear(); wake();
   }
-  function openPanel() { closeCal(); buildPanel(); panel.hidden = false; }
-  function closePanel() { if (panel.hidden) return false; panel.hidden = true; return true; }
+  function openPanel() { closeCal(); buildPanel(); panel.hidden = false; leftBtn.classList.add("on"); }
+  function closePanel() { if (panel.hidden) return false; panel.hidden = true; leftBtn.classList.remove("on"); return true; }
 
   // ---------- 生长回放 ----------
   let playing = 0;
@@ -669,13 +691,16 @@ export function createGapMap(root, graph, options) {
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", readTheme, on);
   readTheme();
   relayout(true);
+  setMode(mode, true);
   resize();
   applyFilter(false);
   requestAnimationFrame(() => options.loaded?.());
 
   return {
     // 返回键：先收起最上面那层（菜单、日历、设置、回放、选中），都没有就返回 false
-    back() { return closeMenu() || closePanel() || closeCal() || (playing ? (stop(), true) : false) || (selected ? (clearSelection(), true) : false); },
+    back() { return closePanel() || closeCal() || (playing ? (stop(), true) : false) || (selected ? (clearSelection(), true) : false)
+      || (textOff ? (toggleText(), true) : false); },
+    get mode() { return mode; },
     screenOf(id) { const s = P(id); return s?.on ? toScreen(s.x, s.y) : null; },  // 界面检查脚本用
     destroy() {
       disposed = true; stop(); cancelAnimationFrame(raf); clearTimeout(wheelTimer); life.abort(); ro.disconnect(); mo.disconnect();

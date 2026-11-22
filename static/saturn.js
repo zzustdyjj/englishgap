@@ -11,6 +11,9 @@ import { createNearArt, ART, EDGE_GLSL, FLOW } from "/static/saturn-art.js?v=202
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const embedded = window.parent !== window;
+// hosted：放在 App 的「GAP 视图」那一层里（和图谱切换）。外层管图例、日历、标题和按钮，这里只画近景、报告点了哪块石头
+const hosted = embedded && new URLSearchParams(location.search).has("hosted");
+if (hosted) document.documentElement.classList.add("hosted");
 // 状态栏、底部导航条的高度：一装好就从主页面拿（同源），别等第一次划进来才收到——那样标题会先贴着状态栏再跳下来
 function syncInsets() {
   try {
@@ -422,8 +425,23 @@ function rockColor(r, c = tmpColor) {
 }
 let focusCat = null; // 图例选中的类别（null = 全部）
 let focusConv = null; // 日历上选中的一天（那天的会话）：只亮那天记下的 GAP
-const lit = (r) => (focusConv != null ? (r.g.encounters || []).some((e) => e.conversation_id === focusConv)
-  : !focusCat || r.cat === focusCat);
+const lit = (r) => (focusConv == null || (r.g.encounters || []).some((e) => e.conversation_id === focusConv))
+  && (!focusCat || r.cat === focusCat);
+// 外层的图例、日历改了筛选：类别直接用；日期换成那天的会话
+let filterSeq = 0;
+async function hostFilter({ category = null, day = null } = {}) {
+  const seq = ++filterSeq;
+  focusCat = category || null;
+  let conv = null;
+  if (day) {
+    conv = -1; // 那天没有会话：什么都不亮
+    try {
+      const r = await fetch(`/api/library/calendar?month=${day.slice(0, 7)}`);
+      if (r.ok) conv = (await r.json()).days?.find((x) => x.day === day)?.conversation_id ?? -1;
+    } catch {}
+  }
+  if (seq === filterSeq) focusConv = conv;
+}
 
 const dummy = new THREE.Object3D();
 function updateRocks(t, dt) {
@@ -848,7 +866,7 @@ function tap(x, y) {
       const d = Math.hypot(r.sx - x, r.sy - y);
       if (d < hitD) { hitD = d; hit = r; }
     }
-    if (hit) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); return openGap(hit); }
+    if (hit) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); return pickGap(hit); }
     return void (closeCal() || closeCard());
   }
   // 石头很小：投影到屏幕上，点到 32px 以内最近的那块就算（线以下的不算）
@@ -864,11 +882,16 @@ function tap(x, y) {
     const d = Math.hypot(sx - x, sy - y);
     if (d < bestD) { bestD = d; best = i; }
   }
-  if (best != null) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); openGap(rockData[best]); }
+  if (best != null) { tell({ type: "saturn:interact" }); tell({ type: "saturn:haptic", kind: "tick" }); pickGap(rockData[best]); }
   else if (!closeCal()) closeCard();
 }
 
 // ---------- 卡片 ----------
+// 在 App 的 GAP 视图里：交给外层打开和图谱同一张卡片详情；单独打开土星时用这里自己的小卡片
+function pickGap(r) {
+  if (hosted) return tell({ type: "saturn:open-gap", gapId: r.g.id, unitId: r.g.unit?.id ?? r.g.unit_id });
+  openGap(r);
+}
 function closeCard() { $("#card").classList.remove("open"); }
 $("#card .close").addEventListener("click", closeCard);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1031,6 +1054,8 @@ addEventListener("message", (e) => {
     clearTimeout(loadTimer);
     closeCard();
     closeCal();
+  } else if (e.data.type === "saturn:filter") {
+    hostFilter(e.data);
   } else if (e.data.type === "saturn:back") {
     if ($("#view-menu").classList.contains("open")) return toggleViewMenu(false);
     if (inConstellation()) return changeView(planetMode);
@@ -1046,6 +1071,7 @@ try {
   const saved = localStorage.getItem("saturnView");
   if (["near", "constellation"].includes(saved)) savedView = saved;
 } catch {}
+if (hosted) { planetMode = "near"; savedView = "near"; } // App 里只留近景：全景、星图不再提供
 setView(savedView, false);
 
 if (!embedded) {

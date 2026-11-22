@@ -153,6 +153,9 @@ html[data-theme="light"] #cal-day button,
 html[data-theme="light"] #card .talk { color:#79532b; border-color:rgba(121,83,43,.35); background:rgba(153,111,53,.10); }
 html[data-theme="light"] #legend i { filter:brightness(.78) saturate(.85); }
 html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6; }
+/* 放在 App 的 GAP 视图里：标题、按钮、日历、卡片都由外层管；图例留着位置（点石头时用它挡住底部那一条），但看不见 */
+html.hosted :is(.top, #view-menu, #back-hint, #cal, #card) { display: none !important; }
+html.hosted #legend { visibility: hidden; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -190,6 +193,6 @@ html[data-theme="light"] #ui-toggle, html[data-theme="light"] .tool { opacity:.6
 <div id="card" role="dialog" aria-live="polite"><button class="close" type="button" aria-label="关闭">×</button><div id="card-body"></div></div>
 <script src="/static/interaction.js"></script>
 <script src="/static/account-transport.js"></script>
-<script type="module" src="/static/saturn.js?v=20261122-gap-radial"></script>
+<script type="module" src="/static/saturn.js?v=20261122-gap-view"></script>
 </body>
 </html>

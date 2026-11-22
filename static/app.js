@@ -1447,32 +1447,25 @@ const nav = { x: 0, target: 0, raf: 0, drag: null, irisOn: true, spring: null, a
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let drawerWidth = 0; // 每帧都读 offsetWidth 会逼浏览器排版，记下来，窗口变了再量
 const drawerW = () => drawerWidth || (drawerWidth = $("#drawer").offsetWidth || 272);
-function rightSlot() {
-  const b = document.body.classList;
-  return b.contains("saturn-open") ? "saturn" : b.contains("graph-open") || currentPage === "gaps" ? "graph" : "saturn";
-}
 function navTarget() {
   const b = document.body.classList;
-  if (b.contains("saturn-open") || b.contains("graph-open")) return -innerWidth;
+  if (b.contains("graph-open")) return -innerWidth;
   if (b.contains("drawer-open") && !isWide()) return drawerW();
   return 0;
 }
-const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), saturn: $("#saturn-layer"), graph: $("#graph-layer"), drawer: $("#drawer"),
+const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), graph: $("#graph-layer"), drawer: $("#drawer"),
   backdrop: $("#drawer-backdrop"), main: $("#main") };
 // 某个位置 x 时每个图层该是什么样。只有 transform / opacity：合成器直接挪图层，不用重新排版
 function navStyles(x) {
   const W = innerWidth, dw = drawerW();
   const hx = Math.min(0, x); // 只有去右边那一层时页面才跟着走；拉功能栏时页面不动，功能栏盖上来
-  const slot = rightSlot(), graphUnder = slot === "saturn" && document.body.classList.contains("graph-open");
   const move = (px) => (px ? `translate3d(${px}px,0,0)` : "");
   return [
     [navEls.home, { transform: move(hx) }],
     [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
     [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
     [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
-    // 右边那一层跟着走；另一层停在屏幕外。从图谱去土星时，图谱留在原地垫在土星下面
-    [navEls.saturn, { transform: `translate3d(${slot === "saturn" ? W + x : W}px,0,0)` }],
-    [navEls.graph, { transform: `translate3d(${slot === "graph" ? W + x : graphUnder ? 0 : W}px,0,0)` }],
+    [navEls.graph, { transform: `translate3d(${W + x}px,0,0)` }], // 右边那一层：GAP 视图（图谱 / 土星近景）
     [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
     [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
   ];
@@ -1481,8 +1474,7 @@ function navStyles(x) {
 function navSide(x) {
   const W = innerWidth, dw = drawerW();
   Iris.pan(Math.min(0, x) * 0.3);
-  if (x < 0 && rightSlot() === "saturn") saturnShow();
-  if (x < 0 && rightSlot() === "graph") graphMount();
+  if (x < 0) { graphMount(); if (gapMap?.mode === "saturn") saturnShow(); }
   // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
   const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag && !nav.spring);
   if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); }
@@ -1490,7 +1482,7 @@ function navSide(x) {
 function navApply() {
   const x = nav.x;
   if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
-    for (const el of [navEls.home, navEls.stage, navEls.saturn, navEls.graph, navEls.drawer]) el.style.transform = "";
+    for (const el of [navEls.home, navEls.stage, navEls.graph, navEls.drawer]) el.style.transform = "";
     navEls.veil.style.opacity = 0;
     Iris.pan(0);
     return;
@@ -1556,7 +1548,7 @@ function navSettle(s) {
   navApply();
   for (const a of nav.anims) a.cancel();
   nav.anims = [];
-  if (nav.x >= 0) saturnHide(); // 回到首页或抽屉：土星停下不画
+  if (nav.x >= 0) saturnHide(); // 回到列表、首页或抽屉：土星停下不画
   for (const fn of nav.settled.splice(0)) fn();
 }
 // 等这次滑动落定再做（拉数据、重绘列表）：动画中途插进来的活会让它顿一下
@@ -1590,8 +1582,8 @@ function dragMove(x, y) {
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
-  const lo = d.from === "saturn" || d.from === "graph" || (d.from === "page" && currentPage === "gaps") ? -innerWidth : 0;
-  const hi = d.from === "saturn" || d.from === "graph" || isWide() ? 0 : drawerW();
+  const lo = d.from === "graph" || (d.from === "page" && currentPage === "gaps") ? -innerWidth : 0;
+  const hi = d.from === "graph" || isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
   if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
@@ -1605,19 +1597,12 @@ function dragEnd() {
   nav.rightAt = nav.edgeBackAt = 0;
   const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
   let dest;
-  if (nav.x < 0) dest = v < -0.5 ? "saturn" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "saturn" : "home";
+  if (nav.x < 0) dest = v < -0.5 ? "graph" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "graph" : "home";
   else dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
   if (isWide() && dest === "drawer") dest = "home";
   const b = document.body.classList;
-  // 从图谱进的土星往右拖回去：回到图谱（土星自己滑走），不是一路退回列表
-  if (d.from === "saturn" && saturnFromGraph) {
-    const off = nav.x + innerWidth;
-    nav.x = -innerWidth;
-    if (dest === "saturn") { navApply(); slideSaturn(off, 0); } else closeSaturn(off);
-    return;
-  }
-  if (rightSlot() === "graph") { b.toggle("graph-open", dest === "saturn"); $("#graph-layer").setAttribute("aria-hidden", String(dest !== "saturn")); }
-  else { b.toggle("saturn-open", dest === "saturn"); $("#saturn-layer").setAttribute("aria-hidden", String(dest !== "saturn")); }
+  b.toggle("graph-open", dest === "graph");
+  $("#graph-layer").setAttribute("aria-hidden", String(dest !== "graph"));
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
@@ -1651,17 +1636,17 @@ try {
   }
 } catch {}
 
-// 土星放在 iframe 里（three.js），第一次往那边划才加载；看不见时让它停下不画
-let saturnFrame = null, saturnShown = false;
+// 土星近景放在 iframe 里（three.js），是 GAP 视图的一种形态：挂在图谱那一层里，切到土星才露出来；看不见时让它停下不画
+let saturnFrame = null, saturnShown = false, saturnFilter = null; // 筛选记下来：土星晚装好时补发
 function saturnTell(msg) { saturnFrame?.contentWindow?.postMessage(msg, location.origin); }
 function saturnShowMsg() {
   const cs = getComputedStyle(document.documentElement);
-  return { type: "saturn:show", near: saturnFromGraph, sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
+  return { type: "saturn:show", near: true, sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261122-gap-radial", title: "GAP 库：土星" });
-  $("#saturn-layer").append(saturnFrame);
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261122-gap-view", title: "GAP：土星近景" });
+  $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
   if (saturnShown) return;
@@ -1669,52 +1654,12 @@ function saturnShow() {
   if (!saturnFrame) saturnMount();
   else saturnTell(saturnShowMsg());
 }
-// 打开 App 稍等一会儿、手机闲下来时，先把土星（three.js）在后台装好：第一次划过去不用现场加载，不会顿
+// 打开 App 稍等一会儿、手机闲下来时，先把土星（three.js）在后台装好：第一次切过去不用现场加载，不会顿
 setTimeout(() => (window.requestIdleCallback || ((f) => setTimeout(f, 0)))(saturnMount, { timeout: 4000 }), 2500);
 function saturnHide() {
   if (!saturnShown) return;
   saturnShown = false;
   saturnTell({ type: "saturn:hide" });
-}
-function openSaturn() {
-  learnedSwipe();
-  saturnShow();
-  document.body.classList.add("saturn-open");
-  $("#saturn-layer").setAttribute("aria-hidden", "false");
-}
-function closeSaturn(from = 0) {
-  if (!document.body.classList.contains("saturn-open")) return;
-  if (saturnFromGraph) { // 回到图谱：土星往右滑走，图谱一直垫在下面
-    saturnFromGraph = false;
-    slideSaturn(from, innerWidth).then(() => {
-      document.body.classList.remove("saturn-open");
-      $("#saturn-layer").setAttribute("aria-hidden", "true");
-      saturnHide(); navApply();
-    });
-    return;
-  }
-  document.body.classList.remove("saturn-open");
-  $("#saturn-layer").setAttribute("aria-hidden", "true");
-}
-// 图谱上面盖土星：土星这一层自己滑，不动整屏的 nav（图谱、页面都停在原位）
-let saturnFromGraph = false;
-function slideSaturn(from, to) {
-  const el = navEls.saturn, W = innerWidth;
-  el.style.transform = `translate3d(${to}px,0,0)`;
-  if (reduceMotion || isWide()) return Promise.resolve();
-  const ms = 300 + 200 * Math.abs(to - from) / W;
-  return el.animate([{ transform: `translate3d(${from}px,0,0)` }, { transform: `translate3d(${to}px,0,0)` }],
-    { duration: ms, easing: "cubic-bezier(.22,.8,.24,1)" }).finished.catch(() => {});
-}
-function graphToSaturn() {
-  if (!document.body.classList.contains("graph-open")) return;
-  saturnFromGraph = true;
-  saturnShow();
-  document.body.classList.add("saturn-open");
-  $("#saturn-layer").setAttribute("aria-hidden", "false");
-  navStop(); nav.x = nav.target = -innerWidth; navApply();
-  slideSaturn(innerWidth, 0);
-  saturnTell(saturnShowMsg());
 }
 // 安卓的系统返回（以及左右边缘往里划）：最上面那一层先收，一层层退回上一个界面；
 // 已经在首页、什么都没开着，返回 false，App 退到后台（不关掉）
@@ -1724,18 +1669,17 @@ window.irisBack = () => {
   const b = document.body.classList;
   const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
   if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
-  if (b.contains("graph-open") && !b.contains("saturn-open")) { // 图谱：先收菜单、日历、设置、选中，再退回列表
+  if (closeLightbox()) return true;
+  if (closeSheet()) return true; // 卡片详情盖在 GAP 视图上：先关卡片
+  if (b.contains("graph-open")) { // GAP 视图：先收设置、日历、选中、隐藏文字，再退回列表
     if (gapMap?.back()) return true;
     closeGraph(); return true;
   }
-  if (closeLightbox()) return true;
-  if (closeSheet()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
   if ((nav.drag?.from === "home" && nav.drag.axis === "x" && nav.x > 0)
       || (nav.edgeBackAt && performance.now() - nav.edgeBackAt < 800)) {
     nav.drag = null;
     nav.rightAt = nav.edgeBackAt = 0;
-    b.remove("saturn-open");
     b.add("drawer-open");
     navGo();
     return true;
@@ -1745,7 +1689,6 @@ window.irisBack = () => {
     if (currentPage !== "home" && !isWide()) showPage("home");
     return true;
   }
-  if (b.contains("saturn-open")) { saturnTell({ type: "saturn:back" }); return true; } // 土星页自己决定：先收日历 / 卡片，再回 Iris
   if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
   if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) {
     document.activeElement.blur(); return true;
@@ -1765,7 +1708,6 @@ window.irisBack = () => {
 };
 const DRAWER_PAGES = new Set(["gaps", "grouped-review", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
-const SATURN_FROM = (page) => page !== "settings" && page !== "grouped-review";
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
@@ -1892,15 +1834,16 @@ function pageBack() {
 addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
-  if (m.type === "saturn:ready" && saturnShown) saturnTell(saturnShowMsg());
-  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
-  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
-  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
-  else if (m.type === "saturn:interact") openSaturn();
-  else if (m.type === "saturn:close") closeSaturn();
+  if (m.type === "saturn:ready") { if (saturnFilter) saturnTell(saturnFilter); if (saturnShown) saturnTell(saturnShowMsg()); }
+  // 土星里从左边那一条往右划：整层（GAP 视图）跟手退回列表
+  else if (m.type === "saturn:drag-start") dragStart("graph", m.x, m.y, "x");
+  else if (m.type === "saturn:drag" && nav.drag?.from === "graph") dragMove(m.x, m.y);
+  else if (m.type === "saturn:drag-end" && nav.drag?.from === "graph") dragEnd();
+  else if (m.type === "saturn:open-gap") openUnitSheet(m.unitId, m.gapId); // 点了石头：和图谱同一张卡片详情
+  else if (m.type === "saturn:close") closeGraph();
   else if (m.type === "saturn:haptic") haptic(m.kind);
   else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
-    closeSaturn();
+    closeGraph();
     if (currentPage !== "home") showPage("home");
     recallAsk({ gap_id: m.gapId });
   }
@@ -1909,8 +1852,7 @@ addEventListener("keydown", (e) => {
   if (currentPage !== "home" || e.target.closest("input, textarea")) return;
   const b = document.body.classList;
   if (e.key === "ArrowRight") b.remove("drawer-open");
-  else if (e.key === "ArrowLeft") b.contains("saturn-open") ? closeSaturn() : !isWide() && b.add("drawer-open");
-  else if (e.key === "Escape") closeSaturn();
+  else if (e.key === "ArrowLeft") !isWide() && b.add("drawer-open");
 });
 
 // ---------- 首页的对话流 ----------
@@ -3638,7 +3580,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=obs3"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=view1"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {
@@ -3649,7 +3591,12 @@ function graphMount() {
         gapBranchFilter = n.kind === "category" ? null : { id: n.id, category: n.category, ids: new Set(ids) };
         closeGraph(); renderGaps();
       },
-      openSaturn: graphToSaturn,
+      // 切到土星：装好、显出来；切回图谱：土星停下
+      saturn: {
+        show: () => { $("#graph-layer").dataset.mode = "saturn"; saturnShow(); },
+        hide: () => { $("#graph-layer").dataset.mode = "graph"; saturnHide(); },
+        filter: (f) => { saturnFilter = { type: "saturn:filter", category: f.category || null, day: f.day || null }; saturnTell(saturnFilter); },
+      },
       loaded: () => { status.hidden = true; },
     });
   }).catch(() => {
@@ -3671,7 +3618,6 @@ function openGraph() {
   $("#graph-layer").setAttribute("aria-hidden", "false");
 }
 function closeGraph() {
-  if (document.body.classList.contains("saturn-open") && saturnFromGraph) { saturnFromGraph = false; closeSaturn(); }
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }

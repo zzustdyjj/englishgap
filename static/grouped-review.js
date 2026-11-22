@@ -46,11 +46,11 @@
     const done = list.filter(entry => entry.revealedOn).length;
     const revealed = Boolean(item.revealedOn);
     const category = LEGACY_CATEGORY[card.category] || card.category;
-    const role = card.role === "error" ? "说错" : card.role === "side" ? "伴随" : "";
+    const role = card.role === "side" || card.role === "error" ? "伴随" : ""; // 以前单列的「说错」卡也算伴随
     const meta = h("div", { class: "rv-meta" },
       category && h("span", { class: "rv-cat" }, h("i", { style: `background:${CAT_COLORS[category] || "#8c8590"}` }), category),
       card.direction && h("span", { class: "gl-dir" }, card.direction),
-      role && h("span", { class: `gl-role${role === "说错" ? " error" : ""}` }, role),
+      role && h("span", { class: "gl-role" }, role),
       h("span", { class: "rv-day" }, `${shortDay(card.learnedOn)} 学的`));
     const media = [
       card.audio && h("audio", { src: card.audio, controls: true, preload: "none" }),
