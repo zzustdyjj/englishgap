@@ -1178,3 +1178,12 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 /* 卡片详情：底部卡里只一层，不再框中套框 */
 #app-sheet .gap-library-cards .gap-library-card { border: 0; background: transparent; box-shadow: none; padding: 4px 4px 0; border-radius: 0; }
 #app-sheet .gap-library-cards .gap-library-card + .gap-library-card { border-top: 1px solid var(--iris-line); padding-top: 16px; }
+
+/* The graph owns the full width below the existing GAP filters. */
+#page-gaps.show-map { display: flex; flex-direction: column; max-width: none; padding: 14px 0 0;
+  height: calc(100vh - var(--top-h) - var(--sat)); height: calc(100dvh - var(--top-h) - var(--sat)); }
+#page-gaps.show-map .gl-toolbar { margin-inline: 18px; }
+#gap-map { position: relative; flex: 1; min-height: 0; color: var(--iris-fg); background: var(--iris-bg); }
+#gap-map-canvas { position: absolute; inset: 0; touch-action: none; }
+#gap-map-status:not([hidden]) { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--iris-muted); }
+#page-gaps #gap-list[hidden], #page-gaps #gap-cats[hidden] { display: none; }

@@ -63,6 +63,7 @@ let currentPage = null, navigationEpoch = 0;
 const navStack = [];
 
 function showPage(name, { back = false, messageId = null } = {}) {
+  if (currentPage === "gaps") resetGapView();
   closeMessageTools();
   window.MessageActions?.close();
   navigationEpoch++;
@@ -103,6 +104,22 @@ function setTopbar() {
   $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
   if (sub) actions.push(sub.action);
+  if (currentPage === "gaps" && !sub) {
+    actions.push(h("button", { type: "button", class: "ghost top-btn", id: "gap-view-switch",
+      "aria-controls": "gap-map", "aria-label": gapMapOpen ? "切换到分类列表" : "切换到图谱",
+      onclick: () => {
+        if (gapMapOpen) resetGapView();
+        else {
+          gapMapOpen = true;
+          $("#page-gaps").classList.add("show-map");
+          $("#gap-list").hidden = true;
+          $("#gap-map").hidden = false;
+          window.scrollTo(0, 0);
+        }
+        setTopbar();
+        renderGaps();
+      } }, gapMapOpen ? "列表" : "图谱"));
+  }
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
@@ -1718,7 +1735,7 @@ const SATURN_FROM = (page) => page !== "settings" && page !== "grouped-review";
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
   if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
-      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-card, .grouped-review-tabs")) return;
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-card, .grouped-review-tabs, #gap-map")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
 
@@ -3574,6 +3591,38 @@ function cardDays() {
   return new Map([...days].sort((a, b) => b[0].localeCompare(a[0])));
 }
 
+let gapMapOpen = false, gapMap = null, gapMapRequest = 0, gapMapTree;
+function resetGapView() {
+  gapMapOpen = false;
+  gapMapRequest++;
+  gapMap?.destroy();
+  gapMap = null;
+  $("#page-gaps").classList.remove("show-map");
+  $("#gap-map").hidden = true;
+  $("#gap-map-status").hidden = true;
+  $("#gap-list").hidden = false;
+}
+async function drawGapMap(list) {
+  const request = ++gapMapRequest;
+  const status = $("#gap-map-status");
+  try {
+    if (!gapMap) {
+      status.hidden = false;
+      status.textContent = "正在打开图谱…";
+      gapMapTree ??= api("/api/gap-tree").catch(error => { gapMapTree = null; throw error; });
+      const [module, catalog] = await Promise.all([import("/static/gap-map.js?v=1"), gapMapTree]);
+      if (!gapMapOpen || request !== gapMapRequest) return;
+      gapMap = module.createGapMap($("#gap-map-canvas"), catalog, CAT_COLORS,
+        gap => openUnitSheet(gap.unit.id, gap.id));
+    }
+    gapMap.update(gapState.all, list, gapState.category === IGNORED);
+    status.hidden = true;
+  } catch {
+    if (!gapMapOpen || request !== gapMapRequest) return;
+    status.hidden = false;
+    status.replaceChildren(h("button", { type: "button", onclick: renderGaps }, "图谱加载失败，重试"));
+  }
+}
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";
@@ -3588,6 +3637,11 @@ function renderGaps() {
   $("#gap-type-ctl").classList.toggle("on", !!gapState.category);
   syncGapDateWheel();
   syncGapTypeWheel();
+  if (gapMapOpen) {
+    drawGapMap(list);
+    if (gapState.sheet != null) renderUnitSheet();
+    return;
+  }
   const box = $("#gap-list");
   const searching = !!q;
   let groups;
