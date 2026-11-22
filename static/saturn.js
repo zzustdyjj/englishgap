@@ -28,9 +28,10 @@ function lightTheme() {
   return document.documentElement.dataset.theme === "light";
 }
 const CATEGORIES = [ // 环从内到外：每个类别一道环带。颜色取自土星壁纸的环：金 → 橙 → 玫红 → 紫 → 蓝 → 青
-  ["单词", "#f6c77a"], ["表达", "#f0955a"], ["语法", "#e0607a"], ["发音", "#b65cc0"], ["听力", "#6f86e6"], ["语用", "#3fbfb2"],
+  ["单词", "#f6c77a"], ["表达", "#f0955a"], ["语法", "#e0607a"], ["语音", "#b65cc0"], ["语篇", "#6f86e6"], ["语用", "#3fbfb2"],
 ];
 const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
+CAT_INDEX["发音"] = CAT_INDEX["听力"] = CAT_INDEX["语音"]; // 分类树之前的两类都归语音
 
 // ---------- 场景 ----------
 const canvas = $("#scene");

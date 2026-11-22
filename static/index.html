@@ -39,6 +39,7 @@
      右划拉出功能，左划进土星（GAP 库） -->
 <section id="home" aria-label="Iris">
   <div id="iris-stage"><div id="home-veil"></div></div>
+  <p id="home-greeting" hidden></p>
   <div id="vs-captions"></div>
   <div id="plus-menu" class="hidden" role="menu">
     <button type="button" data-plus="images" role="menuitem">相册截图<small>一次最多 3 张</small></button>
@@ -47,7 +48,7 @@
     <button type="button" data-plus="file" role="menuitem">文件<small>文章、PDF、Word、录音</small></button>
   </div>
   <!-- 底部一条输入栏：＋ 截图/链接/文件，中间打字（🎙 说话转文字），右边 ◉ 和 Iris 通话。
-       通话中中间一栏变成状态（在听 / 在想 / 在说），点它可以改成打字 -->
+       通话中中间一栏变成状态胶囊（在听 / 在想 / 在说，点它可以改成打字），右边是静音和结束（×） -->
   <div class="home-controls">
     <div id="hc-refs" class="hidden"></div>
     <form id="home-bar" autocomplete="off">
@@ -61,13 +62,16 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
         </button>
       </div>
+      <button type="button" id="mute-btn" class="bar-round mute hidden" aria-label="静音" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path class="ic-slash" d="M4 4l16 16"/></svg>
+      </button>
       <button type="submit" id="hc-send" class="bar-round send hidden" aria-label="发送">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
       </button>
       <button type="button" id="call-btn" class="bar-round call" aria-label="和 Iris 通话">
         <span class="mic-ring" aria-hidden="true"></span>
         <svg class="ic-wave" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 7v10M13 9v6M17 6v12M21 10v4"/></svg>
-        <svg class="ic-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.5"/></svg>
+        <svg class="ic-stop" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
       </button>
     </form>
     <input type="file" id="hc-images" accept="image/*" multiple hidden>

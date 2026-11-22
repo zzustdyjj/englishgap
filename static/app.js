@@ -165,9 +165,36 @@ async function loadToday() {
   seedIris(conv.messages);
   renderStream(conv.messages);
   window.Listen?.restore(conv); // 今天在精听的视频：进度条接着显示
-  if (conv.messages.some((m) => m.role === "user" || m.role === "assistant")) Iris.recall([]);
-  else loadRecall(); // 今天第一次打开：干干净净，雾里漂着以前的 GAP，点一个就复习
+  // 首页只管聊天：不再在雾里漂以前的 GAP。今天还没聊过（每天第一次打开）：屏幕正中一句问候
+  Iris.recall([]);
+  showGreeting(!conv.messages.some((m) => m.role === "user" || m.role === "assistant"));
   return conv;
+}
+
+// 问候：按时段和周末换着说，同一天里固定一句；不读历史
+const GREETINGS = {
+  morning: ["早上好，今天有什么安排？", "早，今天打算忙点什么？", "早上好，昨晚睡得好吗？"],
+  weekendMorning: ["周末早上好，今天有什么打算？", "早，周末准备怎么过？"],
+  noon: ["中午好，吃过饭了吗？", "中午好，午饭吃的什么？"],
+  afternoon: ["下午好，在忙什么呢？", "下午好，今天过得怎么样？"],
+  weekendAfternoon: ["周末下午，在做什么呢？", "下午好，周末过得怎么样？"],
+  evening: ["晚上好，今天过得怎么样？", "晚上好，想聊点什么？", "今天有什么想说说的吗？"],
+  late: ["这么晚还没睡？想聊点什么？", "夜深了，想聊点什么？"],
+};
+function greetingText(now = new Date()) {
+  const hour = now.getHours(), weekend = [0, 6].includes(now.getDay());
+  const slot = hour >= 5 && hour < 11 ? (weekend ? "weekendMorning" : "morning") : hour < 13 && hour >= 11 ? "noon"
+    : hour >= 13 && hour < 18 ? (weekend ? "weekendAfternoon" : "afternoon") : hour >= 18 && hour < 23 ? "evening" : "late";
+  const pool = GREETINGS[slot];
+  const seed = [...todayKey()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+  return pool[seed % pool.length];
+}
+function showGreeting(on) {
+  const el = $("#home-greeting");
+  if (!el) return;
+  if (on && !el.hidden) return;
+  el.hidden = !on;
+  if (on) el.textContent = greetingText();
 }
 
 async function ensureConversation() {
@@ -1263,6 +1290,15 @@ function setVoiceBusy(on) {
   voiceVisual();
 }
 
+// 静音：通话不断、Iris 照常说，只是先不收你这边的声音；再点一下继续。结束通话时复位
+$("#mute-btn").addEventListener("click", () => {
+  haptic("tick");
+  hf.userMuted = !hf.userMuted;
+  if (hf.userMuted) pauseMic();
+  else if (state.awake && hf.on) unmuteMic();
+  voiceVisual();
+});
+
 // 在听：麦克风开着、没暂停（打字时、悬浮窗点了暂停时会暂停）
 const listeningOn = () => hf.on && !hf.muted;
 // ◉ 通话：开始（Iris 醒来，一直听）/ 结束（Iris 睡着）。白天学的东西每天凌晨 4 点自动整理
@@ -1316,7 +1352,8 @@ async function wakeIris() {
   }
   if (intent !== voiceIntent || !state.awake) return false;
   if (!hf.on) await hfStart();
-  else if (hf.muted) unmuteMic();
+  else if (hf.muted && !hf.userMuted) unmuteMic();
+  if (hf.userMuted && hf.on && !hf.muted) pauseMic();
   if (intent !== voiceIntent) return false;
   if (!hf.on) state.awake = false; // 没拿到麦克风
   voiceVisual();
@@ -1352,6 +1389,7 @@ function sleepIris() {
     irisPlugin()?.edgeReady?.({id:transaction.id,success:false,cancelled:true}).catch(()=>{});
   }
   state.awake = false;
+  hf.userMuted = false;
   hfStop(); // Also invalidate a microphone start that is still waiting for permission.
   stopPlayback();
   voiceVisual();
@@ -1372,6 +1410,7 @@ function voiceVisual() {
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
   else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "正在回答 · 开口可打断"];voiceState="speaking"; }
   else if (state.sending) { [mode, text] = ["thinking", "正在处理 · 等待回答"];voiceState="processing"; }
+  else if (hf.userMuted) { [mode,text]=["awake","已静音"];voiceState="paused"; }
   else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停 · 返回对话后继续"];voiceState="paused"; }
   else if (listeningOn()) { [mode, text] = ["awake", "等待开口 · 可以说话"];voiceState="waiting"; }
   else { [mode, text] = ["awake", "麦克风未开启 · 点通话键重试"];voiceState="error"; }
@@ -1384,6 +1423,9 @@ function voiceVisual() {
   const call = $("#call-btn");
   call.classList.toggle("live", state.awake);
   call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "结束通话" : "和 Iris 通话");
+  const mute = $("#mute-btn");
+  mute.setAttribute("aria-pressed", String(!!hf.userMuted));
+  mute.setAttribute("aria-label", hf.userMuted ? "取消静音" : "静音");
   if (typeof updateBar === "function") updateBar();
   bubbleState(!state.awake ? "sleep" : listeningOn() ? mode : "paused");
   document.body.classList.toggle("iris-awake", state.awake);
@@ -1824,6 +1866,7 @@ addEventListener("keydown", (e) => {
 // 回答了学习点（带 [GAP:…]）、截图提问、精听放原声的，这一轮的回答是卡片
 const STREAM_TURNS = 60; // 首页最多留多少轮（更早的去抽屉“历史”看）
 function newTurn() {
+  showGreeting(false);
   const box = $("#vs-captions");
   for (const id of ["vs-you", "vs-card", "gap-chips", "vs-ai"]) box.querySelector(`#${id}`)?.removeAttribute("id");
   box.append(h("div", { class: "vs-turn" },
@@ -1930,7 +1973,7 @@ document.addEventListener("visibilitychange", async () => {
   const v = await api("/api/version").catch(() => null);
   if (v && build && v.build !== build && !hc.refs.length && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
     return location.reload();
-  if (away > 60 * 60 * 1000) loadToday().then(welcomeBack).catch(() => {});
+  if (away > 60 * 60 * 1000) loadToday().catch(() => {}); // 过了凌晨 4 点就换成新的一天；不再插“欢迎回来”
 });
 
 // 看大图：对话流和“今天”页里的截图点一下全屏看
@@ -2981,6 +3024,7 @@ function updateBar() {
   const send = showInput && draft;
   $("#hc-send").classList.toggle("hidden", !send);
   $("#call-btn").classList.toggle("hidden", send);
+  $("#mute-btn").classList.toggle("hidden", !state.awake || typing);
 }
 function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   closePlusMenu();
@@ -3006,7 +3050,7 @@ function closeComposer({ deferResume = false } = {}) {
   $("#hc-input").placeholder = "问点什么…";
   $("#hc-input").blur();
   if (hc.pausedHf && !(state.status.unified_audio && (deferResume || hc.refs.length))) {
-    hc.pausedHf = false; if (state.awake && hf.on) unmuteMic();
+    hc.pausedHf = false; if (state.awake && hf.on && !hf.userMuted) unmuteMic();
   }
   updateBar();
 }
@@ -3433,15 +3477,23 @@ function renderGapHead(g) {
 const GAP_TYPES = ["看不懂", "不会用", "说错写错", "听不出", "分不清"];
 const SKILLS = ["读", "听", "说", "写"];
 const UNIT_TYPE_NAMES = { word: "单词", chunk: "词块", expression: "表达", grammar: "语法", pronunciation: "发音" };
-const CATEGORIES = ["单词", "表达", "语法", "发音", "听力", "语用"];
+const CATEGORIES = ["单词", "表达", "语法", "语音", "语篇", "语用"]; // GAP 分类树的六个大类（app/gap_tree.json）
+const LEGACY_CATEGORY = { 发音: "语音", 听力: "语音" }; // 分类树之前的类别
 const CARD_CATEGORIES = [...CATEGORIES, "其他"];
 const LABELS = ["不懂", "说不出", "说错", "不地道", "分不清"];
 const gapState = { all: [], category: "", sheet: null, pending: null };
 // 和土星环上一样的颜色：一眼对上是哪一类
-const CAT_COLORS = { 单词: "#f6c77a", 表达: "#f0955a", 语法: "#e0607a", 发音: "#b65cc0", 听力: "#6f86e6", 语用: "#3fbfb2" }; // 和土星环一致（取自土星壁纸的环）
+const CAT_COLORS = { 单词: "#f6c77a", 表达: "#f0955a", 语法: "#e0607a", 语音: "#b65cc0", 语篇: "#6f86e6", 语用: "#3fbfb2" }; // 和土星环一致（取自土星壁纸的环）
 
 const unitLabel = (u) => (u.sense ? `${u.display}（${u.sense}）` : u.display);
-const gapCategory = (g) => g.card?.category || g.category;
+const gapCategory = (g) => { const c = g.card?.category || g.category; return LEGACY_CATEGORY[c] || c; };
+// 方向：v3 卡片直接带；旧卡按“卡在哪”的标签换算
+const LABEL_DIRECTION = { 不懂: "英→中", 分不清: "英→中", 说不出: "中→英", 说错: "中→英", 不地道: "不地道" };
+const gapDirection = (g) => g.card?.direction || LABEL_DIRECTION[g.label] || "";
+const gapLeaf = (g) => g.card?.leaf || (g.card?.subtype && g.card.subtype !== "其他" ? g.card.subtype : "");
+// 学到这张卡的那一天（凌晨 4 点分界）
+const gapDay = (g) => g.card?.episode?.day || new Date(new Date(g.created_at).getTime() - 4 * 3600e3).toISOString().slice(0, 10);
+const plainLine = (text) => (text || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
 
 // 被忽略单元下的观察只在「已忽略」里出现
 function gapInFilter(g, status) {
@@ -3489,33 +3541,39 @@ async function loadGaps() {
   if (hit) openUnitSheet(hit.unit.id, hit.id);
 }
 
-// GAP 库：上面只有搜索和类别；一个单元一行（颜色点 = 类别），点开从底部升起卡片。
+// GAP 库：上面是搜索、六个大类和“按日期 / 按分类”。按日期：每天一组，主 GAP 下面挂着同一段对话里的伴随卡；
+// 按分类：沿分类树的分支折叠。一行 = 一句问题 + 答案第一行 + 方向，点开从底部升起卡片。
 // 忽略了的单元平时不显示，收在类别最后的“已忽略”里，点开可以取消忽略
 const IGNORED = "已忽略";
+const ROLE_ORDER = { main: 0, side: 1, error: 2 };
+const WEEKDAYS = "日一二三四五六";
+try { gapState.view = localStorage.getItem("gap-view") || "date"; } catch { gapState.view = "date"; }
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   const found = gapState.all.filter((g) => matchesSearch(g, q));
   const shown = found.filter((g) => !g.unit.ignored);
   const ignored = new Set(found.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
   if (gapState.category === IGNORED && !ignored && !q) gapState.category = "";
-  const count = (c) => new Set(shown.filter((g) => !c || gapCategory(g) === c).map((g) => g.unit.id)).size;
+  const count = (c) => shown.filter((g) => !c || gapCategory(g) === c).length;
+  const others = shown.some((g) => !CATEGORIES.includes(gapCategory(g)));
   const pill = (c, n, dot) => h("button", {
     type: "button", role: "tab", class: `cat-pill${gapState.category === c ? " on" : ""}${c === IGNORED ? " muted-pill" : ""}`,
     "aria-selected": String(gapState.category === c),
     onclick: () => { gapState.category = c; haptic("tick"); renderGaps(); },
   }, dot && h("i", { style: `background:${dot}` }), c || "全部", h("small", {}, n));
-  $("#gap-cats").replaceChildren(...["", ...CARD_CATEGORIES].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
+  $("#gap-cats").replaceChildren(...["", ...CATEGORIES, ...(others ? ["其他"] : [])].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
     ...(ignored || gapState.category === IGNORED ? [pill(IGNORED, ignored)] : []));
-  const groups = new Map();
   const list = gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
     : shown.filter((g) => !gapState.category || gapCategory(g) === gapState.category);
-  for (const g of list) {
-    if (!groups.has(g.unit.id)) groups.set(g.unit.id, { unit: g.unit, gaps: [] });
-    groups.get(g.unit.id).gaps.push(g);
-  }
+  const view = (v, label) => h("button", { type: "button", "aria-pressed": String(gapState.view === v), onclick: () => {
+    gapState.view = v; haptic("tick"); try { localStorage.setItem("gap-view", v); } catch {} renderGaps();
+  } }, label);
   const box = $("#gap-list");
-  box.replaceChildren(...[...groups.values()].sort(SORTERS.recent).map(renderUnitRow));
-  if (!groups.size) {
+  const head = h("div", { class: "gl-head" }, h("span", { class: "gl-count" }, `${list.length} 张`),
+    h("div", { class: "gl-views", role: "group", "aria-label": "排列方式" }, view("date", "按日期"), view("tree", "按分类")));
+  const body = gapState.view === "tree" ? renderGapTree(list) : renderGapDays(list);
+  box.replaceChildren(head, ...body);
+  if (!list.length) {
     box.append(h("div", { class: "empty" }, gapState.category === IGNORED ? "没有忽略的 GAP。"
       : gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。和 Iris 聊聊，每晚整理好的会出现在这里。"));
   }
@@ -3523,15 +3581,68 @@ function renderGaps() {
 }
 $("#gap-search").addEventListener("input", renderGaps);
 
-function renderUnitRow({ unit, gaps }) {
-  const first = gaps[0];
-  const cat = gapCategory(first);
-  const title = gaps.length === 1 && first.card?.title;
-  return h("button", { type: "button", class: "gap-row", onclick: () => openUnitSheet(unit.id, first.id) },
-    h("i", { class: "gap-dot", style: `background:${CAT_COLORS[cat] || "#8c8590"}` }),
-    h("span", { class: "gap-word" }, title || unit.display),
-    !title && unit.sense && h("span", { class: "gap-sense" }, unit.sense),
-    h("span", { class: "gap-cat" }, cat));
+// 按日期：最新的一天在上；同一天里按对话段的先后，主 GAP 在前，伴随和说错挂在下面
+function renderGapDays(list) {
+  const days = new Map();
+  for (const g of list) {
+    const day = gapDay(g);
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(g);
+  }
+  return [...days.keys()].sort().reverse().map((day) => {
+    const gaps = days.get(day).sort((a, b) => (a.card?.episode?.index ?? 999) - (b.card?.episode?.index ?? 999)
+      || (ROLE_ORDER[a.card?.role] ?? 0) - (ROLE_ORDER[b.card?.role] ?? 0) || a.id - b.id);
+    const date = new Date(`${day}T12:00:00`);
+    const label = `${date.getMonth() + 1} 月 ${date.getDate()} 日 · 周${WEEKDAYS[date.getDay()]}`;
+    const rows = gaps.map((g, i) => {
+      const prev = gaps[i - 1];
+      const nested = !!(g.card?.role && g.card.role !== "main" && prev && prev.card?.episode?.index === g.card?.episode?.index);
+      return renderGapRow(g, { nested });
+    });
+    return h("section", { class: "gl-group" }, h("h3", { class: "gl-day" }, label, h("small", {}, `${gaps.length}`)),
+      h("div", { class: "gl-rows" }, ...rows));
+  });
+}
+
+// 按分类：大类（选了“全部”时）→ 分支 → 卡片。旧卡片没有分类树位置，收在“未归类”
+function renderGapTree(list) {
+  const byCat = new Map();
+  for (const g of list) {
+    const cat = gapCategory(g);
+    const leaf = g.card?.leaf;
+    const branch = leaf ? leaf.split(" / ").slice(0, 2).join(" · ") : "未归类";
+    if (!byCat.has(cat)) byCat.set(cat, new Map());
+    const branches = byCat.get(cat);
+    if (!branches.has(branch)) branches.set(branch, []);
+    branches.get(branch).push(g);
+  }
+  const order = [...CATEGORIES, "其他"];
+  return [...byCat.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((cat) => {
+    const branches = [...byCat.get(cat)].sort(([a], [b]) => (a === "未归类") - (b === "未归类") || a.localeCompare(b, "zh"));
+    const total = branches.reduce((n, [, gaps]) => n + gaps.length, 0);
+    return h("section", { class: "gl-group" },
+      !gapState.category && h("h3", { class: "gl-day" }, h("i", { class: "gap-dot", style: `background:${CAT_COLORS[cat] || "#8c8590"}` }), cat, h("small", {}, `${total}`)),
+      ...branches.map(([branch, gaps]) => h("details", { class: "gl-branch", open: "" },
+        h("summary", {}, branch, h("small", {}, `${gaps.length}`)),
+        h("div", { class: "gl-rows" }, ...gaps.sort((a, b) => gapDay(b).localeCompare(gapDay(a)) || b.id - a.id)
+          .map((g) => renderGapRow(g, { leaf: true }))))));
+  });
+}
+
+function renderGapRow(g, { nested = false, leaf = false } = {}) {
+  const question = plainLine(g.card?.title || g.recall_question || unitLabel(g.unit));
+  const answer = plainLine(g.card?.content ?? g.answer);
+  const direction = gapDirection(g);
+  const role = g.card?.role === "error" ? "说错" : nested ? "伴随" : "";
+  const tail = leaf ? gapLeaf(g).split(" / ").pop() : !gapState.category ? gapCategory(g) : "";
+  return h("button", { type: "button", class: `gl-row${nested ? " nested" : ""}${g.status === "solved" ? " solved" : ""}`,
+    onclick: () => openUnitSheet(g.unit.id, g.id) },
+    h("span", { class: "gl-q" }, question),
+    answer && h("span", { class: "gl-a" }, answer),
+    h("span", { class: "gl-meta" },
+      direction && h("span", { class: "gl-dir" }, direction),
+      role && h("span", { class: `gl-role${role === "说错" ? " error" : ""}` }, role),
+      tail && h("span", { class: "gl-tail" }, tail)));
 }
 
 function openUnitSheet(unitId, gapId) {
@@ -3570,11 +3681,17 @@ function renderLibraryGap(g) {
     if (source.conversation_id) openDay(source.conversation_id, source.message_id);
     else openMaterial(source.material.id, source.material.seg);
   } }, "查看原始语境 ›");
+  const leaf = gapLeaf(g);
+  const direction = gapDirection(g);
+  const episode = card?.episode || {};
   return h("article", { class: "gap-library-card" },
     h("div", { class: "gap-library-type" }, h("i", { class: "gap-dot", style: `background:${CAT_COLORS[category] || "#8c8590"}` }),
-      [category, subtype && subtype !== category && subtype !== "其他" && subtype].filter(Boolean).join(" · ")),
+      h("span", { class: "gl-path" }, [category, ...(leaf ? leaf.split(" / ") : [])].join(" · ")),
+      direction && h("span", { class: "gl-dir" }, direction)),
     h("h3", {}, title),
     content && h("div", { class: "gap-library-content md" }, ...renderMarkdown(content)),
+    episode.fix && h("p", { class: "gl-fix" }, "更正：" + episode.fix),
+    episode.intent && h("p", { class: "gl-intent" }, `${gapDay(g).slice(5).replace("-", "/")} · ${episode.intent}`),
     imageUrls.length > 0 && h("div", { class: "gap-library-images" }, ...imageUrls.map((url, index) =>
       h("button", { type: "button", "aria-label": `查看图片 ${index + 1}`, onclick: () => openLightbox(url) },
         h("img", { src: url, alt: "", loading: "lazy" })))),
@@ -4162,7 +4279,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
           if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
           void playbackIdle().then(()=>{
             if(owns() && callIntent===voiceIntent && hc.pausedHf && !hc.refs.length && !document.body.classList.contains('composing')){
-              hc.pausedHf=false;if(state.awake&&hf.on)unmuteMic();
+              hc.pausedHf=false;if(state.awake&&hf.on&&!hf.userMuted)unmuteMic();
             }
           });
         }
@@ -4200,7 +4317,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
     if(owns())setSending(false);
     if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
     if(unified&&!completed&&owns()&&callIntent===voiceIntent&&!hc.refs.length&&hc.pausedHf&&!document.body.classList.contains('composing')){
-      hc.pausedHf=false;if(state.awake&&hf.on)unmuteMic();
+      hc.pausedHf=false;if(state.awake&&hf.on&&!hf.userMuted)unmuteMic();
     }
     void resumeLiveAfterImage();
   }
@@ -4731,7 +4848,6 @@ async function showReviewUpdate() {
   await listenToBubble();
   await loadToday().catch((err) => toast(err.message, 5000));
   showPage("home");
-  welcomeBack();
   firstRunIntro();
   listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
   listenToEdge();

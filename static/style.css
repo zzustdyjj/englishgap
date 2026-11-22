@@ -433,9 +433,26 @@ body[data-iris="thinking"] .live-dot { background: var(--iris-c2); animation: do
   display: grid; place-items: center; }
 .bar-round.send { background: var(--iris-c2); color: #1a0d0b; }
 .bar-round.call { background: var(--iris-fg); color: var(--iris-bg); }
-.bar-round.call.live { background: #d93d3d; color: #fff; }
+/* 通话中：中间的状态栏变成一枚发光的胶囊（强调正在语音），右边一个静音键、一个结束键（×） */
+.bar-round.call.live { background: var(--iris-fg); color: var(--iris-bg); }
 .bar-round.call .ic-stop, .bar-round.call.live .ic-wave { display: none; }
-.bar-round.call.live .ic-stop { display: block; fill: currentColor; stroke: none; }
+.bar-round.call.live .ic-stop { display: block; stroke-width: 2; }
+.bar-round.mute { background: color-mix(in srgb, var(--iris-fg) 12%, transparent); color: var(--iris-fg); }
+.bar-round.mute .ic-slash { display: none; }
+.bar-round.mute[aria-pressed="true"] { background: var(--iris-fg); color: var(--iris-bg); }
+.bar-round.mute[aria-pressed="true"] .ic-slash { display: block; }
+body.iris-awake:not(.composing) #bar-live { border-radius: 22px; padding: 0 14px;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--iris-c2) 26%, transparent), color-mix(in srgb, var(--iris-c2) 8%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--iris-c2) 35%, transparent); transition: background .3s; }
+body.iris-awake[data-iris="speaking"]:not(.composing) #bar-live { animation: pill-glow 1.6s ease-in-out infinite; }
+@keyframes pill-glow { 50% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--iris-c2) 60%, transparent), 0 0 18px color-mix(in srgb, var(--iris-c2) 28%, transparent); } }
+#mute-btn[aria-pressed="true"] ~ #call-btn .mic-ring { opacity: 0 !important; }
+/* 每天第一次打开（今天还没聊）：屏幕正中一句问候 */
+#home-greeting { position: absolute; left: 24px; right: 24px; top: 40%; transform: translateY(-50%); margin: 0; z-index: 3;
+  text-align: center; color: var(--iris-fg); font: 500 clamp(22px, 6.4vw, 30px)/1.4 system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
+  letter-spacing: .02em; text-wrap: balance; pointer-events: none; text-shadow: 0 2px 24px rgba(0, 0, 0, .25);
+  animation: greet-in .9s ease both; }
+@keyframes greet-in { from { opacity: 0; transform: translateY(calc(-50% + 8px)); } }
 .mic-ring { position: absolute; inset: -4px; border-radius: 50%; padding: 2px; opacity: 0; pointer-events: none;
   background: conic-gradient(from 0deg, #ff9f43, #ff6b5a, #e8508a, #ff9f43);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
@@ -446,7 +463,7 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 @keyframes ring-spin { to { transform: rotate(360deg); } }
 @keyframes ring-pulse { 50% { transform: scale(1.08); opacity: .55; } }
 .bar-icon:focus-visible, .bar-round:focus-visible, #bar-live:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .mic-ring, .live-dot { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .mic-ring, .live-dot, #home-greeting, #bar-live { animation: none !important; } }
 .sheet { position: absolute; left: 50%; bottom: calc(110px + var(--sab)); transform: translateX(-50%);
          width: min(340px, calc(100% - 32px)); background: var(--iris-chip); border: 1px solid var(--iris-line); border-radius: 16px;
          padding: 16px; z-index: 4; display: flex; flex-direction: column; gap: 12px; text-align: center; color: var(--iris-fg); }
@@ -966,3 +983,49 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .grouped-review-tabs button { min-height: 42px; flex: 1 0 auto; padding: 4px; font-size: 12px; white-space: nowrap; }
 .grouped-review-tabs button[aria-pressed="true"], .grouped-review-actions button[aria-pressed="true"] { border-color: var(--muted); }
 .grouped-review-tabs button span { color: var(--muted); }
+
+/* ===== GAP 库（2026-11 分类树版）：一天或一个分支一张圆角卡，行之间细线；问题一行半、答案一行、下面是方向和位置 ===== */
+#gap-list { gap: 18px; }
+.gl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -2px 2px 0; }
+.gl-count { color: var(--iris-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.gl-views { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--glass); border: 1px solid var(--iris-line); }
+.gl-views button { border: 0; background: transparent; color: var(--iris-muted); font: 500 13px/1 system-ui, sans-serif;
+  padding: 7px 13px; border-radius: 999px; min-height: 0; }
+.gl-views button[aria-pressed="true"] { background: var(--iris-fg); color: var(--iris-bg); }
+.gl-group { display: flex; flex-direction: column; gap: 8px; }
+.gl-day, .page h3.gl-day { display: flex; align-items: center; gap: 8px; margin: 0 4px; color: var(--iris-muted);
+  font: 600 13px/1.4 system-ui, "PingFang SC", sans-serif; letter-spacing: .04em; }
+.gl-day small, .gl-branch summary small { font-weight: 400; opacity: .75; font-variant-numeric: tabular-nums; }
+.gl-rows { display: flex; flex-direction: column; background: var(--iris-card); border: 1px solid var(--iris-line);
+  border-radius: 18px; overflow: hidden; }
+.gl-row { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; min-width: 0;
+  text-align: left; padding: 13px 16px; margin: 0; border: 0; border-top: 1px solid var(--iris-line); border-radius: 0;
+  background: transparent; color: var(--iris-fg); font: inherit; }
+.gl-row:first-child { border-top: 0; }
+.gl-row:active { background: var(--glass); }
+.gl-row.nested { padding-left: 34px; border-top-style: dashed; }
+.gl-row.nested::before { content: ""; position: absolute; left: 18px; top: 0; bottom: 50%; width: 9px;
+  border-left: 1.5px solid var(--iris-line); border-bottom: 1.5px solid var(--iris-line); border-bottom-left-radius: 6px; }
+.gl-q { font: 500 15.5px/1.45 system-ui, "PingFang SC", "Noto Sans SC", sans-serif; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.gl-a { color: var(--iris-muted); font: 13.5px/1.5 system-ui, "PingFang SC", sans-serif; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gl-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; min-width: 0; }
+.gl-dir { flex: none; font: 500 11.5px/1.6 system-ui, sans-serif; padding: 0 8px; border-radius: 999px; white-space: nowrap;
+  color: var(--iris-muted); background: color-mix(in srgb, var(--iris-fg) 9%, transparent); }
+.gl-role { flex: none; font: 500 11.5px/1.6 system-ui, sans-serif; color: var(--iris-muted); }
+.gl-role.error { color: var(--iris-c2); }
+.gl-tail { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; color: var(--iris-muted); }
+.gl-row.solved .gl-q { opacity: .6; }
+.gl-branch { display: flex; flex-direction: column; gap: 8px; }
+.gl-branch > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; padding: 2px 4px;
+  font: 600 14px/1.4 system-ui, "PingFang SC", sans-serif; color: var(--iris-fg); }
+.gl-branch > summary::-webkit-details-marker { display: none; }
+.gl-branch > summary::before { content: "›"; display: inline-block; width: 10px; color: var(--iris-muted); transition: transform .2s; }
+.gl-branch[open] > summary::before { transform: rotate(90deg); }
+/* 卡片详情 */
+.gap-library-type .gl-path { flex: 1; min-width: 0; }
+.gap-library-card h3 { font: 600 21px/1.4 system-ui, "PingFang SC", "Noto Sans SC", sans-serif; letter-spacing: 0; }
+.gl-fix { margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.55;
+  color: var(--iris-fg); background: color-mix(in srgb, var(--iris-c2) 12%, transparent); }
+.gl-intent { margin: 10px 0 0; color: var(--iris-muted); font-size: 13px; }

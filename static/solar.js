@@ -5,9 +5,10 @@ import * as THREE from "/static/vendor/three.module.min.js";
 const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const CATEGORIES = [ // 土星环从内到外：每个类别一道环带
-  ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["发音", "#c98bd8"], ["听力", "#8fb7e8"], ["语用", "#9fd3b8"],
+  ["单词", "#ffb27a"], ["表达", "#ff8a6a"], ["语法", "#ec6f93"], ["语音", "#c98bd8"], ["语篇", "#8fb7e8"], ["语用", "#9fd3b8"],
 ];
 const CAT_INDEX = Object.fromEntries(CATEGORIES.map(([c], i) => [c, i]));
+CAT_INDEX["发音"] = CAT_INDEX["听力"] = CAT_INDEX["语音"]; // 分类树之前的两类都归语音
 
 // ---------- 场景 ----------
 const canvas = $("#scene");
