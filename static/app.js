@@ -3580,7 +3580,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=view1"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=view2"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {
@@ -3593,6 +3593,7 @@ function graphMount() {
       },
       // 切到土星：装好、显出来；切回图谱：土星停下
       saturn: {
+        host: $("#graph-saturn"),
         show: () => { $("#graph-layer").dataset.mode = "saturn"; saturnShow(); },
         hide: () => { $("#graph-layer").dataset.mode = "graph"; saturnHide(); },
         filter: (f) => { saturnFilter = { type: "saturn:filter", category: f.category || null, day: f.day || null }; saturnTell(saturnFilter); },

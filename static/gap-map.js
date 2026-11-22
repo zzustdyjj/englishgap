@@ -20,7 +20,9 @@ const SATURN_COLORS = ["#f6c77a", "#f0955a", "#e0607a", "#b65cc0", "#6f86e6", "#
 const BASE = {category: 7, branch: 4.2, leaf: 3.2, gap: 2.4};
 const MIN_PX = {category: 5.5, branch: 2.4, leaf: 2, gap: 1.7};
 const SHOW_AT = {branch2: .42, branch: .85, leaf: 1, gap: 1.7, gapLong: 2.9};
-// 边界：图的边缘最多拖到屏幕中线，再往外是橡皮筋（越拉越费劲），松手弹回
+// 边界（和相册看大图一个手感）：最小缩到整张图正好装满屏幕；装得下时拖不动；放大以后最远拖到图的边缘碰到屏幕边缘。
+// 出界只给一小段橡皮筋，松手贴回去，整张图永远在屏幕里
+const PAD = 28;
 const ICONS = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>',
   graph: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg>',
@@ -105,7 +107,7 @@ export function createGapMap(root, graph, options) {
   applyForces();
 
   // ---------- 视图、主题、颜色 ----------
-  let W = 0, H = 0, dpr = 1, touched = false, fitK = .3;
+  let W = 0, H = 0, dpr = 1, touched = false, canvasLive = true;
   const view = {x: 0, y: 0, k: .3};
   let anim = null, fling = null;
   let theme = {}, shades = new Map();
@@ -171,12 +173,24 @@ export function createGapMap(root, graph, options) {
     }
     return isFinite(x0) ? {x0, y0, x1, y1} : {x0: 0, y0: 0, x1: 0, y1: 0};
   }
-  const kRange = () => [fitK * .55, 8];
-  function limits(k = view.k) {
-    const b = contentBox(), ins = insets(), cx = W / 2, cy = (ins.top + H - ins.bottom) / 2;
-    return {xlo: cx - b.x1 * k, xhi: cx - b.x0 * k, ylo: cy - b.y1 * k, yhi: cy - b.y0 * k};
+  // 能放图的区域：左右留一点边，上面让开按钮，下面让开图例 / 信息条 / 日历
+  function area() { const ins = insets(); return {x0: PAD, x1: W - PAD, y0: ins.top, y1: H - ins.bottom}; }
+  function fitScale() {
+    const b = contentBox(), a = area();
+    return clamp(Math.min((a.x1 - a.x0) / Math.max(b.x1 - b.x0, 1), (a.y1 - a.y0) / Math.max(b.y1 - b.y0, 1)), .03, 6);
   }
-  const STRETCH = () => Math.min(W, H) * .22;
+  const kRange = () => { const f = fitScale(); return [f, Math.max(8, f * 2)]; };
+  function limits(k = view.k) {
+    const b = contentBox(), a = area();
+    // 这个方向装得下：钉在正中；装不下：边缘不能离开屏幕边
+    const axis = (c0, c1, s0, s1) => {
+      if ((c1 - c0) * k <= s1 - s0) { const v = (s0 + s1) / 2 - (c0 + c1) / 2 * k; return [v, v]; }
+      return [s1 - c1 * k, s0 - c0 * k];
+    };
+    const [xlo, xhi] = axis(b.x0, b.x1, a.x0, a.x1), [ylo, yhi] = axis(b.y0, b.y1, a.y0, a.y1);
+    return {xlo, xhi, ylo, yhi};
+  }
+  const STRETCH = () => Math.min(W, H) * .1;
   // 松手、甩完、滚轮停下以后：越界的部分弹回来
   function settleBounds() {
     if (anim || pts.size) return;
@@ -363,8 +377,8 @@ export function createGapMap(root, graph, options) {
 
   // ---------- 循环 ----------
   let raf = 0, dirty = true, disposed = false;
-  // 土星形态时图谱不画（看不见）；切回来再接着画
-  function wake() { dirty = true; if (!raf && !disposed && mode === "graph") raf = requestAnimationFrame(frame); }
+  // 土星形态时图谱不画（看不见）；过渡动画期间还在画，切回来再接着画
+  function wake() { dirty = true; if (!raf && !disposed && canvasLive) raf = requestAnimationFrame(frame); }
   function frame(t) {
     raf = 0;
     let busy = false;
@@ -374,7 +388,7 @@ export function createGapMap(root, graph, options) {
       view.k = anim.from.k * Math.pow(anim.to.k / anim.from.k, e);
       const cx = anim.from.cx + (anim.to.cx - anim.from.cx) * e, cy = anim.from.cy + (anim.to.cy - anim.from.cy) * e;
       view.x = W / 2 - cx * view.k; view.y = H / 2 - cy * view.k;
-      if (p >= 1) anim = null;
+      if (p >= 1) { anim = null; settleBounds(); }  // 飞到的位置出界了（比如选中边上的卡）：贴回来
       busy = true;
     }
     if (fling) {
@@ -405,7 +419,6 @@ export function createGapMap(root, graph, options) {
     if (!isFinite(x0) || !W) return;
     const ins = insets(), padX = 30;
     const k = clamp(Math.min((W - padX * 2) / Math.max(x1 - x0, 1), (H - ins.top - ins.bottom) / Math.max(y1 - y0, 1)), .03, maxK);
-    if (!ids) fitK = k;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + (ins.bottom - ins.top) / 2 / k;
     if (animate) animateTo(cx, cy, k);
     else { view.k = k; view.x = W / 2 - cx * k; view.y = H / 2 - cy * k; wake(); }
@@ -490,7 +503,7 @@ export function createGapMap(root, graph, options) {
       const [kmin, kmax] = kRange();
       // 缩放也有弹性：过了最小 / 最大还能再捏一点，松手弹回
       const raw = Math.log(g.k0 * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(g.d0, 1));
-      const k = Math.exp(soft(raw, Math.log(kmin), Math.log(kmax), .6));
+      const k = Math.exp(soft(raw, Math.log(kmin), Math.log(kmax), .25));
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, L = limits(k);
       view.k = k;
       view.x = soft(mx - g.w[0] * k, L.xlo, L.xhi, STRETCH()); view.y = soft(my - g.w[1] * k, L.ylo, L.yhi, STRETCH());
@@ -550,6 +563,10 @@ export function createGapMap(root, graph, options) {
   function buildLegend() {
     const cats = CATS.filter(c => byId.has(c));
     const dot = c => mode === "saturn" ? SATURN_COLORS[CATS.indexOf(c)] : baseColor(c);
+    if (legend.children.length === cats.length) {
+      [...legend.children].forEach((b, i) => { b.querySelector("i").style.background = dot(cats[i]); });
+      return;
+    }
     legend.replaceChildren(...cats.map(c => el("button", {type: "button", "data-cat": c,
       onclick: () => { filter.category = filter.category === c ? "" : c; applyFilter(); }},
       el("i", {style: `background:${dot(c)}`}), c)));
@@ -596,20 +613,58 @@ export function createGapMap(root, graph, options) {
   }
 
   // ---------- 两种形态：图谱 / 土星近景 ----------
+  // 切换是一次「穿越」：去土星时图谱缩小淡出（退到远处），土星从稍大处收拢淡入（迎面而来）；回图谱反过来。
+  // 图例的色点、左右两个按钮的图标同时渐变
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const EASE = "cubic-bezier(.22,.8,.24,1)", MS = 560;
   function setMode(next, first = false) {
     if (next === mode && !first) return;
     mode = next;
     try { localStorage.setItem(MODE_KEY, mode); } catch {}
     closePanel(); clearSelection(); stop();
     root.dataset.mode = mode;
-    modeBtn.innerHTML = mode === "graph" ? ICONS.saturn : ICONS.graph;
-    modeBtn.setAttribute("aria-label", mode === "graph" ? "切到土星近景" : "切到图谱");
-    leftBtn.innerHTML = mode === "graph" ? ICONS.tune : ICONS.eye;
-    leftBtn.setAttribute("aria-label", mode === "graph" ? "图谱设置" : textOff ? "显示文字" : "隐藏文字");
+    const swapIcons = () => {
+      modeBtn.innerHTML = mode === "graph" ? ICONS.saturn : ICONS.graph;
+      modeBtn.setAttribute("aria-label", mode === "graph" ? "切到土星近景" : "切到图谱");
+      leftBtn.innerHTML = mode === "graph" ? ICONS.tune : ICONS.eye;
+      leftBtn.setAttribute("aria-label", mode === "graph" ? "图谱设置" : textOff ? "显示文字" : "隐藏文字");
+    };
     if (mode === "graph") { textOff = false; root.classList.remove("text-off"); leftBtn.classList.remove("on"); }
     buildLegend();
+    const host = options.saturn?.host;
+    for (const a of [...canvas.getAnimations(), ...(host?.getAnimations() || [])]) a.cancel();
     if (mode === "saturn") { options.saturn?.show(); options.saturn?.filter({...filter}); }
-    else { options.saturn?.hide(); resize(); wake(); }
+    else { canvas.style.visibility = ""; canvasLive = true; resize(); wake(); }
+    if (first || reduce || !host) {
+      swapIcons();
+      if (mode === "saturn") { canvas.style.visibility = "hidden"; canvasLive = false; } else options.saturn?.hide();
+      options.onMode?.(mode);
+      return;
+    }
+    for (const b of [leftBtn, modeBtn]) b.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: "scale(.6) rotate(-30deg)"}],
+      {duration: 160, easing: "ease-in"}).finished.then(() => {
+        swapIcons();
+        b.animate([{opacity: 0, transform: "scale(.6) rotate(30deg)"}, {opacity: 1, transform: "none"}], {duration: 220, easing: EASE});
+      }, () => swapIcons());
+    const far = [{opacity: 1, transform: "none"}, {opacity: 0, transform: "scale(.82)"}];
+    const near = [{opacity: 0, transform: "scale(1.1)"}, {opacity: 1, transform: "none"}];
+    const back = [{opacity: 1, transform: "none"}, {opacity: 0, transform: "scale(1.1)"}];
+    const rise = [{opacity: 0, transform: "scale(.82)"}, {opacity: 1, transform: "none"}];
+    if (mode === "saturn") {
+      host.animate(near, {duration: MS, easing: EASE});
+      canvas.animate(far, {duration: MS * .8, easing: EASE, fill: "forwards"}).finished.then(() => {
+        if (mode !== "saturn") return;
+        canvas.style.visibility = "hidden"; canvasLive = false;
+        for (const a of canvas.getAnimations()) a.cancel();
+      }, () => {});
+    } else {
+      canvas.animate(rise, {duration: MS, easing: EASE});
+      host.animate(back, {duration: MS * .8, easing: EASE, fill: "forwards"}).finished.then(() => {
+        if (mode !== "graph") return;
+        options.saturn?.hide();
+        for (const a of host.getAnimations()) a.cancel();
+      }, () => {});
+    }
     options.onMode?.(mode);
   }
   // 小眼睛：藏起标题、日历、图例，只看土星

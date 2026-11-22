@@ -1176,13 +1176,15 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #graph-saturn { position: absolute; inset: 0; display: none; }
 #graph-saturn iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }
 #graph-layer[data-mode="saturn"] #graph-saturn { display: block; }
-#graph-layer[data-mode="saturn"] .gm-canvas { display: none; }
+#graph-saturn, .gm-canvas { transform-origin: 50% 46%; }
 #graph-stage { position: absolute; inset: 0; pointer-events: none; }  /* 透过空白处点到下面的土星 */
 #graph-stage > :not(.gm-top) { pointer-events: auto; }
 #graph-stage > .gm-legend { left: 50%; right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); }
 #graph-stage > .gm-legend.away { transform: translate(-50%, 10px); }
 /* 小眼睛：藏起标题、日历、图例，只看土星 */
-.text-off :is(.gm-title, .gm-legend, .gm-cal-btn) { opacity: 0 !important; pointer-events: none !important; }
+.text-off :is(.gm-title, .gm-legend, .gm-cal-btn, .gm-mode) { opacity: 0 !important; pointer-events: none !important; }
+.gm-title, .gm-legend, .gm-icon { transition: opacity .3s; }
+.gm-legend i { transition: background .5s; }
 .gm-icon .slash { display: none; }
 .text-off .gm-icon .slash { display: inline; }
 #graph-status:not([hidden]) { position: absolute; inset: 46% 0 auto; text-align: center; color: var(--iris-muted); font-size: 14px; }
