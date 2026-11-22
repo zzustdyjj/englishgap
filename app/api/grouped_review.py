@@ -3,13 +3,15 @@
 import os
 from datetime import timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from datetime import datetime
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import markers, taxonomy
 from ..db import get_db
-from ..models import Gap, Message, Unit
+from ..models import Gap, Message, ReviewProgress, Unit
 from ..night_gap_scope import account_name
 from ..serializers import _card_refs, _gap_card_out, _image_url
 
@@ -69,9 +71,11 @@ def grouped_cards(response: Response, db: Session = Depends(get_db)):
         prior = None
         if gap.review_count and gap.last_reviewed_at and gap.due_at:
             prior = {"last": _day(gap.last_reviewed_at), "due": _day(gap.due_at), "stable": gap.status == "solved"}
-        cards[gap.id] = {"id": gap.id, "learnedOn": min(dates), "reviewReady": True,
-                         "reviewPrompt": question, "answer": answer, "images": content["images"],
-                         "audio": clip, "priorReview": prior}
+        cards[gap.id] = {"id": gap.id, "learnedOn": content.get("episode", {}).get("day") or min(dates),
+                         "reviewReady": True, "reviewPrompt": question, "answer": answer, "images": content["images"],
+                         "audio": clip, "priorReview": prior, "category": content["category"],
+                         "leaf": content.get("leaf", ""), "direction": content.get("direction", ""),
+                         "role": content.get("role", ""), "episode": content.get("episode", {})}
 
     for duplicate, primary in _aliases(account).items():
         if duplicate not in cards or primary not in cards:
@@ -84,3 +88,27 @@ def grouped_cards(response: Response, db: Session = Depends(get_db)):
         if extra["priorReview"] and (not main["priorReview"] or extra["priorReview"]["last"] > main["priorReview"]["last"]):
             main["priorReview"] = extra["priorReview"]
     return {"account": account, "cards": list(cards.values())}
+
+
+@router.get("/api/review/progress")
+def review_progress(response: Response, db: Session = Depends(get_db)):
+    if account_name() is None:
+        raise HTTPException(404, "复习入口未开放")
+    response.headers["Cache-Control"] = "private, no-store"
+    row = db.get(ReviewProgress, 1)
+    return {"progress": row.data if row else None}
+
+
+@router.put("/api/review/progress")
+def save_review_progress(progress: dict = Body(..., embed=True), db: Session = Depends(get_db)):
+    if account_name() is None:
+        raise HTTPException(404, "复习入口未开放")
+    if progress.get("version") != 2 or len(str(progress)) > 2_000_000:
+        raise HTTPException(400, "复习进度格式不对")
+    row = db.get(ReviewProgress, 1)
+    if row is None:
+        db.add(ReviewProgress(id=1, data=progress, updated_at=datetime.now()))
+    else:
+        row.data, row.updated_at = progress, datetime.now()
+    db.commit()
+    return {"ok": True}

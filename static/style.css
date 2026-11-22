@@ -1029,3 +1029,45 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .gl-fix { margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.55;
   color: var(--iris-fg); background: color-mix(in srgb, var(--iris-c2) 12%, transparent); }
 .gl-intent { margin: 10px 0 0; color: var(--iris-muted); font-size: 13px; }
+
+/* ===== 复习（一次一张卡）：上面进度条，中间一张大卡，下面拇指够得着的大按钮 ===== */
+#page-grouped-review { min-height: calc(100dvh - 64px); }
+#grouped-review-cards { display: flex; flex-direction: column; gap: 16px; min-height: calc(100dvh - 120px); }
+.rv-top { display: flex; align-items: center; gap: 12px; }
+.rv-back { flex: none; width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; border: 0;
+  background: var(--glass); color: var(--iris-fg); font-size: 22px; line-height: 1; }
+.rv-back[disabled] { opacity: .3; }
+.rv-bar { flex: 1; height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--iris-fg) 12%, transparent); overflow: hidden; }
+.rv-bar i { display: block; height: 100%; border-radius: inherit; background: var(--iris-c2); transition: width .35s ease; }
+.rv-count { flex: none; color: var(--iris-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rv-card { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 22px 20px; border-radius: 24px;
+  background: var(--iris-card); border: 1px solid var(--iris-line); box-shadow: 0 18px 50px rgba(0, 0, 0, .18);
+  touch-action: pan-y; animation: rv-in .28s ease both; }
+@keyframes rv-in { from { opacity: 0; transform: translateY(6px) scale(.99); } }
+.rv-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--iris-muted); font-size: 13px; }
+.rv-cat { display: inline-flex; align-items: center; gap: 6px; }
+.rv-cat i { width: 7px; height: 7px; border-radius: 50%; }
+.rv-day { margin-left: auto; font-size: 12px; }
+.page h2.rv-q, .rv-q { margin: 6px 0 0; font: 600 clamp(21px, 5.8vw, 26px)/1.45 system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
+  letter-spacing: 0; color: var(--iris-fg); text-wrap: pretty; }
+.rv-hint { margin: auto 0 0; color: var(--iris-muted); font-size: 13.5px; }
+.rv-answer { border-top: 1px solid var(--iris-line); padding-top: 14px; font-size: 16px; line-height: 1.7; animation: rv-in .25s ease both; }
+.rv-images { display: flex; gap: 8px; }
+.rv-images button { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--glass); }
+.rv-images img { display: block; width: 100%; max-height: 160px; object-fit: contain; }
+.rv-card audio { width: 100%; }
+.rv-actions { display: grid; gap: 10px; padding-bottom: max(8px, var(--sab, 0px)); }
+.rv-actions.two { grid-template-columns: 1fr 1fr; }
+.rv-btn { min-height: 54px; border-radius: 18px; font: 600 16px/1 system-ui, "PingFang SC", sans-serif;
+  border: 1px solid var(--iris-line); background: var(--glass); color: var(--iris-fg); }
+.rv-btn.primary { background: var(--iris-fg); color: var(--iris-bg); border-color: transparent; }
+.rv-btn.on { outline: 2px solid var(--iris-c2); outline-offset: 2px; }
+.rv-done { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 40px 12px; }
+.rv-check { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-size: 30px;
+  color: var(--iris-bg); background: var(--iris-fg); }
+.page .rv-done h2, .rv-done h2 { margin: 8px 0 0; font: 600 22px/1.4 system-ui, "PingFang SC", sans-serif; letter-spacing: 0; }
+.rv-done p { margin: 0; color: var(--iris-muted); }
+.rv-done .rv-btn { margin-top: 14px; padding: 0 32px; }
+@media (prefers-reduced-motion: reduce) { .rv-card, .rv-answer { animation: none; } }
+.page h2.rv-q, .rv-q { max-width: none; width: 100%; text-wrap: wrap; word-break: normal; overflow-wrap: anywhere; }
+#page-grouped-review .grouped-review-footer { display: none; }

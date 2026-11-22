@@ -191,6 +191,16 @@ class GapCard(Base):
     gap: Mapped[Gap] = relationship(back_populates="card")
 
 
+class ReviewProgress(Base):
+    """Date-grouped review progress (static/core/review-engine.js state), one row per account database,
+    so every device continues the same batch."""
+
+    __tablename__ = "review_progress"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(default=datetime.now)
+
+
 class Encounter(Base):
     """遭遇：一次具体发生。"""
 
