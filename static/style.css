@@ -1071,3 +1071,52 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 @media (prefers-reduced-motion: reduce) { .rv-card, .rv-answer { animation: none; } }
 .page h2.rv-q, .rv-q { max-width: none; width: 100%; text-wrap: wrap; word-break: normal; overflow-wrap: anywhere; }
 #page-grouped-review .grouped-review-footer { display: none; }
+
+/* ===== GAP 库 v2：总览。搜索 + 筛选键；默认按大类折叠，展开后一行一句问题 ===== */
+.gl-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+#page-gaps .gl-toolbar #gap-search { flex: 1; min-width: 0; margin: 0; }
+.gl-filter-btn { position: relative; flex: none; width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 14px;
+  display: grid; place-items: center; background: var(--glass); border: 1px solid var(--iris-line); color: var(--iris-fg); }
+.gl-filter-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.gl-filter-dot { position: absolute; top: 9px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--iris-c2); }
+.gl-active { display: flex; gap: 8px; margin: -2px 0 12px; }
+.gl-active[hidden] { display: none; }
+.gl-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 5px 10px 5px 12px; border-radius: 999px;
+  font: 500 13px/1.3 system-ui, sans-serif; color: var(--iris-fg); background: var(--glass); border: 1px solid var(--iris-line); }
+.gl-chip span { color: var(--iris-muted); font-size: 15px; line-height: 1; }
+#gap-list { gap: 10px; }
+.gl-fold { border-radius: 18px; background: var(--iris-card); border: 1px solid var(--iris-line); overflow: hidden; }
+.gl-fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; padding: 16px 18px;
+  font: 600 16px/1.3 system-ui, "PingFang SC", "Noto Sans SC", sans-serif; color: var(--iris-fg); }
+.gl-fold > summary::-webkit-details-marker { display: none; }
+.gl-fold > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-left: 4px; border-right: 1.6px solid var(--iris-muted);
+  border-bottom: 1.6px solid var(--iris-muted); transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
+.gl-fold[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+.gl-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.gl-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.gl-title small { font-weight: 400; font-size: 13px; color: var(--iris-muted); }
+.gl-num { color: var(--iris-muted); font: 500 14px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.gl-fold .gl-rows { border: 0; border-radius: 0; background: transparent; border-top: 1px solid var(--iris-line); }
+.gl-fold .gl-row { padding: 13px 18px; }
+.gl-fold .gl-row.nested { padding-left: 36px; }
+.gl-fold .gl-row .gl-q { font-weight: 400; font-size: 15px; }
+.gl-section { padding: 12px 18px 2px; color: var(--iris-muted); font: 500 12px/1.4 system-ui, sans-serif; letter-spacing: .06em; }
+.gl-section + .gl-row { border-top: 0; }
+/* 筛选面板 */
+.gl-filter { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 6px; }
+.gl-filter h3 { margin: 0 0 4px; font: 600 18px/1.3 system-ui, "PingFang SC", sans-serif; }
+.gl-filter-label { margin: 6px 0 0; color: var(--iris-muted); font-size: 13px; }
+.gl-filter .gl-views { align-self: flex-start; }
+.gl-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.gl-pick { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 14px; border-radius: 999px;
+  font: 500 14px/1 system-ui, sans-serif; color: var(--iris-fg); background: var(--glass); border: 1px solid var(--iris-line); }
+.gl-pick i { width: 7px; height: 7px; border-radius: 50%; }
+.gl-pick small { color: var(--iris-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.gl-pick.on { background: var(--iris-fg); color: var(--iris-bg); border-color: transparent; }
+.gl-pick.on small { color: inherit; opacity: .7; }
+.gl-done { margin-top: 10px; min-height: 48px; border-radius: 14px; font: 600 15px/1 system-ui, sans-serif;
+  background: var(--iris-fg); color: var(--iris-bg); border: 0; }
+.gl-total { margin: 0 4px 2px; color: var(--iris-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.gl-fold.gl-zero { opacity: .45; }
+.gl-summary { display: flex; align-items: center; gap: 12px; padding: 16px 18px; padding-right: 33px;
+  font: 600 16px/1.3 system-ui, "PingFang SC", "Noto Sans SC", sans-serif; color: var(--iris-fg); }

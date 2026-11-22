@@ -3541,38 +3541,42 @@ async function loadGaps() {
   if (hit) openUnitSheet(hit.unit.id, hit.id);
 }
 
-// GAP 库：上面是搜索、六个大类和“按日期 / 按分类”。按日期：每天一组，主 GAP 下面挂着同一段对话里的伴随卡；
-// 按分类：沿分类树的分支折叠。一行 = 一句问题 + 答案第一行 + 方向，点开从底部升起卡片。
-// 忽略了的单元平时不显示，收在类别最后的“已忽略”里，点开可以取消忽略
+// GAP 库：一个总览。上面只有搜索框和右边的筛选键（大类、排列方式收在筛选面板里）；
+// 下面默认按大类折叠，只露出类名和张数；展开后一行只有一句问题，答案、方向、小类都在点开的卡片里。
+// 忽略了的单元平时不显示，在筛选里选“已忽略”才看得到，点开可以取消忽略
 const IGNORED = "已忽略";
 const ROLE_ORDER = { main: 0, side: 1, error: 2 };
 const WEEKDAYS = "日一二三四五六";
-try { gapState.view = localStorage.getItem("gap-view") || "date"; } catch { gapState.view = "date"; }
+gapState.open = new Set();
+try { gapState.view = localStorage.getItem("gap-view-v2") || "tree"; } catch { gapState.view = "tree"; }
+
+function gapCounts() {
+  const all = gapState.all.filter((g) => !g.unit.ignored);
+  const count = (c) => all.filter((g) => !c || gapCategory(g) === c).length;
+  const cats = [...CATEGORIES, ...(all.some((g) => !CATEGORIES.includes(gapCategory(g))) ? ["其他"] : [])];
+  const ignored = new Set(gapState.all.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
+  return { count, cats, ignored };
+}
+
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
+  if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";
   const found = gapState.all.filter((g) => matchesSearch(g, q));
-  const shown = found.filter((g) => !g.unit.ignored);
-  const ignored = new Set(found.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
-  if (gapState.category === IGNORED && !ignored && !q) gapState.category = "";
-  const count = (c) => shown.filter((g) => !c || gapCategory(g) === c).length;
-  const others = shown.some((g) => !CATEGORIES.includes(gapCategory(g)));
-  const pill = (c, n, dot) => h("button", {
-    type: "button", role: "tab", class: `cat-pill${gapState.category === c ? " on" : ""}${c === IGNORED ? " muted-pill" : ""}`,
-    "aria-selected": String(gapState.category === c),
-    onclick: () => { gapState.category = c; haptic("tick"); renderGaps(); },
-  }, dot && h("i", { style: `background:${dot}` }), c || "全部", h("small", {}, n));
-  $("#gap-cats").replaceChildren(...["", ...CATEGORIES, ...(others ? ["其他"] : [])].map((c) => pill(c, count(c), c && CAT_COLORS[c])),
-    ...(ignored || gapState.category === IGNORED ? [pill(IGNORED, ignored)] : []));
   const list = gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
-    : shown.filter((g) => !gapState.category || gapCategory(g) === gapState.category);
-  const view = (v, label) => h("button", { type: "button", "aria-pressed": String(gapState.view === v), onclick: () => {
-    gapState.view = v; haptic("tick"); try { localStorage.setItem("gap-view", v); } catch {} renderGaps();
-  } }, label);
+    : found.filter((g) => !g.unit.ignored && (!gapState.category || gapCategory(g) === gapState.category));
+  // 筛选键上的小点 + 搜索框下一行可以点掉的条件：只在不是默认状态时出现
+  const active = $("#gap-active");
+  active.hidden = !gapState.category;
+  active.replaceChildren(...(gapState.category ? [h("button", { type: "button", class: "gl-chip", onclick: () => {
+    gapState.category = ""; haptic("tick"); renderGaps();
+  } }, gapState.category, h("span", { "aria-hidden": "true" }, "×"))] : []));
+  $("#gap-filter-btn .gl-filter-dot").hidden = !gapState.category;
   const box = $("#gap-list");
-  const head = h("div", { class: "gl-head" }, h("span", { class: "gl-count" }, `${list.length} 张`),
-    h("div", { class: "gl-views", role: "group", "aria-label": "排列方式" }, view("date", "按日期"), view("tree", "按分类")));
-  const body = gapState.view === "tree" ? renderGapTree(list) : renderGapDays(list);
-  box.replaceChildren(head, ...body);
+  const searching = !!q;
+  const byDay = gapState.view === "date" || gapState.category === IGNORED;
+  const groups = byDay ? groupByDay(list) : groupByCategory(list, !searching && !gapState.category);
+  const total = h("p", { class: "gl-total" }, searching ? `找到 ${list.length} 张` : `共 ${list.length} 张 · ${byDay ? "按日期" : "按大类"}`);
+  box.replaceChildren(...(list.length ? [total] : []), ...groups.map((group) => renderGapFold(group, searching)));
   if (!list.length) {
     box.append(h("div", { class: "empty" }, gapState.category === IGNORED ? "没有忽略的 GAP。"
       : gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。和 Iris 聊聊，每晚整理好的会出现在这里。"));
@@ -3581,8 +3585,26 @@ function renderGaps() {
 }
 $("#gap-search").addEventListener("input", renderGaps);
 
-// 按日期：最新的一天在上；同一天里按对话段的先后，主 GAP 在前，伴随和说错挂在下面
-function renderGapDays(list) {
+// 按大类：大类 → 卡片，大类里按分类树的分支排，分支名只做一行淡淡的小标题
+function groupByCategory(list, everyCategory = false) {
+  const order = [...CATEGORIES, "其他"];
+  const byCat = new Map(everyCategory && list.length ? CATEGORIES.map((c) => [c, []]) : []);
+  for (const g of list) {
+    const cat = order.includes(gapCategory(g)) ? gapCategory(g) : "其他";
+    if (!byCat.has(cat)) byCat.set(cat, []);
+    byCat.get(cat).push(g);
+  }
+  return [...byCat.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((cat) => {
+    const gaps = byCat.get(cat);
+    const branch = (g) => g.card?.leaf ? g.card.leaf.split(" / ")[0] : "未归类";
+    gaps.sort((a, b) => (branch(a) === "未归类") - (branch(b) === "未归类") || branch(a).localeCompare(branch(b), "zh")
+      || gapDay(b).localeCompare(gapDay(a)) || b.id - a.id);
+    return { key: "cat:" + cat, title: cat, dot: CAT_COLORS[cat] || "#8c8590", gaps, section: branch };
+  });
+}
+
+// 按日期：最新的一天在上；同一天里按对话段的先后，伴随和说错卡缩进挂在主卡下面
+function groupByDay(list) {
   const days = new Map();
   for (const g of list) {
     const day = gapDay(g);
@@ -3593,56 +3615,67 @@ function renderGapDays(list) {
     const gaps = days.get(day).sort((a, b) => (a.card?.episode?.index ?? 999) - (b.card?.episode?.index ?? 999)
       || (ROLE_ORDER[a.card?.role] ?? 0) - (ROLE_ORDER[b.card?.role] ?? 0) || a.id - b.id);
     const date = new Date(`${day}T12:00:00`);
-    const label = `${date.getMonth() + 1} 月 ${date.getDate()} 日 · 周${WEEKDAYS[date.getDay()]}`;
-    const rows = gaps.map((g, i) => {
-      const prev = gaps[i - 1];
-      const nested = !!(g.card?.role && g.card.role !== "main" && prev && prev.card?.episode?.index === g.card?.episode?.index);
-      return renderGapRow(g, { nested });
-    });
-    return h("section", { class: "gl-group" }, h("h3", { class: "gl-day" }, label, h("small", {}, `${gaps.length}`)),
-      h("div", { class: "gl-rows" }, ...rows));
+    return { key: "day:" + day, title: `${date.getMonth() + 1} 月 ${date.getDate()} 日`, sub: `周${WEEKDAYS[date.getDay()]}`,
+      gaps, nest: true };
   });
 }
 
-// 按分类：大类（选了“全部”时）→ 分支 → 卡片。旧卡片没有分类树位置，收在“未归类”
-function renderGapTree(list) {
-  const byCat = new Map();
-  for (const g of list) {
-    const cat = gapCategory(g);
-    const leaf = g.card?.leaf;
-    const branch = leaf ? leaf.split(" / ").slice(0, 2).join(" · ") : "未归类";
-    if (!byCat.has(cat)) byCat.set(cat, new Map());
-    const branches = byCat.get(cat);
-    if (!branches.has(branch)) branches.set(branch, []);
-    branches.get(branch).push(g);
+function renderGapFold(group, searching) {
+  if (!group.gaps.length) {
+    return h("div", { class: "gl-fold gl-zero" }, h("div", { class: "gl-summary" },
+      group.dot && h("i", { class: "gl-dot", style: `background:${group.dot}` }),
+      h("span", { class: "gl-title" }, group.title), h("span", { class: "gl-num" }, "0")));
   }
-  const order = [...CATEGORIES, "其他"];
-  return [...byCat.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((cat) => {
-    const branches = [...byCat.get(cat)].sort(([a], [b]) => (a === "未归类") - (b === "未归类") || a.localeCompare(b, "zh"));
-    const total = branches.reduce((n, [, gaps]) => n + gaps.length, 0);
-    return h("section", { class: "gl-group" },
-      !gapState.category && h("h3", { class: "gl-day" }, h("i", { class: "gap-dot", style: `background:${CAT_COLORS[cat] || "#8c8590"}` }), cat, h("small", {}, `${total}`)),
-      ...branches.map(([branch, gaps]) => h("details", { class: "gl-branch", open: "" },
-        h("summary", {}, branch, h("small", {}, `${gaps.length}`)),
-        h("div", { class: "gl-rows" }, ...gaps.sort((a, b) => gapDay(b).localeCompare(gapDay(a)) || b.id - a.id)
-          .map((g) => renderGapRow(g, { leaf: true }))))));
+  const open = searching || gapState.open.has(group.key);
+  const rows = [];
+  let lastSection = null;
+  group.gaps.forEach((g, i) => {
+    if (group.section) {
+      const section = group.section(g);
+      if (section !== lastSection) rows.push(h("div", { class: "gl-section" }, section));
+      lastSection = section;
+    }
+    const prev = group.gaps[i - 1];
+    const nested = !!(group.nest && g.card?.role && g.card.role !== "main" && prev && prev.card?.episode?.index === g.card?.episode?.index);
+    rows.push(h("button", { type: "button", class: `gl-row${nested ? " nested" : ""}${g.status === "solved" ? " solved" : ""}`,
+      onclick: () => openUnitSheet(g.unit.id, g.id) },
+      h("span", { class: "gl-q" }, plainLine(g.card?.title || g.recall_question || unitLabel(g.unit)))));
   });
+  const fold = h("details", { class: "gl-fold" },
+    h("summary", {},
+      group.dot && h("i", { class: "gl-dot", style: `background:${group.dot}` }),
+      h("span", { class: "gl-title" }, group.title, group.sub && h("small", {}, group.sub)),
+      h("span", { class: "gl-num" }, String(group.gaps.length))),
+    h("div", { class: "gl-rows" }, ...rows));
+  fold.open = open;
+  fold.addEventListener("toggle", () => {
+    if (searching) return;
+    fold.open ? gapState.open.add(group.key) : gapState.open.delete(group.key);
+  });
+  return fold;
 }
 
-function renderGapRow(g, { nested = false, leaf = false } = {}) {
-  const question = plainLine(g.card?.title || g.recall_question || unitLabel(g.unit));
-  const answer = plainLine(g.card?.content ?? g.answer);
-  const direction = gapDirection(g);
-  const role = g.card?.role === "error" ? "说错" : nested ? "伴随" : "";
-  const tail = leaf ? gapLeaf(g).split(" / ").pop() : !gapState.category ? gapCategory(g) : "";
-  return h("button", { type: "button", class: `gl-row${nested ? " nested" : ""}${g.status === "solved" ? " solved" : ""}`,
-    onclick: () => openUnitSheet(g.unit.id, g.id) },
-    h("span", { class: "gl-q" }, question),
-    answer && h("span", { class: "gl-a" }, answer),
-    h("span", { class: "gl-meta" },
-      direction && h("span", { class: "gl-dir" }, direction),
-      role && h("span", { class: `gl-role${role === "说错" ? " error" : ""}` }, role),
-      tail && h("span", { class: "gl-tail" }, tail)));
+// 筛选面板：排列方式 + 大类（带张数）+ 已忽略
+$("#gap-filter-btn").addEventListener("click", () => { haptic("tick"); renderGapFilter(); });
+function renderGapFilter() {
+  const { count, cats, ignored } = gapCounts();
+  const view = (v, label) => h("button", { type: "button", "aria-pressed": String(gapState.view === v), onclick: () => {
+    gapState.view = v; gapState.open.clear(); haptic("tick");
+    try { localStorage.setItem("gap-view-v2", v); } catch {}
+    renderGaps(); renderGapFilter();
+  } }, label);
+  const pick = (c, label, dot) => h("button", { type: "button", class: `gl-pick${gapState.category === c ? " on" : ""}`,
+    "aria-pressed": String(gapState.category === c), onclick: () => {
+      gapState.category = c; haptic("tick"); renderGaps(); renderGapFilter();
+    } }, dot && h("i", { style: `background:${dot}` }), label, h("small", {}, String(c === IGNORED ? ignored : count(c))));
+  showSheet(h("div", { class: "gl-filter" },
+    h("h3", {}, "筛选"),
+    h("p", { class: "gl-filter-label" }, "排列"),
+    h("div", { class: "gl-views", role: "group" }, view("tree", "按大类"), view("date", "按日期")),
+    h("p", { class: "gl-filter-label" }, "大类"),
+    h("div", { class: "gl-picks" }, pick("", "全部"), ...cats.map((c) => pick(c, c, CAT_COLORS[c])),
+      ignored ? pick(IGNORED, IGNORED) : null),
+    h("button", { type: "button", class: "gl-done", onclick: () => closeSheet() }, "完成")));
 }
 
 function openUnitSheet(unitId, gapId) {
