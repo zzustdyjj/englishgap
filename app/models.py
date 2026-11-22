@@ -181,6 +181,12 @@ class GapCard(Base):
     subtype: Mapped[str] = mapped_column(String(100), default="", server_default="")
     sources: Mapped[list[dict]] = mapped_column(JSON, default=list)  # message_id, revision
     answer_refs: Mapped[list[dict]] = mapped_column(JSON, default=list)  # message_id, revision, paragraphs
+    # Nightly v3 cards (gap_episode_import): leaf path on the GAP tree, direction, role in the episode
+    # (main / side / error) and the episode {day, index, intent, fix}. Empty on older cards.
+    leaf: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    direction: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    role: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    episode: Mapped[dict | None] = mapped_column(JSON)
 
     gap: Mapped[Gap] = relationship(back_populates="card")
 

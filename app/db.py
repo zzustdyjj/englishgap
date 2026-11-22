@@ -71,6 +71,10 @@ _ADDED_COLUMNS = [
     ("gaps", "last_recall_at", "DATETIME"),
     ("gaps", "lapses", "INTEGER NOT NULL DEFAULT 0"),
     ("gaps", "used_days", "JSON"),
+    ("gap_cards", "leaf", "VARCHAR(200) NOT NULL DEFAULT ''"),
+    ("gap_cards", "direction", "VARCHAR(10) NOT NULL DEFAULT ''"),
+    ("gap_cards", "role", "VARCHAR(10) NOT NULL DEFAULT ''"),
+    ("gap_cards", "episode", "JSON"),
 ]
 
 

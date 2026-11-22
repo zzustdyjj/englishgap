@@ -1,0 +1,1898 @@
+{
+ "version": "2026-11-22",
+ "categories": [
+  {
+   "name": "单词",
+   "children": [
+    {
+     "name": "形式",
+     "children": [
+      {
+       "name": "拼写",
+       "children": [
+        {
+         "name": "拼写错误",
+         "example": "accommodate，不是 acommodate"
+        },
+        {
+         "name": "英美拼写差异",
+         "example": "colour / color"
+        }
+       ]
+      },
+      {
+       "name": "构词",
+       "children": [
+        {
+         "name": "词缀派生",
+         "example": "decide → decision"
+        },
+        {
+         "name": "词性转换",
+         "example": "to email someone"
+        },
+        {
+         "name": "复合词",
+         "example": "headquarters"
+        },
+        {
+         "name": "缩略与截短",
+         "example": "ASAP，ad"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "意义",
+     "children": [
+      {
+       "name": "词义",
+       "children": [
+        {
+         "name": "生词",
+         "example": "reluctant 是“不情愿的”"
+        },
+        {
+         "name": "不知道英文叫法（含想不起）",
+         "example": "“冰箱”是 fridge"
+        }
+       ]
+      },
+      {
+       "name": "义项与引申",
+       "children": [
+        {
+         "name": "多义词取哪个义项",
+         "example": "run a company 的 run 是“经营”"
+        },
+        {
+         "name": "比喻与引申",
+         "example": "a cold reception"
+        },
+        {
+         "name": "领域专用义",
+         "example": "程序里的 bug，网页的 cookie"
+        }
+       ]
+      },
+      {
+       "name": "中英不对应",
+       "children": [
+        {
+         "name": "中文一个词，英文分几个",
+         "example": "“借”分 borrow / lend"
+        },
+        {
+         "name": "英文一个词，中文分几个",
+         "example": "uncle：叔叔、舅舅、姑父"
+        },
+        {
+         "name": "文化特有概念",
+         "example": "“上火”“粽子”"
+        },
+        {
+         "name": "一个词要用短语解释",
+         "example": "“孝顺”：be devoted to one's parents"
+        }
+       ]
+      },
+      {
+       "name": "色彩",
+       "children": [
+        {
+         "name": "褒贬与态度",
+         "example": "slim 褒，skinny 偏贬"
+        },
+        {
+         "name": "委婉说法",
+         "example": "pass away 比 die 委婉"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "关系",
+     "children": [
+      {
+       "name": "近义辨析",
+       "children": [
+        {
+         "name": "程度强弱",
+         "example": "like / love / adore"
+        },
+        {
+         "name": "侧重点不同",
+         "example": "see / watch"
+        },
+        {
+         "name": "正式程度不同",
+         "example": "buy / purchase"
+        },
+        {
+         "name": "搭配不同",
+         "example": "do homework，make a mistake"
+        }
+       ]
+      },
+      {
+       "name": "形近或音近",
+       "children": [
+        {
+         "name": "形近",
+         "example": "affect / effect，quiet / quite"
+        },
+        {
+         "name": "同音或音近",
+         "example": "desert / dessert"
+        }
+       ]
+      },
+      {
+       "name": "其他",
+       "children": [
+        {
+         "name": "反义",
+         "example": "unhappy、impossible、illegal"
+        },
+        {
+         "name": "上下位",
+         "example": "vehicle 包括 car、bus"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "用法",
+     "children": [
+      {
+       "name": "语法属性",
+       "children": [
+        {
+         "name": "词性",
+         "example": "不说 an alive fish"
+        },
+        {
+         "name": "可数性",
+         "example": "advice 不可数"
+        },
+        {
+         "name": "及物性",
+         "example": "不说 discuss about"
+        },
+        {
+         "name": "后接结构",
+         "example": "suggest doing"
+        }
+       ]
+      },
+      {
+       "name": "搭配",
+       "children": [
+        {
+         "name": "动词 + 名词",
+         "example": "make a decision"
+        },
+        {
+         "name": "形容词 + 名词",
+         "example": "heavy rain"
+        },
+        {
+         "name": "副词 + 形容词或动词",
+         "example": "highly recommend"
+        },
+        {
+         "name": "词 + 介词",
+         "example": "depend on，interested in"
+        }
+       ]
+      },
+      {
+       "name": "使用限制",
+       "children": [
+        {
+         "name": "正式或口语",
+         "example": "commence 正式，日常说 start"
+        },
+        {
+         "name": "英美差异",
+         "example": "flat / apartment"
+        },
+        {
+         "name": "常用度与时代",
+         "example": "whom 口语少用"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "英→中",
+    "中→英"
+   ]
+  },
+  {
+   "name": "表达",
+   "children": [
+    {
+     "name": "固定词组",
+     "children": [
+      {
+       "name": "多词词",
+       "children": [
+        {
+         "name": "介词、连词性词组",
+         "example": "in spite of，as long as"
+        }
+       ]
+      },
+      {
+       "name": "短语动词",
+       "children": [
+        {
+         "name": "字面义",
+         "example": "pick up the box"
+        },
+        {
+         "name": "引申义",
+         "example": "put up with，look into"
+        }
+       ]
+      },
+      {
+       "name": "习语",
+       "children": [
+        {
+         "name": "比喻习语",
+         "example": "break the ice"
+        },
+        {
+         "name": "成对词组",
+         "example": "pros and cons"
+        },
+        {
+         "name": "谚语与格言",
+         "example": "Better late than never."
+        },
+        {
+         "name": "俚语与网络流行语",
+         "example": "low-key，no cap"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "交际套语",
+     "children": [
+      {
+       "name": "社交",
+       "example": "No worries.  Take care."
+      },
+      {
+       "name": "请求与提议",
+       "example": "Would you mind...?"
+      },
+      {
+       "name": "同意与反对",
+       "example": "Fair enough."
+      },
+      {
+       "name": "情绪与评价",
+       "example": "What a shame."
+      },
+      {
+       "name": "信息往来",
+       "example": "What do you mean by...?"
+      },
+      {
+       "name": "数字、日期、金额的说法",
+       "example": "3.5% 读作 three point five percent"
+      }
+     ]
+    },
+    {
+     "name": "句型框架",
+     "children": [
+      {
+       "name": "观点与态度",
+       "example": "I'd say..."
+      },
+      {
+       "name": "比较与程度",
+       "example": "The more..., the more..."
+      },
+      {
+       "name": "原因与结果",
+       "example": "That's why..."
+      },
+      {
+       "name": "强调与焦点",
+       "example": "The thing is..."
+      }
+     ]
+    },
+    {
+     "name": "整句",
+     "children": [
+      {
+       "name": "说出来",
+       "children": [
+        {
+         "name": "叙述一件事",
+         "example": "“我差点迟到”：I was almost late."
+        },
+        {
+         "name": "描述状态或感受",
+         "example": "I'm too tired to move."
+        },
+        {
+         "name": "中文惯用说法",
+         "example": "“辛苦了”“加油”"
+        }
+       ]
+      },
+      {
+       "name": "看懂听懂",
+       "children": [
+        {
+         "name": "整句意思",
+         "example": "I couldn't care less."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "英→中",
+    "中→英",
+    "不地道"
+   ]
+  },
+  {
+   "name": "语法",
+   "children": [
+    {
+     "name": "名词",
+     "children": [
+      {
+       "name": "数",
+       "children": [
+        {
+         "name": "规则复数",
+         "example": "cities，boxes，knives"
+        },
+        {
+         "name": "不规则复数",
+         "example": "children，mice，feet"
+        },
+        {
+         "name": "单复同形与只用复数",
+         "example": "sheep；trousers，glasses"
+        }
+       ]
+      },
+      {
+       "name": "可数与不可数",
+       "children": [
+        {
+         "name": "不可数名词不加 -s",
+         "example": "不说 advices，informations"
+        },
+        {
+         "name": "量词表达",
+         "example": "a piece of advice，a cup of tea"
+        },
+        {
+         "name": "可数不可数两用",
+         "example": "coffee / a coffee，experience / an experience"
+        }
+       ]
+      },
+      {
+       "name": "所有格",
+       "children": [
+        {
+         "name": "'s 与 s'",
+         "example": "the boys' room"
+        },
+        {
+         "name": "'s 还是 of",
+         "example": "the end of the film，不说 the film's end"
+        },
+        {
+         "name": "双重所有格",
+         "example": "a friend of mine"
+        }
+       ]
+      },
+      {
+       "name": "其他",
+       "children": [
+        {
+         "name": "名词作定语",
+         "example": "a shoe shop，不说 shoes shop"
+        },
+        {
+         "name": "集体名词的单复数",
+         "example": "The team is / are..."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "限定词",
+     "children": [
+      {
+       "name": "冠词",
+       "children": [
+        {
+         "name": "a 还是 an",
+         "example": "an hour，a university"
+        },
+        {
+         "name": "泛指与特指",
+         "example": "I saw a dog. The dog was..."
+        },
+        {
+         "name": "类指",
+         "example": "Tigers are... / The tiger is..."
+        },
+        {
+         "name": "零冠词",
+         "example": "go to bed，by bus，have lunch"
+        },
+        {
+         "name": "固定用 the",
+         "example": "play the piano，the best，the first"
+        },
+        {
+         "name": "专有名词前的冠词",
+         "example": "the Thames，Mount Everest"
+        }
+       ]
+      },
+      {
+       "name": "数量词",
+       "children": [
+        {
+         "name": "some 与 any",
+         "example": "Would you like some tea?"
+        },
+        {
+         "name": "many / much / a lot of",
+         "example": "不说 much people"
+        },
+        {
+         "name": "few / a few / little / a little",
+         "example": "I have a few friends. / few friends"
+        },
+        {
+         "name": "each / every / all / both",
+         "example": "each of them，every student"
+        },
+        {
+         "name": "no / none / enough",
+         "example": "none of us，enough time"
+        }
+       ]
+      },
+      {
+       "name": "指示词",
+       "children": [
+        {
+         "name": "this / that / these / those",
+         "example": "these books，不说 this books"
+        }
+       ]
+      },
+      {
+       "name": "数词",
+       "children": [
+        {
+         "name": "hundred / thousand 的单复数",
+         "example": "two hundred，hundreds of"
+        },
+        {
+         "name": "分数、小数与百分数",
+         "example": "two thirds，一半是 half"
+        },
+        {
+         "name": "序数与编号",
+         "example": "the third time，Room 101，in the 1990s"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "代词",
+     "children": [
+      {
+       "name": "人称与物主",
+       "children": [
+        {
+         "name": "主格与宾格",
+         "example": "不说 Me and him went..."
+        },
+        {
+         "name": "he / she / it 混用",
+         "example": "说到女性时用了 he"
+        },
+        {
+         "name": "物主代词",
+         "example": "mine / my，its / it's"
+        }
+       ]
+      },
+      {
+       "name": "反身与相互",
+       "children": [
+        {
+         "name": "该用反身代词",
+         "example": "enjoy yourself，by myself"
+        },
+        {
+         "name": "不该用反身代词",
+         "example": "不说 I feel myself tired"
+        },
+        {
+         "name": "each other 与 themselves",
+         "example": "They helped each other."
+        }
+       ]
+      },
+      {
+       "name": "不定代词",
+       "children": [
+        {
+         "name": "something / anything",
+         "example": "Is there anything wrong?"
+        },
+        {
+         "name": "other / another / the other / others",
+         "example": "the other one，another cup"
+        },
+        {
+         "name": "either / neither / both",
+         "example": "Neither of them is..."
+        },
+        {
+         "name": "one / ones 替代",
+         "example": "a red one，the big ones"
+        },
+        {
+         "name": "everyone 等作单数",
+         "example": "Everyone has..."
+        }
+       ]
+      },
+      {
+       "name": "it",
+       "children": [
+        {
+         "name": "形式主语",
+         "example": "It's important to rest."
+        },
+        {
+         "name": "形式宾语",
+         "example": "I find it hard to sleep."
+        },
+        {
+         "name": "天气、时间、距离",
+         "example": "It's raining.  It's 5 km."
+        },
+        {
+         "name": "it 还是 there",
+         "example": "There's a problem，不说 It has a problem"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "形容词",
+     "children": [
+      {
+       "name": "位置与形式",
+       "children": [
+        {
+         "name": "只作表语的形容词",
+         "example": "asleep，alive：不说 an asleep baby"
+        },
+        {
+         "name": "后置",
+         "example": "something interesting"
+        },
+        {
+         "name": "多个形容词的顺序",
+         "example": "a big old red car"
+        },
+        {
+         "name": "-ed 与 -ing",
+         "example": "I'm bored / It's boring"
+        }
+       ]
+      },
+      {
+       "name": "比较",
+       "children": [
+        {
+         "name": "比较级、最高级的构成",
+         "example": "不说 more easier，badder"
+        },
+        {
+         "name": "比较句型",
+         "example": "than，as ... as，not as ... as"
+        },
+        {
+         "name": "修饰比较级",
+         "example": "much better，a bit cheaper"
+        },
+        {
+         "name": "倍数",
+         "example": "twice as big as"
+        },
+        {
+         "name": "the + 比较级，the + 比较级",
+         "example": "The sooner, the better."
+        },
+        {
+         "name": "最高级的范围",
+         "example": "one of the best players；in / of"
+        }
+       ]
+      },
+      {
+       "name": "后接结构",
+       "children": [
+        {
+         "name": "形容词 + to do / that",
+         "example": "This book is easy to read，不说 read it"
+        },
+        {
+         "name": "the + 形容词",
+         "example": "the rich，the young"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "副词",
+     "children": [
+      {
+       "name": "形式",
+       "children": [
+        {
+         "name": "-ly 与同形副词",
+         "example": "hard / hardly，late / lately"
+        },
+        {
+         "name": "形容词副词混用",
+         "example": "He runs quickly；good / well；feel bad"
+        }
+       ]
+      },
+      {
+       "name": "位置",
+       "children": [
+        {
+         "name": "频度副词的位置",
+         "example": "I always get up...，不说 I get up always"
+        },
+        {
+         "name": "方式、地点、时间的顺序",
+         "example": "He sang well at the party last night."
+        },
+        {
+         "name": "enough 的位置",
+         "example": "big enough，enough money"
+        }
+       ]
+      },
+      {
+       "name": "程度与时间",
+       "children": [
+        {
+         "name": "very / too / so / such",
+         "example": "such a nice day；too tired to..."
+        },
+        {
+         "name": "already / yet / still / just",
+         "example": "I haven't finished yet."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "动词与句型",
+     "children": [
+      {
+       "name": "动词形式",
+       "children": [
+        {
+         "name": "第三人称单数",
+         "example": "不说 He go"
+        },
+        {
+         "name": "不规则过去式与过去分词",
+         "example": "不说 buyed，I have went"
+        },
+        {
+         "name": "be 与实义动词混用",
+         "example": "不说 I am agree，I am like it"
+        }
+       ]
+      },
+      {
+       "name": "基本句型",
+       "children": [
+        {
+         "name": "系动词 + 形容词",
+         "example": "look happy，sounds good，不说 looks happily"
+        },
+        {
+         "name": "双宾语",
+         "example": "give him a book / give a book to him；不说 explain me"
+        },
+        {
+         "name": "宾语 + 补语",
+         "example": "make him happy，call him Tom"
+        },
+        {
+         "name": "there be",
+         "example": "There are many people，不说 It has many people"
+        }
+       ]
+      },
+      {
+       "name": "特殊句型",
+       "children": [
+        {
+         "name": "使役动词",
+         "example": "make / let sb do，get sb to do"
+        },
+        {
+         "name": "have / get something done",
+         "example": "I had my hair cut."
+        },
+        {
+         "name": "感官动词",
+         "example": "see him run / running"
+        },
+        {
+         "name": "后接 to do、doing 还是 that 的规律",
+         "example": "动词后面接什么，先看这个动词属于哪一类"
+        },
+        {
+         "name": "短语动词的宾语位置",
+         "example": "turn it off，不说 turn off it"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "时态",
+     "children": [
+      {
+       "name": "现在",
+       "children": [
+        {
+         "name": "一般现在的用法",
+         "example": "习惯、事实、时刻表"
+        },
+        {
+         "name": "现在进行的用法",
+         "example": "正在、临时、变化中：It's getting cold."
+        },
+        {
+         "name": "一般现在 vs 现在进行",
+         "example": "I live here / I'm living here"
+        },
+        {
+         "name": "状态动词不用进行时",
+         "example": "不说 I'm knowing"
+        }
+       ]
+      },
+      {
+       "name": "过去",
+       "children": [
+        {
+         "name": "该变过去时没变",
+         "example": "不说 Yesterday I go"
+        },
+        {
+         "name": "过去进行作背景",
+         "example": "I was cooking when he called."
+        },
+        {
+         "name": "过去完成：讲先后",
+         "example": "When I arrived, he had left."
+        },
+        {
+         "name": "过去完成进行",
+         "example": "I had been waiting for an hour."
+        },
+        {
+         "name": "used to 与 would",
+         "example": "I used to live there."
+        }
+       ]
+      },
+      {
+       "name": "完成",
+       "children": [
+        {
+         "name": "现在完成的用法",
+         "example": "经历、持续、结果"
+        },
+        {
+         "name": "现在完成 vs 一般过去",
+         "example": "I've seen it / I saw it yesterday"
+        },
+        {
+         "name": "for 与 since",
+         "example": "for two years，since 2020"
+        },
+        {
+         "name": "现在完成进行",
+         "example": "I've been reading."
+        }
+       ]
+      },
+      {
+       "name": "将来",
+       "children": [
+        {
+         "name": "will 与 be going to",
+         "example": "I'll help. / It's going to rain."
+        },
+        {
+         "name": "现在进行、一般现在表将来",
+         "example": "I'm meeting him tomorrow.  The train leaves at 5."
+        },
+        {
+         "name": "将来进行与将来完成",
+         "example": "I'll be working.  I'll have finished."
+        },
+        {
+         "name": "be about to / be to",
+         "example": "The film is about to start."
+        },
+        {
+         "name": "过去将来",
+         "example": "I thought it would rain.  I was going to..."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "被动语态",
+     "children": [
+      {
+       "name": "被动的构成",
+       "example": "has been sold，is being built，can be done"
+      },
+      {
+       "name": "该用被动没用",
+       "example": "This problem must be solved，不说 must solve"
+      },
+      {
+       "name": "不及物动词不能被动",
+       "example": "不说 It was happened"
+      },
+      {
+       "name": "get 被动",
+       "example": "He got fired."
+      },
+      {
+       "name": "主动形式表被动",
+       "example": "The book sells well.  It needs fixing."
+      },
+      {
+       "name": "It is said that... / He is said to...",
+       "example": "He is said to be rich."
+      }
+     ]
+    },
+    {
+     "name": "情态动词",
+     "children": [
+      {
+       "name": "按意思",
+       "children": [
+        {
+         "name": "能力",
+         "example": "can / could / be able to；过去一次做成用 was able to"
+        },
+        {
+         "name": "许可",
+         "example": "can / could / may，be allowed to"
+        },
+        {
+         "name": "义务与必要",
+         "example": "must / have to / need"
+        },
+        {
+         "name": "mustn't 与 don't have to",
+         "example": "你不准 / 你不必"
+        },
+        {
+         "name": "建议",
+         "example": "should / ought to / had better"
+        },
+        {
+         "name": "推测：把握大小",
+         "example": "must / may / might / can't"
+        },
+        {
+         "name": "意愿与提议",
+         "example": "Shall I...?  Shall we...?  I'll..."
+        },
+        {
+         "name": "请求的说法",
+         "example": "Could you...?  Would you mind...?  May I...?"
+        }
+       ]
+      },
+      {
+       "name": "情态 + have done",
+       "children": [
+        {
+         "name": "对过去的推测",
+         "example": "must have left，can't have known"
+        },
+        {
+         "name": "后悔与责备",
+         "example": "should have told me，could have won"
+        },
+        {
+         "name": "needn't have 与 didn't need to",
+         "example": "做了但没必要 / 没做因为没必要"
+        }
+       ]
+      },
+      {
+       "name": "形式规则",
+       "children": [
+        {
+         "name": "情态后接原形",
+         "example": "不说 can to go，can goes"
+        },
+        {
+         "name": "情态不能叠用",
+         "example": "不说 will can，说 will be able to"
+        },
+        {
+         "name": "半情态",
+         "example": "be supposed to，would rather，may as well"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "助动词",
+     "children": [
+      {
+       "name": "do 构成疑问和否定",
+       "example": "不说 Did he went?  He don't..."
+      },
+      {
+       "name": "强调的 do",
+       "example": "I do like it."
+      },
+      {
+       "name": "简短回答",
+       "example": "Yes, I do.  No, I haven't."
+      },
+      {
+       "name": "反意疑问句",
+       "example": "isn't it?；Let's..., shall we?"
+      },
+      {
+       "name": "So do I / Neither do I",
+       "example": "Me too 的正式说法"
+      },
+      {
+       "name": "助动词代替谓语",
+       "example": "He runs faster than I do."
+      }
+     ]
+    },
+    {
+     "name": "非谓语动词",
+     "children": [
+      {
+       "name": "不定式",
+       "children": [
+        {
+         "name": "表目的",
+         "example": "I came to help.  in order to"
+        },
+        {
+         "name": "作定语",
+         "example": "something to eat，the first to arrive"
+        },
+        {
+         "name": "疑问词 + to do",
+         "example": "I don't know what to say."
+        },
+        {
+         "name": "不带 to 的不定式",
+         "example": "let him go，had better go，Why not try?"
+        },
+        {
+         "name": "不定式的否定",
+         "example": "Try not to worry."
+        },
+        {
+         "name": "for sb to do",
+         "example": "It's hard for me to say."
+        }
+       ]
+      },
+      {
+       "name": "动名词",
+       "children": [
+        {
+         "name": "动名词作主语",
+         "example": "Swimming is good for you."
+        },
+        {
+         "name": "介词后用 doing",
+         "example": "look forward to seeing you，before leaving"
+        },
+        {
+         "name": "动名词的逻辑主语",
+         "example": "Do you mind my opening the window?"
+        }
+       ]
+      },
+      {
+       "name": "to do 与 doing",
+       "children": [
+        {
+         "name": "意思不同的一组动词",
+         "example": "stop / remember / forget / try + to do 或 doing"
+        }
+       ]
+      },
+      {
+       "name": "分词",
+       "children": [
+        {
+         "name": "现在分词与过去分词作定语",
+         "example": "a broken window，the man standing there"
+        },
+        {
+         "name": "分词作状语",
+         "example": "Feeling tired, I went to bed."
+        },
+        {
+         "name": "垂悬分词",
+         "example": "不说 Walking in the park, the flowers were..."
+        },
+        {
+         "name": "with + 宾语 + 分词",
+         "example": "with his eyes closed"
+        },
+        {
+         "name": "独立主格",
+         "example": "Weather permitting, ..."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "虚拟语气",
+     "children": [
+      {
+       "name": "真实条件句",
+       "example": "If it rains, I'll stay home."
+      },
+      {
+       "name": "与现在相反",
+       "example": "If I were you..."
+      },
+      {
+       "name": "与过去相反",
+       "example": "If I had known..."
+      },
+      {
+       "name": "混合条件句",
+       "example": "If I had studied, I'd be a doctor now."
+      },
+      {
+       "name": "wish / if only",
+       "example": "I wish I knew."
+      },
+      {
+       "name": "It's time / would rather sb did",
+       "example": "It's time we left."
+      },
+      {
+       "name": "建议、要求类动词后",
+       "example": "suggest that he go"
+      },
+      {
+       "name": "as if / as though",
+       "example": "He talks as if he knew everything."
+      },
+      {
+       "name": "含蓄条件",
+       "example": "Without your help, I would have failed."
+      }
+     ]
+    },
+    {
+     "name": "疑问与否定",
+     "children": [
+      {
+       "name": "疑问",
+       "children": [
+        {
+         "name": "一般疑问句",
+         "example": "Are you...?  Do you...?"
+        },
+        {
+         "name": "特殊疑问句",
+         "example": "how long / how often / which"
+        },
+        {
+         "name": "主语疑问句",
+         "example": "Who called?，不说 Who did call?"
+        },
+        {
+         "name": "间接疑问语序",
+         "example": "I don't know where it is，不说 where is it"
+        },
+        {
+         "name": "介词放在句末",
+         "example": "Who are you talking to?"
+        },
+        {
+         "name": "否定疑问句",
+         "example": "Don't you like it?"
+        }
+       ]
+      },
+      {
+       "name": "否定",
+       "children": [
+        {
+         "name": "否定转移",
+         "example": "I don't think he's right，少说 I think he isn't"
+        },
+        {
+         "name": "部分否定与全部否定",
+         "example": "Not all of them...  None of them..."
+        },
+        {
+         "name": "双重否定",
+         "example": "不说 I don't know nothing"
+        },
+        {
+         "name": "否定疑问的回答",
+         "example": "Don't you like it? — No, I don't.（我不喜欢）"
+        }
+       ]
+      },
+      {
+       "name": "祈使与感叹",
+       "children": [
+        {
+         "name": "祈使句",
+         "example": "Don't be late.  Let's go."
+        },
+        {
+         "name": "感叹句",
+         "example": "What a nice day!  How nice!"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "句子结构与一致",
+     "children": [
+      {
+       "name": "主谓一致",
+       "children": [
+        {
+         "name": "主语带修饰语",
+         "example": "The quality of the products is..."
+        },
+        {
+         "name": "就近原则",
+         "example": "Either you or he is..."
+        },
+        {
+         "name": "数量作主语",
+         "example": "Ten dollars is enough."
+        },
+        {
+         "name": "there be 的一致",
+         "example": "There are two..."
+        }
+       ]
+      },
+      {
+       "name": "句子完整",
+       "children": [
+        {
+         "name": "缺主语",
+         "example": "不说 Is very good.（中文可以省主语）"
+        },
+        {
+         "name": "逗号连句",
+         "example": "不说 I was tired, I went home."
+        },
+        {
+         "name": "并列成分平行",
+         "example": "I like swimming and running，不说 and to run"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "从句",
+     "children": [
+      {
+       "name": "名词性从句",
+       "children": [
+        {
+         "name": "that 从句",
+         "example": "I think that...  The fact is that..."
+        },
+        {
+         "name": "whether 与 if",
+         "example": "I wonder whether..."
+        },
+        {
+         "name": "wh- 从句",
+         "example": "What he said is true."
+        },
+        {
+         "name": "同位语从句与定语从句",
+         "example": "the news that he won / the news that he told me"
+        },
+        {
+         "name": "-ever 词与 no matter",
+         "example": "Whatever you do, ...  no matter how hard"
+        }
+       ]
+      },
+      {
+       "name": "定语从句",
+       "children": [
+        {
+         "name": "关系代词的选择",
+         "example": "who / which / that / whose"
+        },
+        {
+         "name": "关系副词",
+         "example": "the place where，the day when，the reason why"
+        },
+        {
+         "name": "介词 + 关系代词",
+         "example": "the house in which he lived"
+        },
+        {
+         "name": "限制与非限制",
+         "example": "My brother, who lives in Paris, ..."
+        },
+        {
+         "name": "关系词的省略",
+         "example": "the book (that) I bought"
+        },
+        {
+         "name": "从句里多出代词",
+         "example": "不说 the book that I bought it"
+        },
+        {
+         "name": "which 指代整句",
+         "example": "He passed, which surprised us."
+        },
+        {
+         "name": "as 引导的定语从句",
+         "example": "As we know, ...  the same ... as"
+        }
+       ]
+      },
+      {
+       "name": "状语从句",
+       "children": [
+        {
+         "name": "时间",
+         "example": "when / while / as / until / as soon as"
+        },
+        {
+         "name": "原因",
+         "example": "because / since / as"
+        },
+        {
+         "name": "目的与结果",
+         "example": "so that；so ... that，such ... that"
+        },
+        {
+         "name": "条件",
+         "example": "if / unless / as long as"
+        },
+        {
+         "name": "让步",
+         "example": "although / even though / even if"
+        },
+        {
+         "name": "一……就……",
+         "example": "as soon as，hardly ... when，no sooner ... than"
+        },
+        {
+         "name": "从句里的时态",
+         "example": "If it rains tomorrow，不说 will rain"
+        },
+        {
+         "name": "成对连词误用",
+         "example": "不说 Although..., but...  Because..., so..."
+        },
+        {
+         "name": "从句的省略",
+         "example": "When in doubt, ask.  If possible, ..."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "间接引语",
+     "children": [
+      {
+       "name": "时态后移",
+       "example": "He said he was tired."
+      },
+      {
+       "name": "人称、时间、地点的变化",
+       "example": "now → then，here → there"
+      },
+      {
+       "name": "间接疑问与命令",
+       "example": "He asked where I lived.  She told me to wait."
+      },
+      {
+       "name": "不必后移的情况",
+       "example": "He said the earth is round."
+      },
+      {
+       "name": "转述动词的句型",
+       "example": "suggest doing，advise sb to do"
+      }
+     ]
+    },
+    {
+     "name": "介词",
+     "children": [
+      {
+       "name": "时间",
+       "children": [
+        {
+         "name": "in / on / at",
+         "example": "on Monday，at night，in May"
+        },
+        {
+         "name": "for / since / during",
+         "example": "during the meeting"
+        },
+        {
+         "name": "by 与 until",
+         "example": "by Friday / until Friday"
+        },
+        {
+         "name": "in 与 after",
+         "example": "I'll be back in two days."
+        }
+       ]
+      },
+      {
+       "name": "地点与方向",
+       "children": [
+        {
+         "name": "in / on / at",
+         "example": "at the station，in the room，on the wall"
+        },
+        {
+         "name": "into / onto / to / towards",
+         "example": "walk into the room"
+        },
+        {
+         "name": "above / over，below / under",
+         "example": "over the bridge"
+        },
+        {
+         "name": "between 与 among",
+         "example": "between the two，among friends"
+        }
+       ]
+      },
+      {
+       "name": "其他",
+       "children": [
+        {
+         "name": "by / with（方式、工具）",
+         "example": "by bus，with a knife"
+        },
+        {
+         "name": "like 与 as",
+         "example": "as a teacher / like a teacher"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "特殊句式",
+     "children": [
+      {
+       "name": "倒装",
+       "children": [
+        {
+         "name": "否定词开头的倒装",
+         "example": "Never have I seen...  Hardly had I..."
+        },
+        {
+         "name": "only 开头的倒装",
+         "example": "Only then did I realise..."
+        },
+        {
+         "name": "so / such 开头的倒装",
+         "example": "So tired was he that..."
+        },
+        {
+         "name": "完全倒装",
+         "example": "Here comes the bus.  On the hill stands a tower."
+        },
+        {
+         "name": "as / though 让步倒装",
+         "example": "Young as he is, ..."
+        },
+        {
+         "name": "省略 if 的倒装",
+         "example": "Had I known, ..."
+        }
+       ]
+      },
+      {
+       "name": "强调",
+       "children": [
+        {
+         "name": "强调句",
+         "example": "It was John who called."
+        },
+        {
+         "name": "what 分裂句",
+         "example": "What I need is a rest."
+        }
+       ]
+      },
+      {
+       "name": "省略与插入",
+       "children": [
+        {
+         "name": "省略到 to",
+         "example": "I'd love to."
+        },
+        {
+         "name": "插入语",
+         "example": "He is, I think, right."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "英→中",
+    "中→英"
+   ]
+  },
+  {
+   "name": "语音",
+   "children": [
+    {
+     "name": "连读音变",
+     "note": "说听共用",
+     "children": [
+      {
+       "name": "连读",
+       "example": "turn_it_off",
+       "tag": "说/听"
+      },
+      {
+       "name": "弱读",
+       "example": "to /tə/，can /kən/",
+       "tag": "说/听"
+      },
+      {
+       "name": "缩略形式",
+       "example": "gonna，wanna",
+       "tag": "说/听"
+      },
+      {
+       "name": "省音",
+       "example": "nex(t) day，tell (h)im",
+       "tag": "说/听"
+      },
+      {
+       "name": "同化",
+       "example": "did you → /dɪdʒu/",
+       "tag": "说/听"
+      },
+      {
+       "name": "失爆",
+       "example": "goo(d) boy",
+       "tag": "说/听"
+      },
+      {
+       "name": "t 的变化（美音）",
+       "example": "water → /ˈwɔːɾər/",
+       "tag": "说/听"
+      }
+     ]
+    },
+    {
+     "name": "音段",
+     "note": "说",
+     "children": [
+      {
+       "name": "元音",
+       "children": [
+        {
+         "name": "长短元音",
+         "example": "ship / sheep"
+        },
+        {
+         "name": "相近元音",
+         "example": "bed / bad"
+        },
+        {
+         "name": "弱元音 /ə/",
+         "example": "banana 每个音节一样重"
+        }
+       ]
+      },
+      {
+       "name": "辅音",
+       "children": [
+        {
+         "name": "中文没有的音",
+         "example": "think 读成 sink"
+        },
+        {
+         "name": "容易混的音",
+         "example": "light / night，rice / lice"
+        },
+        {
+         "name": "词尾辅音与辅音丛",
+         "example": "good 读成 good-e"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "单词读音",
+     "note": "说",
+     "children": [
+      {
+       "name": "不知道或记错读音",
+       "example": "recipe，Wednesday"
+      },
+      {
+       "name": "重音位置",
+       "example": "REcord / reCORD"
+      }
+     ]
+    },
+    {
+     "name": "韵律",
+     "note": "说",
+     "children": [
+      {
+       "name": "句子节奏",
+       "example": "每个词都重读，像蹦字"
+      },
+      {
+       "name": "焦点重音",
+       "example": "I didn't say HE took it."
+      },
+      {
+       "name": "升调降调",
+       "example": "apples↗, pears↗ and grapes↘"
+      },
+      {
+       "name": "意群与停顿",
+       "example": "The teacher said / the student was late."
+      }
+     ]
+    },
+    {
+     "name": "听辨",
+     "note": "听",
+     "children": [
+      {
+       "name": "认词",
+       "children": [
+        {
+         "name": "认识的词听不出",
+         "example": "vegetable /ˈvedʒtəbl/"
+        },
+        {
+         "name": "切不开词的边界",
+         "example": "a nice man / an iceman"
+        },
+        {
+         "name": "快速口语里的极度弱化",
+         "example": "actually 听起来像 “ashi”"
+        }
+       ]
+      },
+      {
+       "name": "说话条件",
+       "children": [
+        {
+         "name": "语速快",
+         "example": "慢速懂，正常语速跟不上"
+        },
+        {
+         "name": "口音",
+         "example": "can't：英音 /kɑːnt/，美音 /kænt/"
+        },
+        {
+         "name": "噪音与多人说话",
+         "example": "影视里的背景音乐"
+        }
+       ]
+      },
+      {
+       "name": "跟上意思",
+       "children": [
+        {
+         "name": "边想边漏",
+         "example": "想上一句时漏了下一句"
+        },
+        {
+         "name": "听完就忘",
+         "example": "每句都懂，一段说不出"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "听",
+    "说"
+   ]
+  },
+  {
+   "name": "语篇",
+   "children": [
+    {
+     "name": "连接",
+     "children": [
+      {
+       "name": "递进与补充",
+       "example": "On top of that..."
+      },
+      {
+       "name": "转折与让步",
+       "example": "Having said that..."
+      },
+      {
+       "name": "因果",
+       "example": "That's why..."
+      },
+      {
+       "name": "时间与顺序",
+       "example": "In the end..."
+      }
+     ]
+    },
+    {
+     "name": "指代与省略",
+     "children": [
+      {
+       "name": "指代",
+       "example": "He quit. That surprised everyone."
+      },
+      {
+       "name": "替代",
+       "example": "I think so.  a cheaper one"
+      },
+      {
+       "name": "省略",
+       "example": "Yes, I have."
+      },
+      {
+       "name": "换词避免重复",
+       "example": "the iPhone → the phone → it"
+      }
+     ]
+    },
+    {
+     "name": "组织一段话",
+     "children": [
+      {
+       "name": "讲一件事",
+       "example": "背景 → 经过 → 结果：So last week I..."
+      },
+      {
+       "name": "讲观点",
+       "example": "观点 → 理由 → 例子"
+      },
+      {
+       "name": "举例与换个说法",
+       "example": "I mean...  In other words..."
+      },
+      {
+       "name": "转话题与回到话题",
+       "example": "By the way...  Anyway, back to..."
+      }
+     ]
+    },
+    {
+     "name": "对话里的接续",
+     "children": [
+      {
+       "name": "自己说的时候",
+       "children": [
+        {
+         "name": "开口与停顿",
+         "example": "Well...  Let me think."
+        },
+        {
+         "name": "自我修正",
+         "example": "Sorry, what I meant was..."
+        }
+       ]
+      },
+      {
+       "name": "和对方之间",
+       "children": [
+        {
+         "name": "回应与附和",
+         "example": "Really?  No way."
+        },
+        {
+         "name": "插话与让话",
+         "example": "Sorry, go ahead."
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "英→中",
+    "中→英",
+    "不地道"
+   ]
+  },
+  {
+   "name": "语用",
+   "children": [
+    {
+     "name": "言外之意",
+     "children": [
+      {
+       "name": "间接请求",
+       "example": "“It's a bit cold in here.” 是想让你关窗"
+      },
+      {
+       "name": "委婉拒绝",
+       "example": "“I'll think about it.” 往往是不行"
+      },
+      {
+       "name": "反话与讽刺",
+       "example": "Oh great, another meeting."
+      },
+      {
+       "name": "玩笑与调侃",
+       "example": "朋友间互损，不是真的批评"
+      }
+     ]
+    },
+    {
+     "name": "礼貌分寸",
+     "children": [
+      {
+       "name": "请求太直接",
+       "example": "I want a coffee. → Could I get a coffee?"
+      },
+      {
+       "name": "拒绝与反对太硬",
+       "example": "No. → I'd love to, but..."
+      },
+      {
+       "name": "缓和语",
+       "example": "I guess，kind of，a bit"
+      },
+      {
+       "name": "道歉与感谢的分寸",
+       "example": "小事连说 sorry；对朋友过度道谢"
+      },
+      {
+       "name": "回应夸奖",
+       "example": "“No, my English is bad.” → Thanks!"
+      }
+     ]
+    },
+    {
+     "name": "场合与身份",
+     "children": [
+      {
+       "name": "正式程度不配场合",
+       "example": "给教授写 Hey, what's up"
+      },
+      {
+       "name": "称呼",
+       "example": "Teacher Wang → Professor Wang"
+      }
+     ]
+    },
+    {
+     "name": "文化习惯",
+     "children": [
+      {
+       "name": "话题与隐私",
+       "example": "How much do you earn?  You've gained weight."
+      },
+      {
+       "name": "寒暄惯例",
+       "example": "How are you? 回一句 Good, you? 就够"
+      },
+      {
+       "name": "文化典故与梗",
+       "example": "a Cinderella story，Catch-22"
+      }
+     ]
+    }
+   ],
+   "directions": [
+    "英→中",
+    "不得体"
+   ]
+  }
+ ]
+}

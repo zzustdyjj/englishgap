@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from . import accounts, config, daily, release_scope, tenant
+from . import accounts, config, daily, gap_episode_import, release_scope, tenant
 from .db import SessionLocal
 from .gap_card_import import GapAgentDay, import_completed, window
 from .models import Message
@@ -62,8 +62,10 @@ def run_day(day):
                                                        Message.created_at >= start, Message.created_at < end).limit(1))
         if eligible is None:
             return
-    program = config.BASE_DIR / 'scripts' / 'night_gap' / 'gap_night_harness.py'
     env = {**os.environ, 'ENGLISHGAP_NIGHT_ACCOUNT_ID': tenant.owner()}
+    if os.getenv('ENGLISHGAP_NIGHT_PIPELINE', 'v3') == 'v3':
+        return _run_episodes(day, env)
+    program = config.BASE_DIR / 'scripts' / 'night_gap' / 'gap_night_harness.py'
     result = subprocess.run([sys.executable, str(program), f'--day={day}'], capture_output=True,
                             encoding='utf-8', timeout=990, env=env)
     if result.returncode:
@@ -84,6 +86,27 @@ def run_day(day):
             receipt.stats = {key: val for key, val in receipt.stats.items() if key != 'imported_while_open'}
         db.commit()
     log.info('Night GAP %s day %s imported: %s', account_name(), day, stats)
+
+
+def _run_episodes(day, env):
+    """v3: one model pass splits the day into episodes and writes cards on the GAP tree."""
+    folder = account_report_root(os.environ['ENGLISHGAP_NIGHT_REPORT_ROOT'], account_name()) / 'episodes'
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f'{day}.json'
+    program = config.BASE_DIR / 'scripts' / 'night_gap' / 'gap_episodes.py'
+    result = subprocess.run([sys.executable, str(program), f'--day={day}', f'--out={out}'], capture_output=True,
+                            encoding='utf-8', timeout=900, env=env)
+    if result.returncode:
+        log.warning('Night GAP v3 %s day %s worker stderr: %s', account_name(), day, result.stderr[-800:])
+        raise RuntimeError(f'night GAP v3 worker exited {result.returncode}')
+    report = json.loads(out.read_text(encoding='utf-8'))
+    if report['day'] != day or report['status'] not in ('complete', 'empty'):
+        raise RuntimeError('night GAP v3 worker returned an incomplete result')
+    with SessionLocal() as db:
+        db.connection().exec_driver_sql('BEGIN IMMEDIATE')
+        stats = gap_episode_import.save_report(db, report)
+        db.commit()
+    log.info('Night GAP v3 %s day %s imported: %s', account_name(), day, stats)
 
 
 def start():

@@ -183,9 +183,13 @@ def _gap_card_out(g: Gap, category: str) -> dict:
         if card.category or not legacy:
             category = card.category
         subtype = card.subtype
+    if card is not None and card.leaf and not content:
+        content = g.answer  # v3 cards are written at night, not cited from the daytime reply
     result = {"title": title, "content": content, "images": images,
               "conversation_id": conversation_id, "message_id": message_id,
               "category": category, "subtype": subtype}
+    if card is not None and card.leaf:
+        result.update(leaf=card.leaf, direction=card.direction, role=card.role, episode=card.episode or {})
     if legacy and not conversation_id:
         material = next((ref for encounter in reversed(g.encounters) if (ref := _material_ref(encounter))), None)
         if material:
