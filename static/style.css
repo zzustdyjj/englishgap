@@ -1188,16 +1188,51 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #gap-map-status:not([hidden]) { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--iris-muted); }
 #page-gaps #gap-list[hidden], #page-gaps #gap-cats[hidden] { display: none; }
 #gm-edge { position:absolute; inset:0 auto 0 0; width:24px; touch-action:none; }
-.gm-tools { position:absolute; right:14px; bottom:calc(12px + var(--sab)); display:grid; gap:7px; }
-.gm-tools button { width:42px; height:42px; border-radius:50%; padding:0; font:20px/1 system-ui; }
-.gm-tools button, .gm-menu, .gm-info { background:var(--iris-card); color:var(--iris-fg); border:1px solid var(--iris-line); }
-.gm-info:not([hidden]) { position:absolute; inset:auto 10px calc(8px + var(--sab)); min-height:62px; border-radius:12px;
-  display:flex; gap:8px; align-items:center; justify-content:space-between; padding:8px 12px; }
-.gm-info strong,.gm-info small { display:block; font-size:13px; }
-.gm-info small { color:var(--iris-muted); }
-.gm-info button,.gm-menu button { background:transparent; color:inherit; border:0; font-size:13px; white-space:nowrap; }
-#gap-map:has(.gm-info:not([hidden])) .gm-tools { bottom:calc(90px + var(--sab)); }
-.gm-menu:not([hidden]) { position:absolute; top:0; right:12px; z-index:2; padding:5px; border-radius:12px; display:grid; }
-.gm-menu button { text-align:left; }
-.gm-menu [aria-checked=true]::before { content:"✓ "; }
+.gm-canvas { display:block; touch-action:none; cursor:grab; }
+.gm-canvas:active { cursor:grabbing; }
+/* 右下一列小圆钮：设置、适配全图、放大、缩小 */
+.gm-tools { position:absolute; right:12px; bottom:calc(14px + var(--sab)); display:grid; gap:6px; transition:bottom .2s; }
+.gm-tools button { width:36px; height:36px; border-radius:50%; padding:0; font:17px/1 system-ui; opacity:.82;
+  -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
+.gm-tools button, .gm-info, .gm-panel, .gm-chip { background:var(--iris-card); color:var(--iris-fg); border:1px solid var(--iris-line); }
+/* 底部信息条：选中节点后出现 */
+.gm-info:not([hidden]) { position:absolute; inset:auto 10px calc(10px + var(--sab)); min-height:58px; border-radius:14px;
+  display:flex; gap:10px; align-items:center; justify-content:space-between; padding:10px 8px 10px 14px;
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 8px 30px rgba(0,0,0,.25); }
+.gm-info > div { min-width:0; }
+.gm-info strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:14px; font-weight:600; line-height:1.4; }
+.gm-info small { display:block; margin-top:2px; font-size:12px; color:var(--iris-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.gm-info button { flex:none; background:transparent; color:var(--iris-fg); border:0; font-size:13px; white-space:nowrap; padding:8px; }
+.gm-info button[hidden] { display:none; }
+#gap-map:has(.gm-info:not([hidden])) .gm-tools { bottom:calc(84px + var(--sab)); }
+/* 设置面板：手机上是底部抽屉，宽屏靠右 */
+.gm-panel:not([hidden]) { position:absolute; z-index:3; inset:auto 0 0; max-height:72%; overflow:auto; overscroll-behavior:contain;
+  border-radius:18px 18px 0 0; border-bottom:0; padding:4px 18px calc(14px + var(--sab));
+  -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); box-shadow:0 -10px 40px rgba(0,0,0,.3); }
+@media (min-width: 720px) { .gm-panel:not([hidden]) { inset:12px 12px auto auto; width:300px; max-height:calc(100% - 24px); border-radius:16px; border-bottom:1px solid var(--iris-line); } }
+.gm-panel header { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; padding:12px 0 6px;
+  background:inherit; }
+.gm-panel header b { font-size:15px; }
+.gm-x { background:transparent; border:0; color:var(--iris-muted); font-size:22px; padding:0 4px; }
+.gm-panel section { padding:8px 0 10px; border-top:1px solid var(--iris-line); }
+.gm-panel h4 { margin:4px 0 6px; font:600 12px/1.4 system-ui; color:var(--iris-muted); letter-spacing:.06em; }
+.gm-row, .gm-slider { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; font-size:14px; }
+.gm-row small, .gm-slider small { display:block; font-size:11.5px; color:var(--iris-muted); }
+.gm-row input[type=checkbox] { appearance:none; flex:none; width:40px; height:24px; border-radius:12px; background:var(--iris-line);
+  position:relative; transition:background .2s; cursor:pointer; margin:0; }
+.gm-row input[type=checkbox]::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%;
+  background:var(--iris-fg); transition:transform .2s; }
+.gm-row input[type=checkbox]:checked { background:var(--iris-c2); }
+.gm-row input[type=checkbox]:checked::after { transform:translateX(16px); background:#fff; }
+.gm-slider input[type=range] { flex:0 0 52%; accent-color:var(--iris-c2); }
+.gm-seg { display:flex; border:1px solid var(--iris-line); border-radius:10px; overflow:hidden; flex:none; }
+.gm-seg button { background:transparent; border:0; color:var(--iris-muted); font-size:13px; padding:6px 10px; }
+.gm-seg button[aria-pressed=true] { background:var(--iris-line); color:var(--iris-fg); }
+.gm-panel footer { display:flex; gap:10px; padding-top:12px; border-top:1px solid var(--iris-line); }
+.gm-panel footer button { flex:1; height:40px; border-radius:12px; border:1px solid var(--iris-line); background:transparent; color:var(--iris-fg); font-size:14px; }
+.gm-panel footer .gm-play { background:var(--iris-fg); color:var(--iris-bg); border-color:transparent; font-weight:600; }
+.gm-panel footer button:disabled { opacity:.4; }
+/* 生长回放时顶部的日期胶囊，点一下停 */
+.gm-chip:not([hidden]) { position:absolute; top:10px; left:50%; transform:translateX(-50%); z-index:2; border-radius:999px;
+  padding:7px 14px; font:600 13px/1 system-ui; font-variant-numeric:tabular-nums; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
 .gl-path-filter { align-self:flex-start; }

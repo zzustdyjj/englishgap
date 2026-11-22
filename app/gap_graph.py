@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import gap_tree, taxonomy
+from . import config, gap_tree, taxonomy
 from .models import Encounter, Gap, GapCard, Unit
 
 COLORS = dict(zip(gap_tree.categories(), ("#f6c77a", "#f0955a", "#e0607a", "#b65cc0", "#6f86e6", "#3fbfb2")))
@@ -75,7 +75,7 @@ def graph_for(db: Session):
             nodes[parent]["count"] += 1
             parent = nodes[parent].get("parent")
         meta = row.episode or {}
-        day = meta.get("day") or (row.created_at - timedelta(hours=4)).date().isoformat()
+        day = meta.get("day") or (row.created_at - timedelta(hours=config.DAY_START_HOUR)).date().isoformat()
         episode = f"{day}#{meta['index']}" if meta.get("day") and meta.get("index") is not None else ""
         title = row.title_override or row.title or row.recall_question or row.display
         key = f"gap:{row.id}"

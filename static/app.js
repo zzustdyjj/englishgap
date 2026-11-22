@@ -1692,7 +1692,7 @@ window.irisBack = () => {
   const b = document.body.classList;
   const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
   if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
-  if (!$("#gm-menu").hidden) {$("#gm-menu").hidden=true;return true;}
+  if (gapMapOpen && gapMap?.closePanel()) return true; // 图谱：先关设置面板、再取消选中
   if (closeLightbox()) return true;
   if (closeSheet()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
@@ -3593,7 +3593,7 @@ function cardDays() {
   return new Map([...days].sort((a, b) => b[0].localeCompare(a[0])));
 }
 
-let gapMapOpen = false, gapMap = null, gapMapRequest = 0, graphData, fullSkeleton = false;
+let gapMapOpen = false, gapMap = null, gapMapRequest = 0, graphData;
 let ignoredBeforeMap = false, gapBranchFilter = null;
 function enterGapView() {
   gapMapOpen = true;
@@ -3612,7 +3612,6 @@ function resetGapView() {
   gapMapOpen = false;
   gapMapRequest++;
   gapMap?.destroy(); gapMap = null; graphData = null;
-  $("#gm-menu").hidden = true;
   $("#page-gaps").classList.remove("show-map");
   $("#gap-map").hidden = true;
   $("#gap-map-status").hidden = true;
@@ -3622,19 +3621,11 @@ function returnToGapList() {
   resetGapView(); setTopbar(); renderGaps(); subSlide($("#gap-list"), -1);
   return true;
 }
+// 图谱右上角：直接去土星近景（图谱自己的设置在右下角 ⚙）
 function graphMenuButton() {
-  return h("button", { type:"button", class:"ghost top-btn", "aria-controls":"gm-menu",
-    onclick: () => { $("#gm-menu").hidden = !$("#gm-menu").hidden; } }, "视图");
+  return h("button", { type:"button", class:"ghost top-btn", title:"土星近景",
+    onclick: () => { openSaturn(); saturnTell(saturnShowMsg()); } }, "土星");
 }
-$("#gm-full").onclick = () => {
-  fullSkeleton = !fullSkeleton;
-  $("#gm-full").setAttribute("aria-checked", String(fullSkeleton));
-  gapMap?.setFull(fullSkeleton); $("#gm-menu").hidden = true;
-};
-$("#gm-near").onclick = () => { $("#gm-menu").hidden = true; openSaturn(); saturnTell(saturnShowMsg()); };
-document.addEventListener("pointerdown", e => {
-  if (!$("#gm-menu").hidden && !e.target.closest("#gm-menu, #top-actions")) $("#gm-menu").hidden = true;
-});
 async function drawGapMap(list) {
   const request = ++gapMapRequest, status = $("#gap-map-status");
   function failed() {
@@ -3647,7 +3638,7 @@ async function drawGapMap(list) {
     if (!gapMap) {
       status.hidden = false; status.textContent = "正在打开图谱…";
       graphData ??= api("/api/gap-graph");
-      const [module, graph] = await Promise.all([import("/static/gap-map.js?v=radial1"), graphData]);
+      const [module, graph] = await Promise.all([import("/static/gap-map.js?v=obs1"), graphData]);
       if (!gapMapOpen || request !== gapMapRequest) return;
       gapMap = module.createGapMap($("#gap-map-canvas"), graph, {
         account: state.status?.username, openCard: n => openUnitSheet(n.unit_id,n.gap_id),
@@ -3660,7 +3651,6 @@ async function drawGapMap(list) {
         },
         loaded: () => {status.hidden=true;}, failed,
       });
-      gapMap.setFull(fullSkeleton);
     }
     gapMap.update(list.map(g=>g.id), gapState.category, gapState.day, $("#gap-search").value.trim());
   } catch { if (request === gapMapRequest) failed(); }
