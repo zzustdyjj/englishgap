@@ -3541,7 +3541,7 @@ async function loadGaps() {
   if (hit) openUnitSheet(hit.unit.id, hit.id);
 }
 
-// GAP 库：一个总览。顶部是搜索框和两个选择器：日期（日历）、类型（小菜单），旁边的上下箭头跳到相邻的日期或类型。
+// GAP 库：一个总览。顶部是搜索框和两个选择器：日期（日历）、类型（小菜单），右侧滚轮拨到相邻的日期或类型。
 // 什么都不选：六个大类折叠着，只露出类名和张数；选了日期：那天的卡按对话段排，伴随卡挂在主卡下面；
 // 选了类型：只看这一类。一行只有一句问题，答案、方向、小类都在点开的卡片里。
 // 忽略了的单元平时不显示，在类型里选“已忽略”才看得到，点开可以取消忽略
@@ -3558,12 +3558,12 @@ function gapCounts() {
   const ignored = new Set(gapState.all.filter((g) => g.unit.ignored).map((g) => g.unit.id)).size;
   return { count, cats, ignored };
 }
-// 类型选项的顺序（上下箭头按这个走）
+// 类型选项的顺序（滚轮按这个走）
 function typeOptions() {
   const { cats, ignored } = gapCounts();
   return ["", ...cats, ...(ignored ? [IGNORED] : [])];
 }
-// 有卡的日子，最新的在前（上下箭头按这个走）；跟着当前类型
+// 有卡的日子，最新的在前（滚轮按这个走）；跟着当前类型
 function cardDays() {
   const days = new Map();
   for (const g of gapState.all) {
@@ -3586,6 +3586,8 @@ function renderGaps() {
   $("#gap-date-ctl").classList.toggle("on", !!day);
   $("#gap-type-label").textContent = gapState.category || "类型";
   $("#gap-type-ctl").classList.toggle("on", !!gapState.category);
+  syncGapDateWheel();
+  syncGapTypeWheel();
   const box = $("#gap-list");
   const searching = !!q;
   let groups;
@@ -3602,21 +3604,71 @@ function renderGaps() {
 }
 $("#gap-search").addEventListener("input", renderGaps);
 
-// 上下箭头：日期在“全部 / 有卡的日子（新→旧）”里走，类型在“全部 / 六类 / 已忽略”里走；到头就停
-$("#gap-date-ctl .gl-step").addEventListener("click", (event) => {
-  const step = Number(event.target.closest("button")?.dataset.step);
-  if (!step) return;
-  const options = ["", ...cardDays().keys()];
-  const next = options[Math.max(0, Math.min(options.length - 1, options.indexOf(gapState.day) + step))];
-  if (next !== gapState.day) { gapState.day = next ?? ""; haptic("tick"); renderGaps(); }
-});
-$("#gap-type-ctl .gl-step").addEventListener("click", (event) => {
-  const step = Number(event.target.closest("button")?.dataset.step);
-  if (!step) return;
-  const options = typeOptions();
-  const next = options[Math.max(0, Math.min(options.length - 1, options.indexOf(gapState.category) + step))];
-  if (next !== gapState.category) { gapState.category = next; keepDay(); haptic("tick"); renderGaps(); }
-});
+// 像侧装的齿轮一样上下拨。每 18px 一档，到边缘立即停，反向拨动即可退回。
+function bindGapWheel(id, key, choices, allLabel) {
+  const wheel = $(id + " .gl-wheel");
+  let active = null, lastY = 0, remainder = 0, lastScroll = 0;
+  function sync() {
+    const options = choices();
+    const index = Math.max(0, options.indexOf(gapState[key]));
+    wheel.setAttribute("aria-valuemax", String(options.length - 1));
+    wheel.setAttribute("aria-valuenow", String(index));
+    wheel.setAttribute("aria-valuetext", options[index] || allLabel);
+  }
+  function select(delta) {
+    const options = choices();
+    const current = options.indexOf(gapState[key]);
+    const next = Math.max(0, Math.min(options.length - 1, current + delta));
+    if (current === next) return;
+    gapState[key] = options[next];
+    if (key === "category") keepDay();
+    haptic("tick");
+    renderGaps();
+  }
+  function turn(pixels) {
+    if (pixels * remainder < 0) remainder = 0;
+    remainder += pixels;
+    const steps = Math.trunc(remainder / 18);
+    if (steps) select(steps);
+    remainder %= 18;
+    wheel.style.setProperty("--wheel-offset", (remainder * 4 / 18) + "px");
+  }
+  wheel.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    e.stopPropagation();
+    active = e.pointerId;
+    lastY = e.clientY;
+    remainder = 0;
+    wheel.setPointerCapture(active);
+  });
+  wheel.addEventListener("pointermove", e => {
+    if (active !== e.pointerId) return;
+    turn(lastY - e.clientY);
+    lastY = e.clientY;
+  });
+  wheel.addEventListener("lostpointercapture", () => {
+    active = null;
+    remainder = 0;
+    wheel.style.removeProperty("--wheel-offset");
+  });
+  wheel.addEventListener("wheel", e => {
+    if (e.ctrlKey || active !== null || !e.deltaY) return;
+    e.preventDefault();
+    if (e.timeStamp - lastScroll > 180) remainder = 0;
+    lastScroll = e.timeStamp;
+    const pixels = e.deltaMode === 0 ? e.deltaY : e.deltaY * 18;
+    turn(Math.max(-18, Math.min(18, pixels)));
+  }, { passive: false });
+  wheel.addEventListener("keydown", e => {
+    const delta = { ArrowUp: 1, ArrowDown: -1, Home: -Infinity, End: Infinity }[e.key];
+    if (delta === undefined) return;
+    e.preventDefault();
+    select(delta);
+  });
+  return sync;
+}
+const syncGapDateWheel = bindGapWheel("#gap-date-ctl", "day", () => ["", ...cardDays().keys()], "全部日期");
+const syncGapTypeWheel = bindGapWheel("#gap-type-ctl", "category", typeOptions, "全部类型");
 // 换了类型，选中的那天如果在这一类里没有卡，就回到全部日期
 function keepDay() {
   if (gapState.day && !cardDays().has(gapState.day)) gapState.day = "";

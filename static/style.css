@@ -1131,13 +1131,20 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
   background: transparent; color: inherit; font: 500 14px/1 system-ui, "PingFang SC", sans-serif; white-space: nowrap; }
 .gl-ctl-main svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 .gl-ctl:not(.on) .gl-ctl-main span { color: var(--iris-muted); }
-.gl-step { display: flex; flex-direction: column; border-left: 1px solid var(--iris-line); }
-.gl-step button { flex: 1; width: 26px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; position: relative; }
-.gl-step button + button { border-top: 1px solid var(--iris-line); }
-.gl-step button::before { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -2px 0 0 -3px;
-  border-left: 1.6px solid var(--iris-muted); border-top: 1.6px solid var(--iris-muted); transform: rotate(45deg); }
-.gl-step button + button::before { margin-top: -5px; transform: rotate(225deg); }
-.gl-step button:active { background: color-mix(in srgb, var(--iris-fg) 10%, transparent); }
+.gl-wheel { width: 44px; display: grid; place-items: center; border-inline-start: 1px solid var(--iris-line);
+  cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.gl-wheel:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.gl-wheel i { width: 17px; height: 28px; border-radius: 5px; color: var(--iris-muted);
+  border: 1px solid currentColor; pointer-events: none;
+  background: linear-gradient(0deg, var(--iris-bg), transparent 34% 66%, var(--iris-bg)),
+    repeating-linear-gradient(0deg, transparent 0 3px, currentColor 3px 4px);
+  background-position: center, 0 var(--wheel-offset, 0px); }
+.gl-wheel:active i { color: var(--iris-fg); }
+@media (max-width: 390px) {
+  .gl-toolbar { gap: 4px; }
+  #page-gaps .gl-toolbar #gap-search { min-width: 0; }
+  .gl-ctl-main { padding-inline: 6px; gap: 4px; }
+}
 /* 弹层：类型菜单贴着图标，日历在屏幕中间 */
 .gl-pop { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .25); }
 .gl-pop.center { display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .45); }
