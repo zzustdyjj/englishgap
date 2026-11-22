@@ -1601,10 +1601,8 @@ function dragEnd() {
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
-$("#home").addEventListener("pointerdown", (e) => {
-  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet")) return;
-  if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
-});
+// 功能栏只从左上角的 ☰ 打开（首页也有一个）；拉出来以后可以往左拖回去
+$("#home-menu").addEventListener("click", () => toggleDrawer());
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
   el.addEventListener("pointerdown", (e) => {
     if (e.isPrimary && e.button === 0 && (nav.x > 0 || document.body.classList.contains("drawer-open")) && !isWide())
@@ -1620,16 +1618,8 @@ addEventListener("pointercancel", e => {
 });
 
 function learnedSwipe() {
-  $("#swipe-hint").classList.remove("show");
   try { localStorage.setItem("swipeLearned", "1"); } catch {}
 }
-// 头几次打开时，两边淡淡地提示一下能划
-try {
-  if (!localStorage.getItem("swipeLearned")) {
-    setTimeout(() => $("#swipe-hint").classList.add("show"), 1500);
-    setTimeout(() => $("#swipe-hint").classList.remove("show"), 7000);
-  }
-} catch {}
 
 // 土星近景放在 iframe 里（three.js），是 GAP 视图的一种形态：挂在图谱那一层里，切到土星才露出来；看不见时让它停下不画
 let saturnFrame = null, saturnShown = false, saturnFilter = null; // 筛选记下来：土星晚装好时补发
@@ -1701,12 +1691,6 @@ window.irisBack = () => {
 const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
 
-// 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
-$("#main").addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
-      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-card, .grouped-review-tabs, #gap-map")) return;
-  if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
-});
 
 // 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
 
@@ -1827,10 +1811,6 @@ addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
   if (m.type === "saturn:ready") { if (saturnFilter) saturnTell(saturnFilter); if (saturnShown) saturnTell(saturnShowMsg()); }
-  // 土星里从左边那一条往右划：和别的页面一样拉出功能栏
-  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
-  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
-  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
   else if (m.type === "saturn:open-gap") openUnitSheet(m.unitId, m.gapId); // 点了石头：和图谱同一张卡片详情
   else if (m.type === "saturn:close") window.irisBack();
   else if (m.type === "saturn:haptic") haptic(m.kind);
@@ -3571,7 +3551,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=view3"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=menu1"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {
@@ -3591,6 +3571,7 @@ function graphMount() {
         filter: (f) => { saturnFilter = { type: "saturn:filter", category: f.category || null, day: f.day || null }; saturnTell(saturnFilter); },
       },
       haptic: () => haptic("tick"),
+      menu: () => toggleDrawer(),
       loaded: () => { status.hidden = true; },
     });
   }).catch(() => {
@@ -3616,11 +3597,6 @@ function closeGraph() {
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }
-// 图谱左边缘：往右划拉出功能栏（和别的页面一样跟手）
-$("#graph-layer").addEventListener("pointerdown", (e) => {
-  if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide() || document.body.classList.contains("drawer-open")) return;
-  dragStart("page", e.clientX, e.clientY, "x", e.pointerId);
-});
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";

@@ -25,6 +25,7 @@ const SHOW_AT = {branch2: 1.5, branch: 2.6, leaf: 3.2, gap: 5.5, gapLong: 9.5};
 // 出界只给一小段橡皮筋，松手贴回去，整张图永远在屏幕里
 const PAD = 28;
 const ICONS = {
+  menu: `<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`,
   cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>',
   graph: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg>',
   saturn: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="4.2"/></svg>',
@@ -63,7 +64,9 @@ export function createGapMap(root, graph, options) {
   const calBtn = el("button", {type: "button", class: "gm-icon gm-cal-btn", "aria-label": "日历：点开选一天，或上下拨动换日期", html: ICONS.cal});
   const modeBtn = el("button", {type: "button", class: "gm-icon gm-mode", onclick: () => setMode(mode === "graph" ? "saturn" : "graph")});
   const leftBtn = el("button", {type: "button", class: "gm-icon gm-left", onclick: () => mode === "graph" ? (panel.hidden ? openPanel() : closePanel()) : toggleText()});
-  const top = el("div", {class: "gm-top"}, el("div", {class: "gm-icons gm-icons-left"}, leftBtn), title, el("div", {class: "gm-icons"}, calBtn, modeBtn));
+  // 左上角是菜单（☰，和别的页面一样）；图谱设置 / 小眼睛放到右上，日历和切换按钮中间
+  const menuBtn = options.menu && el("button", {type: "button", class: "gm-icon gm-menu-btn", "aria-label": "菜单", html: ICONS.menu, onclick: () => options.menu()});
+  const top = el("div", {class: "gm-top"}, el("div", {class: "gm-icons gm-icons-left"}, ...(menuBtn ? [menuBtn] : [])), title, el("div", {class: "gm-icons"}, calBtn, leftBtn, modeBtn));
   const legend = el("div", {class: "gm-legend"});
   const info = el("div", {class: "gm-info", hidden: true});
   const infoTitle = el("strong"), infoSub = el("small"), infoBtn = el("button", {type: "button"});

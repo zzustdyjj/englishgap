@@ -73,7 +73,7 @@ def grouped_cards(response: Response, db: Session = Depends(get_db)):
             prior = {"last": _day(gap.last_reviewed_at), "due": _day(gap.due_at), "stable": gap.status == "solved"}
         cards[gap.id] = {"id": gap.id, "learnedOn": content.get("episode", {}).get("day") or min(dates),
                          "reviewReady": True, "reviewPrompt": question, "answer": answer, "images": content["images"],
-                         "audio": clip, "priorReview": prior, "category": content["category"],
+                         "audio": clip, "priorReview": prior, "reviewCount": gap.review_count or 0, "category": content["category"],
                          "leaf": content.get("leaf", ""), "direction": content.get("direction", ""),
                          "role": content.get("role", ""), "episode": content.get("episode", {})}
 
