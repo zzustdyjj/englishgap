@@ -59,7 +59,8 @@ export function createGapMap(root, graph, options) {
   };
   const canvas = el("canvas", {class: "gm-canvas", "aria-label": "GAP 图谱：双指缩放，点节点看详情"});
   const title = el("div", {class: "gm-title"});
-  const calBtn = el("button", {type: "button", class: "gm-icon gm-cal-btn", "aria-label": "日历：只看某一天", html: ICONS.cal, onclick: () => cal.hidden ? openCal() : closeCal()});
+  // 日历按钮：点一下打开日历；按住上下拨，一天一天换（见下面「快速锁定」）
+  const calBtn = el("button", {type: "button", class: "gm-icon gm-cal-btn", "aria-label": "日历：点开选一天，或上下拨动换日期", html: ICONS.cal});
   const modeBtn = el("button", {type: "button", class: "gm-icon gm-mode", onclick: () => setMode(mode === "graph" ? "saturn" : "graph")});
   const leftBtn = el("button", {type: "button", class: "gm-icon gm-left", onclick: () => mode === "graph" ? (panel.hidden ? openPanel() : closePanel()) : toggleText()});
   const top = el("div", {class: "gm-top"}, el("div", {class: "gm-icons gm-icons-left"}, leftBtn), title, el("div", {class: "gm-icons"}, calBtn, modeBtn));
@@ -222,7 +223,8 @@ export function createGapMap(root, graph, options) {
     return set;
   }
   const matches = n => (!filter.category || n.category === filter.category) && (!filter.day || n.day === filter.day);
-  function applyFilter(fly = true) {
+  // live：正在拨日期 / 滑图例，只换高亮，不飞镜头、不通知土星（松手再做）
+  function applyFilter(fly = true, live = false) {
     if (!filter.category && !filter.day) lit = null;
     else {
       lit = new Set();
@@ -234,7 +236,7 @@ export function createGapMap(root, graph, options) {
     for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
     legend.classList.toggle("picking", !!filter.category);
     if (!cal.hidden) renderCal();
-    options.saturn?.filter({...filter});
+    if (!live) options.saturn?.filter({...filter});
     clearSelection();
     if (fly && mode === "graph") fitTo(lit && lit.size > 1 ? lit : null);
   }
@@ -569,11 +571,84 @@ export function createGapMap(root, graph, options) {
       return;
     }
     legend.replaceChildren(...cats.map(c => el("button", {type: "button", "data-cat": c,
-      onclick: () => { filter.category = filter.category === c ? "" : c; applyFilter(); }},
+      onclick: () => { if (legendSlid) return; filter.category = filter.category === c ? "" : c; applyFilter(); }},
       el("i", {style: `background:${dot(c)}`}), c)));
     for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
     legend.classList.toggle("picking", !!filter.category);
   }
+
+  // ---------- 快速锁定 ----------
+  // 日历按钮上上下拨：一格一天（往上越来越新，最上面是「全部日期」），按钮下面跟着显示拨到哪天；松手锁定。
+  // 底部六类上左右滑：手指停在哪一类就是哪一类；松手锁定。点一下还是原来的「选中 / 取消」
+  const scrubTip = el("div", {class: "gm-scrub", hidden: true, "aria-live": "polite"});
+  root.append(scrubTip);
+  const DAY_STEP = 22;
+  let calScrub = null, legScrub = null, legendSlid = false;
+  const dayLine = d => d ? `${dayText(d)} · ${gapNodes.filter(n => n.day === d && (!filter.category || n.category === filter.category)).length} 张` : "全部日期";
+  function showTip(seq, at) {
+    const r = calBtn.getBoundingClientRect(), box = root.getBoundingClientRect();
+    scrubTip.style.left = (r.left + r.width / 2 - box.left) + "px";
+    scrubTip.style.top = (r.bottom - box.top + 6) + "px";
+    // 像一个小滚轮：上一天淡、当前亮、下一天淡
+    scrubTip.replaceChildren(...[-1, 0, 1].map(o => {
+      const i = at + o;
+      return el("span", {class: o ? "dim" : "on"}, i >= 0 && i < seq.length ? dayLine(seq[i]) : "");
+    }));
+    scrubTip.hidden = false;
+  }
+  calBtn.addEventListener("pointerdown", e => {
+    if (!e.isPrimary) return;
+    calBtn.setPointerCapture(e.pointerId);
+    const seq = [...days, ""];
+    const at = filter.day && seq.includes(filter.day) ? seq.indexOf(filter.day) : seq.length - 1;
+    calScrub = {y0: e.clientY, seq, at0: at, at, moved: false};
+  }, on);
+  calBtn.addEventListener("pointermove", e => {
+    const s = calScrub;
+    if (!s) return;
+    const dy = e.clientY - s.y0;
+    if (!s.moved && Math.abs(dy) < 8) return;
+    if (!s.moved) { s.moved = true; closeCal(); closePanel(); clearSelection(); calBtn.classList.add("on"); }
+    const at = clamp(s.at0 - Math.round(dy / DAY_STEP), 0, s.seq.length - 1);
+    if (at !== s.at) { s.at = at; filter.day = s.seq[at]; applyFilter(false, true); options.haptic?.(); }
+    showTip(s.seq, s.at);
+  }, on);
+  const calEnd = e => {
+    const s = calScrub;
+    calScrub = null;
+    if (!s) return;
+    if (!s.moved) { if (e.type === "pointerup") cal.hidden ? openCal() : closeCal(); return; }
+    calBtn.classList.remove("on");
+    setTimeout(() => { if (!calScrub) scrubTip.hidden = true; }, 700);  // 松手后日期多停一会儿再收
+    applyFilter(true);
+  };
+  calBtn.addEventListener("pointerup", calEnd, on);
+  calBtn.addEventListener("pointercancel", calEnd, on);
+  calBtn.addEventListener("click", e => e.preventDefault(), on);
+
+  legend.addEventListener("pointerdown", e => { if (e.isPrimary) legScrub = {x0: e.clientX, id: e.pointerId, moved: false}; }, on);
+  legend.addEventListener("pointermove", e => {
+    const s = legScrub;
+    if (!s || e.pointerId !== s.id) return;
+    if (!s.moved && Math.abs(e.clientX - s.x0) < 8) return;
+    if (!s.moved) { s.moved = true; legend.setPointerCapture(e.pointerId); clearSelection(); closeCal(); }
+    const buttons = [...legend.children];
+    let hit = null, best = Infinity;
+    for (const b of buttons) {
+      const q = b.getBoundingClientRect(), d = Math.abs(e.clientX - (q.left + q.width / 2));
+      if (d < best) { best = d; hit = b; }
+    }
+    if (hit && hit.dataset.cat !== filter.category) { filter.category = hit.dataset.cat; applyFilter(false, true); options.haptic?.(); }
+  }, on);
+  const legEnd = () => {
+    const s = legScrub;
+    legScrub = null;
+    if (!s?.moved) return;
+    legendSlid = true; setTimeout(() => { legendSlid = false; }, 80);  // 吞掉松手时那一下 click
+    applyFilter(true);
+  };
+  legend.addEventListener("pointerup", legEnd, on);
+  legend.addEventListener("pointercancel", legEnd, on);
 
   // ---------- 日历：和土星一样从底部升起，点一天只亮那天的卡 ----------
   let month = days.length ? days[days.length - 1].slice(0, 7) : new Date().toISOString().slice(0, 7);

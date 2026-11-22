@@ -104,8 +104,6 @@ function setTopbar() {
   $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
   if (sub) actions.push(sub.action);
-  if (currentPage === "gaps" && !sub) actions.push(h("button", { type: "button", class: "ghost top-btn",
-    id: "gap-view-switch", "aria-controls": "graph-layer", onclick: openGraph }, "视图"));
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
@@ -127,6 +125,12 @@ function closeDrawerOnNarrow() {
 $("#menu-btn").addEventListener("click", () => (subLevel() ? subLevel().back() : toggleDrawer()));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
+// 一级菜单「图谱」：先到 GAP 库，再整屏滑进图谱（返回时回到 GAP 库的列表）
+$("#nav-graph").addEventListener("click", () => {
+  if (currentPage !== "gaps") showPage("gaps");
+  document.body.classList.remove("drawer-open");
+  openGraph();
+});
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -3580,7 +3584,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=view2"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=view3"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {
@@ -3598,6 +3602,7 @@ function graphMount() {
         hide: () => { $("#graph-layer").dataset.mode = "graph"; saturnHide(); },
         filter: (f) => { saturnFilter = { type: "saturn:filter", category: f.category || null, day: f.day || null }; saturnTell(saturnFilter); },
       },
+      haptic: () => haptic("tick"),
       loaded: () => { status.hidden = true; },
     });
   }).catch(() => {
@@ -3622,6 +3627,12 @@ function closeGraph() {
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }
+// 一级菜单里高亮「图谱」还是「GAP 库」：跟着图谱开没开
+new MutationObserver(() => {
+  const open = document.body.classList.contains("graph-open");
+  $("#nav-graph").classList.toggle("active", open);
+  document.querySelector('.nav-item[data-page="gaps"]')?.classList.toggle("active", currentPage === "gaps" && !open);
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 // 图谱左边缘：往右划回到列表（整屏跟手）
 $("#graph-layer").addEventListener("pointerdown", (e) => {
   if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide()) return;
