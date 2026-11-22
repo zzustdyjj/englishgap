@@ -1016,6 +1016,7 @@ addEventListener("message", (e) => {
   if (e.data.type === "saturn:show") {
     for (const k of ["sat", "sab"]) if (e.data[k]) document.documentElement.style.setProperty(`--${k}`, e.data[k]);
     saturnVisible = true;
+    if (e.data.near) setView("near", false);
     if (inConstellation()) return showConstellation();
     view.dist = baseDist() + 1.2; // 每次进来都从稍远处推近一点
     start();

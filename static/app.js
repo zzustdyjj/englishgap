@@ -63,7 +63,7 @@ let currentPage = null, navigationEpoch = 0;
 const navStack = [];
 
 function showPage(name, { back = false, messageId = null } = {}) {
-  if (currentPage === "gaps") resetGapView();
+  if (currentPage === "gaps") { resetGapView(); gapBranchFilter = null; }
   closeMessageTools();
   window.MessageActions?.close();
   navigationEpoch++;
@@ -104,22 +104,8 @@ function setTopbar() {
   $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
   if (sub) actions.push(sub.action);
-  if (currentPage === "gaps" && !sub) {
-    actions.push(h("button", { type: "button", class: "ghost top-btn", id: "gap-view-switch",
-      "aria-controls": "gap-map", "aria-label": gapMapOpen ? "切换到分类列表" : "切换到图谱",
-      onclick: () => {
-        if (gapMapOpen) resetGapView();
-        else {
-          gapMapOpen = true;
-          $("#page-gaps").classList.add("show-map");
-          $("#gap-list").hidden = true;
-          $("#gap-map").hidden = false;
-          window.scrollTo(0, 0);
-        }
-        setTopbar();
-        renderGaps();
-      } }, gapMapOpen ? "列表" : "图谱"));
-  }
+  if (currentPage === "gaps" && !sub) actions.push(h("button", { type: "button", class: "ghost top-btn",
+    id: "gap-view-switch", "aria-controls": "gap-map", onclick: enterGapView }, "图谱"));
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }
@@ -1596,6 +1582,13 @@ function dragMove(x, y) {
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
+  if (d.from === "page" && currentPage === "gaps" && !gapMapOpen && dx < 0) {
+    d.mapDistance = -dx;
+    nav.x = 0;
+    $("#gap-list").style.transform = `translateX(${dx}px)`;
+    return;
+  }
+  if (d.mapDistance) {d.mapDistance = 0; $("#gap-list").style.transform = "";}
   const lo = d.from === "drawer" || (d.from === "page" && !SATURN_FROM(currentPage)) ? 0 : -innerWidth;
   const hi = d.from === "saturn" || isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
@@ -1610,6 +1603,11 @@ function dragEnd() {
   learnedSwipe();
   nav.rightAt = nav.edgeBackAt = 0;
   const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
+  if (d.mapDistance) {
+    $("#gap-list").style.transform = "";
+    if (d.mapDistance > innerWidth / 3 || (v < -.5 && d.mapDistance > 30)) enterGapView();
+    navGo(); return;
+  }
   let dest;
   if (nav.x < 0) dest = v < -0.5 ? "saturn" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "saturn" : "home";
   else dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
@@ -1635,6 +1633,7 @@ addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId) dr
 addEventListener("pointercancel", e => {
   if (nav.drag?.pointerId !== e.pointerId) return;
   if (nav.drag.from === "home" && nav.drag.axis === "x" && nav.x > 0) nav.edgeBackAt = performance.now();
+  if (nav.drag.mapDistance) $("#gap-list").style.transform = "";
   nav.drag = null; navGo(); // 交给系统竖向滚动后，暂停的动画也要继续。
 });
 
@@ -1655,11 +1654,11 @@ let saturnFrame = null, saturnShown = false;
 function saturnTell(msg) { saturnFrame?.contentWindow?.postMessage(msg, location.origin); }
 function saturnShowMsg() {
   const cs = getComputedStyle(document.documentElement);
-  return { type: "saturn:show", sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
+  return { type: "saturn:show", near: gapMapOpen, sat: cs.getPropertyValue("--sat").trim(), sab: cs.getPropertyValue("--sab").trim() };
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261116-star-preset", title: "GAP 库：土星" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?v=20261122-gap-radial", title: "GAP 库：土星" });
   $("#saturn-layer").append(saturnFrame);
 }
 function saturnShow() {
@@ -1693,6 +1692,7 @@ window.irisBack = () => {
   const b = document.body.classList;
   const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
   if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
+  if (!$("#gm-menu").hidden) {$("#gm-menu").hidden=true;return true;}
   if (closeLightbox()) return true;
   if (closeSheet()) return true;
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
@@ -3553,6 +3553,8 @@ async function loadGaps() {
   const gaps = await withSkeleton($("#gap-list"), 8, api("/api/gaps"));
   if (epoch !== navigationEpoch) return;
   gapState.all = gaps;
+  graphData = null;
+  if (gapMap) {gapMap.destroy(); gapMap = null;}
   renderGaps();
   const hit = wanted == null ? null : gaps.find((g) => g.id === wanted);
   if (hit) openUnitSheet(hit.unit.id, hit.id);
@@ -3578,7 +3580,7 @@ function gapCounts() {
 // 类型选项的顺序（滚轮按这个走）
 function typeOptions() {
   const { cats, ignored } = gapCounts();
-  return ["", ...cats, ...(ignored ? [IGNORED] : [])];
+  return ["", ...cats, ...(ignored && !gapMapOpen ? [IGNORED] : [])];
 }
 // 有卡的日子，最新的在前（滚轮按这个走）；跟着当前类型
 function cardDays() {
@@ -3591,42 +3593,83 @@ function cardDays() {
   return new Map([...days].sort((a, b) => b[0].localeCompare(a[0])));
 }
 
-let gapMapOpen = false, gapMap = null, gapMapRequest = 0, gapMapTree;
+let gapMapOpen = false, gapMap = null, gapMapRequest = 0, graphData, fullSkeleton = false;
+let ignoredBeforeMap = false, gapBranchFilter = null;
+function enterGapView() {
+  gapMapOpen = true;
+  ignoredBeforeMap = gapState.category === IGNORED;
+  if (ignoredBeforeMap) gapState.category = "";
+  gapBranchFilter = null;
+  $("#page-gaps").classList.add("show-map");
+  $("#gap-list").hidden = true;
+  $("#gap-map").hidden = false;
+  subSlide($("#gap-map"), 1);
+  setTopbar(); renderGaps();
+}
 function resetGapView() {
+  if (ignoredBeforeMap && !gapState.category) gapState.category = IGNORED;
+  ignoredBeforeMap = false;
   gapMapOpen = false;
   gapMapRequest++;
-  gapMap?.destroy();
-  gapMap = null;
+  gapMap?.destroy(); gapMap = null; graphData = null;
+  $("#gm-menu").hidden = true;
   $("#page-gaps").classList.remove("show-map");
   $("#gap-map").hidden = true;
   $("#gap-map-status").hidden = true;
   $("#gap-list").hidden = false;
 }
+function returnToGapList() {
+  resetGapView(); setTopbar(); renderGaps(); subSlide($("#gap-list"), -1);
+  return true;
+}
+function graphMenuButton() {
+  return h("button", { type:"button", class:"ghost top-btn", "aria-controls":"gm-menu",
+    onclick: () => { $("#gm-menu").hidden = !$("#gm-menu").hidden; } }, "视图");
+}
+$("#gm-full").onclick = () => {
+  fullSkeleton = !fullSkeleton;
+  $("#gm-full").setAttribute("aria-checked", String(fullSkeleton));
+  gapMap?.setFull(fullSkeleton); $("#gm-menu").hidden = true;
+};
+$("#gm-near").onclick = () => { $("#gm-menu").hidden = true; openSaturn(); saturnTell(saturnShowMsg()); };
+document.addEventListener("pointerdown", e => {
+  if (!$("#gm-menu").hidden && !e.target.closest("#gm-menu, #top-actions")) $("#gm-menu").hidden = true;
+});
 async function drawGapMap(list) {
-  const request = ++gapMapRequest;
-  const status = $("#gap-map-status");
-  try {
-    if (!gapMap) {
-      status.hidden = false;
-      status.textContent = "正在打开图谱…";
-      gapMapTree ??= api("/api/gap-tree").catch(error => { gapMapTree = null; throw error; });
-      const [module, catalog] = await Promise.all([import("/static/gap-map.js?v=1"), gapMapTree]);
-      if (!gapMapOpen || request !== gapMapRequest) return;
-      gapMap = module.createGapMap($("#gap-map-canvas"), catalog, CAT_COLORS,
-        gap => openUnitSheet(gap.unit.id, gap.id));
-    }
-    gapMap.update(gapState.all, list, gapState.category === IGNORED);
-    status.hidden = true;
-  } catch {
-    if (!gapMapOpen || request !== gapMapRequest) return;
+  const request = ++gapMapRequest, status = $("#gap-map-status");
+  function failed() {
+    if (!gapMapOpen) return;
+    gapMap?.destroy(); gapMap = null; graphData = null;
     status.hidden = false;
     status.replaceChildren(h("button", { type: "button", onclick: renderGaps }, "图谱加载失败，重试"));
   }
+  try {
+    if (!gapMap) {
+      status.hidden = false; status.textContent = "正在打开图谱…";
+      graphData ??= api("/api/gap-graph");
+      const [module, graph] = await Promise.all([import("/static/gap-map.js?v=radial1"), graphData]);
+      if (!gapMapOpen || request !== gapMapRequest) return;
+      gapMap = module.createGapMap($("#gap-map-canvas"), graph, {
+        account: state.status?.username, openCard: n => openUnitSheet(n.unit_id,n.gap_id),
+        showList: (n, ids) => {
+          ignoredBeforeMap = false;
+          gapState.category = n.category;
+          keepDay();
+          gapBranchFilter = n.kind === "category" ? null : {id:n.id, category:n.category, ids:new Set(ids)};
+          returnToGapList();
+        },
+        loaded: () => {status.hidden=true;}, failed,
+      });
+      gapMap.setFull(fullSkeleton);
+    }
+    gapMap.update(list.map(g=>g.id), gapState.category, gapState.day, $("#gap-search").value.trim());
+  } catch { if (request === gapMapRequest) failed(); }
 }
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";
-  const found = gapState.all.filter((g) => matchesSearch(g, q));
+  if (gapBranchFilter?.category !== gapState.category) gapBranchFilter = null;
+  const found = gapState.all.filter(g => matchesSearch(g,q) && (!gapBranchFilter || gapBranchFilter.ids.has(g.id)));
   const list = (gapState.category === IGNORED ? found.filter((g) => g.unit.ignored)
     : found.filter((g) => !g.unit.ignored && (!gapState.category || gapCategory(g) === gapState.category)))
     .filter((g) => !gapState.day || gapDay(g) === gapState.day);
@@ -3649,7 +3692,8 @@ function renderGaps() {
   else if (gapState.category) groups = groupByCategory(list).map((group) => ({ ...group, forceOpen: true }));
   else groups = groupByCategory(list, !searching);
   const total = h("p", { class: "gl-total" }, searching ? `找到 ${list.length} 张` : `共 ${list.length} 张`);
-  box.replaceChildren(...(list.length ? [total] : []), ...groups.map((group) => renderGapFold(group, searching)));
+  box.replaceChildren(...(gapBranchFilter ? [h("button",{type:"button",class:"gl-path-filter",title:"清除此分类",
+    onclick:()=>{gapBranchFilter=null;renderGaps();}},gapBranchFilter.id+" ×")] : []), ...(list.length ? [total] : []), ...groups.map((group) => renderGapFold(group, searching)));
   if (!list.length) {
     box.append(h("div", { class: "empty" }, gapState.category === IGNORED ? "没有忽略的 GAP。"
       : gapState.all.length ? "没有符合条件的 GAP。" : "还没有 GAP。和 Iris 聊聊，每晚整理好的会出现在这里。"));
@@ -3725,6 +3769,7 @@ const syncGapDateWheel = bindGapWheel("#gap-date-ctl", "day", () => ["", ...card
 const syncGapTypeWheel = bindGapWheel("#gap-type-ctl", "category", typeOptions, "全部类型");
 // 换了类型，选中的那天如果在这一类里没有卡，就回到全部日期
 function keepDay() {
+  if (gapMapOpen) ignoredBeforeMap = false;
   if (gapState.day && !cardDays().has(gapState.day)) gapState.day = "";
 }
 
@@ -4965,6 +5010,7 @@ async function showMemVersions(key) {
 // 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；返回键、‹、从左往右划都退回上一层。
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
+  if (currentPage === "gaps" && gapMapOpen) return { title: "GAP 图谱", back: returnToGapList, action: graphMenuButton() };
   if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;
@@ -4980,6 +5026,7 @@ function subSlide(el, dir) {
 const subSwipe = { id: null };
 $("#main").addEventListener("pointerdown", (e) => {
   if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
+  if (gapMapOpen && (!e.target.closest("#gm-edge") || e.clientX > 24)) return;
   Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
 }, true);
 addEventListener("pointermove", (e) => {

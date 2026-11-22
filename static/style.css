@@ -1187,3 +1187,17 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #gap-map-canvas { position: absolute; inset: 0; touch-action: none; }
 #gap-map-status:not([hidden]) { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--iris-muted); }
 #page-gaps #gap-list[hidden], #page-gaps #gap-cats[hidden] { display: none; }
+#gm-edge { position:absolute; inset:0 auto 0 0; width:24px; touch-action:none; }
+.gm-tools { position:absolute; right:14px; bottom:calc(12px + var(--sab)); display:grid; gap:7px; }
+.gm-tools button { width:42px; height:42px; border-radius:50%; padding:0; font:20px/1 system-ui; }
+.gm-tools button, .gm-menu, .gm-info { background:var(--iris-card); color:var(--iris-fg); border:1px solid var(--iris-line); }
+.gm-info:not([hidden]) { position:absolute; inset:auto 10px calc(8px + var(--sab)); min-height:62px; border-radius:12px;
+  display:flex; gap:8px; align-items:center; justify-content:space-between; padding:8px 12px; }
+.gm-info strong,.gm-info small { display:block; font-size:13px; }
+.gm-info small { color:var(--iris-muted); }
+.gm-info button,.gm-menu button { background:transparent; color:inherit; border:0; font-size:13px; white-space:nowrap; }
+#gap-map:has(.gm-info:not([hidden])) .gm-tools { bottom:calc(90px + var(--sab)); }
+.gm-menu:not([hidden]) { position:absolute; top:0; right:12px; z-index:2; padding:5px; border-radius:12px; display:grid; }
+.gm-menu button { text-align:left; }
+.gm-menu [aria-checked=true]::before { content:"✓ "; }
+.gl-path-filter { align-self:flex-start; }

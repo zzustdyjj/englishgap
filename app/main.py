@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session
 
 
-from . import (auth, clips, config, correct, daily, extract, gap_tree, llm, manage, markers, materials, memory, notes_xlsx, organize,
+from . import (auth, clips, config, correct, daily, extract, gap_graph, gap_tree, llm, manage, markers, materials, memory, notes_xlsx, organize,
                record_all, review, schedule, taxonomy, templating, tts, voice, weave)
 from .assets import frontend_build
 from .tenant import ThreadPoolExecutor
@@ -1551,6 +1551,11 @@ def _query_gaps(db: Session, start: date | None, end: date | None, skill: str | 
         gaps = [g for g in gaps if ((g.card.category if g.card else '') or g.category
                                     or taxonomy.guess_category(g.unit.unit_type, g.gap_type)) == category]
     return gaps
+
+
+@app.get("/api/gap-graph")
+def get_gap_graph(db: Session = Depends(get_db)):
+    return gap_graph.graph_for(db)
 
 
 @app.get("/api/gap-tree")

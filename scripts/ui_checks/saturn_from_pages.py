@@ -1,4 +1,4 @@
-"""各个页面往左划进土星；设置页不行；返回回到原来的页面。"""
+"""GAP 库往左划进图谱，其他学习页面进土星；设置页不行；返回回到原来的页面。"""
 import os
 from pathlib import Path
 
@@ -32,13 +32,13 @@ with sync_playwright() as pw:
         pg.wait_for_timeout(1500)
 
     def state():
-        return J("[currentPage, document.body.classList.contains('saturn-open') ? 'saturn' : ''].filter(Boolean).join('+')")
+        return J("[currentPage, document.body.classList.contains('saturn-open') ? 'saturn' : gapMapOpen ? 'graph' : ''].filter(Boolean).join('+')")
 
     for page, expect in (("gaps", True), ("materials", True), ("history", True), ("settings", False)):
         J(f"showPage('{page}')"); pg.wait_for_timeout(800)
         swipe_left()
         got = state()
-        ok = got == (f"{page}+saturn" if expect else page)
+        ok = got == ("gaps+graph" if page == "gaps" else f"{page}+saturn" if expect else page)
         print(f"  {'✓' if ok else '✗'} {page} 往左划 → {got}")
         if not ok:
             fails.append(page)
