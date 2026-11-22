@@ -19,7 +19,8 @@ const SETTINGS_KEY = "gap-graph-settings", MODE_KEY = "gap-view-mode";
 const SATURN_COLORS = ["#f6c77a", "#f0955a", "#e0607a", "#b65cc0", "#6f86e6", "#3fbfb2"];
 const BASE = {category: 7, branch: 4.2, leaf: 3.2, gap: 2.4};
 const MIN_PX = {category: 5.5, branch: 2.4, leaf: 2, gap: 1.7};
-const SHOW_AT = {branch2: .42, branch: .85, leaf: 1, gap: 1.7, gapLong: 2.9};
+// 标签从「整张图装满屏幕」的几倍开始出现：图多大都一样的节奏
+const SHOW_AT = {branch2: 1.5, branch: 2.6, leaf: 3.2, gap: 5.5, gapLong: 9.5};
 // 边界（和相册看大图一个手感）：最小缩到整张图正好装满屏幕；装得下时拖不动；放大以后最远拖到图的边缘碰到屏幕边缘。
 // 出界只给一小段橡皮筋，松手贴回去，整张图永远在屏幕里
 const PAD = 28;
@@ -179,7 +180,7 @@ export function createGapMap(root, graph, options) {
     const b = contentBox(), a = area();
     return clamp(Math.min((a.x1 - a.x0) / Math.max(b.x1 - b.x0, 1), (a.y1 - a.y0) / Math.max(b.y1 - b.y0, 1)), .03, 6);
   }
-  const kRange = () => { const f = fitScale(); return [f, Math.max(8, f * 2)]; };
+  const kRange = () => { const f = fitScale(); return [f, f * 16]; };
   function limits(k = view.k) {
     const b = contentBox(), a = area();
     // 这个方向装得下：钉在正中；装不下：边缘不能离开屏幕边
@@ -275,7 +276,7 @@ export function createGapMap(root, graph, options) {
   const PRIORITY = {branch: 2, leaf: 4, gap: 5};
 
   function draw() {
-    const k = view.k, lw = settings.linkWidth;
+    const k = view.k, lw = settings.linkWidth, rel = k / fitScale();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.x, dpr * view.y);
@@ -340,7 +341,7 @@ export function createGapMap(root, graph, options) {
       if (focus ? !focus.has(s.id) : lit && !lit.has(s.id)) continue;  // 变暗的节点不写字
       const [sx, sy] = toScreen(s.x, s.y);
       if (sx < -150 || sx > W + 150 || sy < -40 || sy > H + 40) continue;
-      const lab = labelFor(n, k);
+      const lab = labelFor(n, rel);
       if (!lab) continue;
       let pri = PRIORITY[n.kind] + (n.kind === "branch" ? n.depth * .4 : 0) - (n.kind === "gap" ? Math.min(n.encounters || 1, 5) * .05 : 0);
       if (n.id === selected?.id) pri = -2; else if (focus?.has(n.id)) pri -= 1.5;
@@ -409,7 +410,7 @@ export function createGapMap(root, graph, options) {
     anim = {from, to: {k: clamp(k, .03, 8), cx, cy}, t0: performance.now(), ms};
     fling = null; wake();
   }
-  function fitTo(ids, animate = true, maxK = 2.2) {
+  function fitTo(ids, animate = true, maxK = fitScale() * 8) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of S) {
       if (!s.on || s.kind === "root" || ids && !ids.has(s.id)) continue;
@@ -453,9 +454,9 @@ export function createGapMap(root, graph, options) {
     selected = n; focus = focusSet(n);
     showInfo(n);
     if (n.kind === "gap") {
-      const s = P(n.id), k = Math.max(view.k, 1.9);
+      const s = P(n.id), k = Math.max(view.k, fitScale() * 6);
       animateTo(s.x, s.y + 40 / k, k, 420);
-    } else fitTo(focus, true, 2.6);
+    } else fitTo(focus);
     wake();
   }
   function clearSelection() { selected = null; focus = null; info.hidden = true; legend.classList.toggle("away", !cal.hidden); wake(); }
