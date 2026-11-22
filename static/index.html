@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261122-gap-obs2">
+<link rel="stylesheet" href="/static/style.css?v=20261122-gap-obs3">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
@@ -81,6 +81,8 @@
 
 <!-- 土星：GAP 库。一个 GAP 一块石头（three.js，放在 iframe 里，第一次进来才加载） -->
 <div id="saturn-layer" aria-hidden="true"></div>
+<!-- GAP 图谱：GAP 库往左划、或右上「视图」整屏滑进来（gap-map.js 第一次打开才加载）；从左边缘往右划回到列表 -->
+<div id="graph-layer" aria-hidden="true"><div id="graph-stage"></div><div id="graph-status" role="status" hidden></div><div class="gm-edge" aria-hidden="true"></div></div>
 
 <div id="main">
   <header id="topbar">
@@ -141,10 +143,6 @@
     </div>
     <div id="gap-cats" class="cat-pills" hidden></div>
     <div id="gap-list"></div>
-    <div id="gap-map" hidden><div id="gap-map-canvas" aria-label="可缩放的 GAP 分类图谱"></div><div id="gm-edge" aria-hidden="true"></div>
-      <div class="gm-tools"><button data-map-action="settings" aria-label="图谱设置">⚙</button><button data-map-action="fit" aria-label="适配全图">⛶</button><button data-map-action="plus" aria-label="放大">＋</button><button data-map-action="minus" aria-label="缩小">−</button></div>
-      <div class="gm-info" hidden><div><strong></strong><small></small></div><button type="button">在列表中查看 ›</button></div>
-      <div id="gap-map-status" role="status" hidden></div></div>
   </section>
 
   <!-- 库状态：日历 -->
@@ -228,7 +226,7 @@
   <script src="/static/tutor-audio.js"></script>
   <script src="/static/tutor-player.js"></script>
 <script src="/static/core/review-engine.js?v=1"></script>
-<script src="/static/app.js?v=20261122-gap-obs2"></script>
+<script src="/static/app.js?v=20261122-gap-obs3"></script>
 <script src="/static/grouped-review.js?v=3"></script>
 <script src="/static/listening.js"></script>
 <script src="/static/templates.js"></script>

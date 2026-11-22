@@ -1179,60 +1179,114 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #app-sheet .gap-library-cards .gap-library-card { border: 0; background: transparent; box-shadow: none; padding: 4px 4px 0; border-radius: 0; }
 #app-sheet .gap-library-cards .gap-library-card + .gap-library-card { border-top: 1px solid var(--iris-line); padding-top: 16px; }
 
-/* The graph owns the full width below the existing GAP filters. */
-#page-gaps.show-map { display: flex; flex-direction: column; max-width: none; padding: 14px 0 0;
-  height: calc(100vh - var(--top-h) - var(--sat)); height: calc(100dvh - var(--top-h) - var(--sat)); }
-#page-gaps.show-map .gl-toolbar { margin-inline: 18px; }
-#gap-map { position: relative; flex: 1; min-height: 0; color: var(--iris-fg); background: var(--iris-bg); }
-#gap-map-canvas { position: absolute; inset: 0; touch-action: none; }
-#gap-map-status:not([hidden]) { position: absolute; inset: 45% 0 auto; text-align: center; color: var(--iris-muted); }
-#page-gaps #gap-list[hidden], #page-gaps #gap-cats[hidden] { display: none; }
-#gm-edge { position:absolute; inset:0 auto 0 0; width:24px; touch-action:none; }
-.gm-canvas { display:block; touch-action:none; cursor:grab; }
-.gm-canvas:active { cursor:grabbing; }
-/* 右下一列小圆钮：设置、适配全图、放大、缩小 */
-.gm-tools { position:absolute; right:12px; bottom:calc(14px + var(--sab)); display:grid; gap:6px; transition:bottom .2s; }
-.gm-tools button { width:36px; height:36px; border-radius:50%; padding:0; font:17px/1 system-ui; opacity:.82;
-  -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
-.gm-tools button, .gm-info, .gm-panel, .gm-chip { background:var(--iris-card); color:var(--iris-fg); border:1px solid var(--iris-line); }
-/* 底部信息条：选中节点后出现 */
-.gm-info:not([hidden]) { position:absolute; inset:auto 10px calc(10px + var(--sab)); min-height:58px; border-radius:14px;
-  display:flex; gap:10px; align-items:center; justify-content:space-between; padding:10px 8px 10px 14px;
-  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:0 8px 30px rgba(0,0,0,.25); }
-.gm-info > div { min-width:0; }
-.gm-info strong { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:14px; font-weight:600; line-height:1.4; }
-.gm-info small { display:block; margin-top:2px; font-size:12px; color:var(--iris-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.gm-info button { flex:none; background:transparent; color:var(--iris-fg); border:0; font-size:13px; white-space:nowrap; padding:8px; }
-.gm-info button[hidden] { display:none; }
-#gap-map:has(.gm-info:not([hidden])) .gm-tools { bottom:calc(112px + var(--sab)); }
+/* ---------- GAP 图谱：整屏的一层，和土星同一套左右滑动（位移由 app.js 的 navApply 写在元素上） ---------- */
+#graph-layer { position: fixed; inset: 0; z-index: 45; overflow: hidden; color: var(--iris-fg);
+  background: radial-gradient(circle at 50% 46%, var(--iris-glow), var(--iris-bg) 70%); transform: translate3d(100vw,0,0);
+  will-change: transform; touch-action: none; user-select: none; -webkit-user-select: none; }
+#graph-stage { position: absolute; inset: 0; }
+#graph-status:not([hidden]) { position: absolute; inset: 46% 0 auto; text-align: center; color: var(--iris-muted); font-size: 14px; }
+#graph-status button { background: transparent; border: 1px solid var(--iris-line); color: var(--iris-fg); border-radius: 999px; padding: 8px 16px; }
+@media (min-width: 900px) {
+  #graph-layer { transform: translateX(100%); visibility: hidden; transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
+  body.graph-open #graph-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
+}
+/* 左边缘：往右划回到列表，和土星一样淡淡地提示一下 */
+.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; z-index: 4; touch-action: none;
+  background: linear-gradient(90deg, rgba(255, 190, 150, .06), transparent); }
+.gm-edge::after { content: "‹"; position: absolute; left: 6px; top: 50%; transform: translateY(-50%); color: var(--iris-muted); font-size: 18px; opacity: .45; }
+.gm-canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: grab; }
+.gm-canvas:active { cursor: grabbing; }
+/* 顶部：中间一行淡淡的当前筛选，右上日历和视图（同土星） */
+.gm-top { position: absolute; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: center; z-index: 3; pointer-events: none; }
+.gm-spacer { width: 88px; }
+.gm-title { flex: 1; text-align: center; font: 500 13px/1.4 var(--font-ui, system-ui); letter-spacing: .12em; color: var(--iris-muted); }
+.gm-icons { display: flex; }
+.gm-icon { pointer-events: auto; width: 44px; height: 44px; border: 0; background: transparent; color: var(--iris-fg); opacity: .45;
+  display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 50%; transition: opacity .2s, background .2s; }
+.gm-icon.on { opacity: .95; background: var(--iris-line); }
+.gm-icon svg, .gm-mi svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+/* 底部图例：一个色点一个类名；点一类只亮这一类 */
+.gm-legend { position: absolute; left: 16px; right: 16px; bottom: calc(var(--sab) + 18px); z-index: 2; display: flex; flex-wrap: wrap;
+  justify-content: center; gap: 2px 0; font: 400 12px/1.6 var(--font-ui, system-ui); letter-spacing: .06em; color: var(--iris-muted);
+  transition: opacity .3s, transform .3s; }
+.gm-legend.away { opacity: 0; transform: translateY(10px); pointer-events: none; }
+.gm-legend button { border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; padding: 8px 7px;
+  border-radius: 999px; opacity: .85; transition: opacity .25s, background .25s, color .25s; }
+.gm-legend button:active { background: var(--iris-line); }
+.gm-legend.picking button { opacity: .38; }
+.gm-legend.picking button.on { opacity: 1; color: var(--iris-fg); background: var(--iris-line); }
+.gm-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+/* 选中节点后底部的信息条（图例让位） */
+.gm-info, .gm-panel, .gm-chip, .gm-menu, .gm-cal { background: var(--iris-card); color: var(--iris-fg); border: 1px solid var(--iris-line);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.gm-info:not([hidden]) { position: absolute; z-index: 3; inset: auto 12px calc(12px + var(--sab)); min-height: 58px; border-radius: 16px;
+  display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 8px 10px 16px; box-shadow: 0 8px 30px rgba(0,0,0,.25);
+  animation: gm-up .28s cubic-bezier(.2,.8,.2,1); }
+@keyframes gm-up { from { opacity: 0; transform: translateY(14px); } }
+.gm-info > div { min-width: 0; }
+.gm-info strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.gm-info small { display: block; margin-top: 2px; font-size: 12px; color: var(--iris-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gm-info button { flex: none; background: transparent; color: var(--iris-fg); border: 0; font-size: 13px; white-space: nowrap; padding: 8px; }
+.gm-info button[hidden] { display: none; }
+/* 视图菜单（同土星的小菜单） */
+.gm-menu:not([hidden]) { position: absolute; z-index: 6; top: calc(var(--sat) + 58px); right: 14px; min-width: 220px; padding: 6px; border-radius: 18px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.3); transform-origin: top right; animation: gm-pop .2s cubic-bezier(.2,.8,.2,1); }
+@keyframes gm-pop { from { opacity: 0; transform: scale(.92) translateY(-6px); } }
+.gm-menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--iris-fg); text-align: left; font: 15px/1.3 var(--font-ui, system-ui); }
+.gm-menu button:active { background: var(--iris-line); }
+.gm-menu button:disabled { opacity: .4; }
+.gm-mi { flex: none; display: flex; opacity: .8; }
+.gm-menu b { display: block; font-weight: 500; }
+.gm-menu small { display: block; margin-top: 2px; font-size: 12px; color: var(--iris-muted); }
+/* 日历：从底部升起（同土星） */
+.gm-cal:not([hidden]) { position: absolute; z-index: 5; left: 12px; right: 12px; bottom: calc(var(--sab) + 14px); max-width: 460px; margin: 0 auto;
+  border-radius: 22px; padding: 14px 16px 14px; box-shadow: 0 -8px 40px rgba(0,0,0,.25); animation: gm-up .32s cubic-bezier(.2,.8,.2,1); }
+.gm-cal-top { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 8px; }
+.gm-cal-title { min-width: 8em; text-align: center; font: 500 16px/1.4 var(--font-ui, system-ui); letter-spacing: .08em; }
+.gm-cal-nav { width: 40px; height: 40px; border: 0; background: transparent; color: var(--iris-muted); font-size: 20px; border-radius: 50%; }
+.gm-cal-nav:disabled { opacity: .25; }
+.gm-cal-top .gm-x { position: absolute; right: -6px; top: 0; min-width: 40px; min-height: 40px; }
+.gm-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.gm-cal-grid .w { font: 500 11px/2 var(--font-ui, system-ui); color: var(--iris-muted); letter-spacing: .1em; }
+.gm-cal-grid button { position: relative; aspect-ratio: 1; max-height: 46px; border: 0; border-radius: 50%; background: transparent; color: var(--iris-muted);
+  font: 500 14px/1 var(--font-ui, system-ui); padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  transition: background .2s, color .2s; }
+.gm-cal-grid button:disabled { opacity: .3; }
+.gm-cal-grid button.has { color: var(--iris-fg); }
+.gm-cal-grid .dot { width: 4px; height: 4px; border-radius: 50%; background: transparent; }
+.gm-cal-grid button.has .dot { background: var(--iris-c2); }
+.gm-cal-grid button.today { box-shadow: inset 0 0 0 1px var(--iris-line); }
+.gm-cal-grid button.on { background: var(--iris-line); color: var(--iris-fg); font-weight: 700; }
+.gm-cal-day { min-height: 44px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--iris-line); font-size: 13px; color: var(--iris-muted);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gm-cal-day b { color: var(--iris-fg); font-size: 15px; margin-right: 8px; }
+.gm-cal-day button { flex: none; border: 1px solid var(--iris-line); background: transparent; color: var(--iris-fg); border-radius: 999px; padding: 7px 14px; font-size: 13px; }
 /* 设置面板：手机上是底部抽屉，宽屏靠右 */
-.gm-panel:not([hidden]) { position:absolute; z-index:3; inset:auto 0 0; max-height:72%; overflow:auto; overscroll-behavior:contain;
-  border-radius:18px 18px 0 0; border-bottom:0; padding:4px 18px calc(14px + var(--sab));
-  -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); box-shadow:0 -10px 40px rgba(0,0,0,.3); }
-@media (min-width: 720px) { .gm-panel:not([hidden]) { inset:12px 12px auto auto; width:300px; max-height:calc(100% - 24px); border-radius:16px; border-bottom:1px solid var(--iris-line); } }
-.gm-panel header { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; padding:12px 0 6px;
-  background:inherit; }
-.gm-panel header b { font-size:15px; }
-.gm-x { background:transparent; border:0; color:var(--iris-muted); font-size:22px; padding:0 4px; }
-.gm-panel section { padding:8px 0 10px; border-top:1px solid var(--iris-line); }
-.gm-panel h4 { margin:4px 0 6px; font:600 12px/1.4 system-ui; color:var(--iris-muted); letter-spacing:.06em; }
-.gm-row, .gm-slider { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; font-size:14px; }
-.gm-row small, .gm-slider small { display:block; font-size:11.5px; color:var(--iris-muted); }
-.gm-row input[type=checkbox] { appearance:none; flex:none; width:40px; height:24px; border-radius:12px; background:var(--iris-line);
-  position:relative; transition:background .2s; cursor:pointer; margin:0; }
-.gm-row input[type=checkbox]::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%;
-  background:var(--iris-fg); transition:transform .2s; }
-.gm-row input[type=checkbox]:checked { background:var(--iris-c2); }
-.gm-row input[type=checkbox]:checked::after { transform:translateX(16px); background:#fff; }
-.gm-slider input[type=range] { flex:0 0 52%; accent-color:var(--iris-c2); }
-.gm-seg { display:flex; border:1px solid var(--iris-line); border-radius:10px; overflow:hidden; flex:none; }
-.gm-seg button { background:transparent; border:0; color:var(--iris-muted); font-size:13px; padding:6px 10px; }
-.gm-seg button[aria-pressed=true] { background:var(--iris-line); color:var(--iris-fg); }
-.gm-panel footer { display:flex; gap:10px; padding-top:12px; border-top:1px solid var(--iris-line); }
-.gm-panel footer button { flex:1; height:40px; border-radius:12px; border:1px solid var(--iris-line); background:transparent; color:var(--iris-fg); font-size:14px; }
-.gm-panel footer .gm-play { background:var(--iris-fg); color:var(--iris-bg); border-color:transparent; font-weight:600; }
-.gm-panel footer button:disabled { opacity:.4; }
+.gm-panel:not([hidden]) { position: absolute; z-index: 7; inset: auto 0 0; max-height: 72%; overflow: auto; overscroll-behavior: contain;
+  border-radius: 18px 18px 0 0; border-bottom: 0; padding: 4px 18px calc(14px + var(--sab)); box-shadow: 0 -10px 40px rgba(0,0,0,.3);
+  animation: gm-up .3s cubic-bezier(.2,.8,.2,1); }
+@media (min-width: 720px) { .gm-panel:not([hidden]) { inset: calc(var(--sat) + 58px) 12px auto auto; width: 300px; max-height: calc(100% - 80px); border-radius: 16px; border-bottom: 1px solid var(--iris-line); } }
+.gm-panel header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 12px 0 6px; background: inherit; }
+.gm-panel header b { font-size: 15px; }
+.gm-x { background: transparent; border: 0; color: var(--iris-muted); font-size: 22px; padding: 0 4px; }
+.gm-panel section { padding: 8px 0 10px; border-top: 1px solid var(--iris-line); }
+.gm-panel h4 { margin: 4px 0 6px; font: 600 12px/1.4 system-ui; color: var(--iris-muted); letter-spacing: .06em; }
+.gm-row, .gm-slider { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 14px; }
+.gm-row small, .gm-slider small { display: block; font-size: 11.5px; color: var(--iris-muted); }
+.gm-row input[type=checkbox] { appearance: none; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--iris-line);
+  position: relative; transition: background .2s; cursor: pointer; margin: 0; }
+.gm-row input[type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--iris-fg); transition: transform .2s; }
+.gm-row input[type=checkbox]:checked { background: var(--iris-c2); }
+.gm-row input[type=checkbox]:checked::after { transform: translateX(16px); background: #fff; }
+.gm-slider input[type=range] { flex: 0 0 52%; accent-color: var(--iris-c2); }
+.gm-seg { display: flex; border: 1px solid var(--iris-line); border-radius: 10px; overflow: hidden; flex: none; }
+.gm-seg button { background: transparent; border: 0; color: var(--iris-muted); font-size: 13px; padding: 6px 10px; }
+.gm-seg button[aria-pressed=true] { background: var(--iris-line); color: var(--iris-fg); }
+.gm-panel footer { display: flex; gap: 10px; padding-top: 12px; border-top: 1px solid var(--iris-line); }
+.gm-panel footer button { flex: 1; height: 40px; border-radius: 12px; border: 1px solid var(--iris-line); background: transparent; color: var(--iris-fg); font-size: 14px; }
 /* 生长回放时顶部的日期胶囊，点一下停 */
-.gm-chip:not([hidden]) { position:absolute; top:10px; left:50%; transform:translateX(-50%); z-index:2; border-radius:999px;
-  padding:7px 14px; font:600 13px/1 system-ui; font-variant-numeric:tabular-nums; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+.gm-chip:not([hidden]) { position: absolute; top: calc(var(--sat) + 14px); left: 50%; transform: translateX(-50%); z-index: 4; border-radius: 999px;
+  padding: 8px 14px; font: 600 13px/1 system-ui; font-variant-numeric: tabular-nums; }
 .gl-path-filter { align-self:flex-start; }

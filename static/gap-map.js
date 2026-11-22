@@ -1,22 +1,29 @@
-// GAP 图谱：Canvas 自绘 + 力模拟，手感照着 Obsidian 的关系图做。
-// 单指拖画布、双指缩放、拖节点邻居会跟着走；点一下高亮它和邻居，别的变暗；
-// 标签按缩放渐显，字号在屏幕上固定，互相挡住的只画重要的那个。
-// 右下 ⚙ 打开设置：显示什么、外观、力的大小、生长回放，都存在本机。
-import {visibleIds, seedPositions, createSim, FORCES} from "./gap-graph-layout.js?v=obs1";
+// GAP 图谱：整屏的一层（GAP 库往左划、或右上「视图」进来），Canvas 自绘 + 力模拟，手感照着 Obsidian 的关系图做。
+// 单指拖画布、双指缩放、拖节点邻居会跟着走；点一下高亮它和邻居，别的变暗。
+// 画布有边界：整张图快要全部移出屏幕时会被弹力拉住，松手弹回来。
+// 界面照土星近景：底部图例（色点 + 类名，点一类只亮这一类），右上日历（点一天只亮那天）和视图菜单。
+import {visibleIds, seedPositions, createSim, FORCES} from "./gap-graph-layout.js?v=obs3";
 
 const CATS = ["单词", "表达", "语法", "语音", "语篇", "语用"];
+// 六类彼此拉开色相：黄、红、蓝、紫、绿、青
 const PALETTE = {
-  dark: ["#f6c77a", "#f0955a", "#e7839b", "#c68ada", "#8fa5f3", "#57cbbb"],
-  light: ["#a5761f", "#b45a28", "#b4425f", "#8648a0", "#4d68af", "#23807a"],
+  dark: ["#f5c542", "#ff6e6e", "#4c9bff", "#b07cff", "#7bd148", "#2ccfd8"],
+  light: ["#b98500", "#d6403c", "#2f6fdb", "#7e4fd6", "#3f9a2c", "#0e98a6"],
 };
 const DEFAULTS = {full: false, cards: true, episodes: false, color: "category",
   nodeSize: 1, linkWidth: 1, textFade: 1, anchor: 1, repel: 1, link: 1, linkLen: 1};
 const SETTINGS_KEY = "gap-graph-settings";
-// 半径（世界坐标）和缩到很小时在屏幕上至少多大（像素）
-const BASE = {root: 9, category: 7, branch: 4.2, leaf: 3.2, gap: 2.4};
-const MIN_PX = {root: 7, category: 5.5, branch: 2.4, leaf: 2, gap: 1.7};
-// 标签从哪个缩放开始出现
-const SHOW_AT = {root: 0, category: 0, branch2: .42, branch: .85, leaf: 1, gap: 1.7, gapLong: 2.9};
+const BASE = {category: 7, branch: 4.2, leaf: 3.2, gap: 2.4};
+const MIN_PX = {category: 5.5, branch: 2.4, leaf: 2, gap: 1.7};
+const SHOW_AT = {branch2: .42, branch: .85, leaf: 1, gap: 1.7, gapLong: 2.9};
+// 边界：图的边缘最多拖到屏幕中线，再往外是橡皮筋（越拉越费劲），松手弹回
+const ICONS = {
+  cal: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>',
+  view: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg>',
+  saturn: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="3.6" transform="rotate(-24 12 12)"/><circle cx="12" cy="12" r="4.2"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/></svg>',
+};
 
 function loadSettings() {
   try { return {...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")}; } catch { return {...DEFAULTS}; }
@@ -24,13 +31,39 @@ function loadSettings() {
 function saveSettings(s) { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch {} }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const ease = t => 1 - Math.pow(1 - t, 3);
+const rgb = c => c.startsWith("#") ? [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)) : (c.match(/\d+(\.\d+)?/g) || [0, 0, 0]).slice(0, 3).map(Number);
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",")})`; };
+const dayText = d => `${+d.slice(5, 7)}月${+d.slice(8, 10)}日`;
+// 橡皮筋：越过边界越拉越费劲（和 iOS 列表拉到头一个手感）
+const rubber = (over, dim) => (1 - 1 / (over * .55 / dim + 1)) * dim;
+const soft = (v, lo, hi, dim) => v < lo ? lo - rubber(lo - v, dim) : v > hi ? hi + rubber(v - hi, dim) : v;
 
-export function createGapMap(host, graph, options) {
-  const area = host.parentElement, info = area.querySelector(".gm-info");
+export function createGapMap(root, graph, options) {
   const life = new AbortController(), on = {signal: life.signal};
-  const canvas = document.createElement("canvas");
-  canvas.className = "gm-canvas";
-  host.replaceChildren(canvas);
+  const el = (tag, attrs = {}, ...kids) => {
+    const x = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("on")) x.addEventListener(k.slice(2), v, on);
+      else if (k === "html") x.innerHTML = v;
+      else if (v != null && v !== false) x.setAttribute(k, v === true ? "" : v);
+    }
+    x.append(...kids.flat().filter(k => k != null && k !== "" && k !== false));
+    return x;
+  };
+  const canvas = el("canvas", {class: "gm-canvas", "aria-label": "GAP 图谱：双指缩放，点节点看详情"});
+  const title = el("div", {class: "gm-title"});
+  const calBtn = el("button", {type: "button", class: "gm-icon", "aria-label": "日历：只看某一天", html: ICONS.cal, onclick: () => cal.hidden ? openCal() : closeCal()});
+  const viewBtn = el("button", {type: "button", class: "gm-icon", "aria-label": "视图", html: ICONS.view, onclick: () => menu.hidden ? openMenu() : closeMenu()});
+  const top = el("div", {class: "gm-top"}, el("span", {class: "gm-spacer"}), title, el("div", {class: "gm-icons"}, calBtn, viewBtn));
+  const legend = el("div", {class: "gm-legend"});
+  const info = el("div", {class: "gm-info", hidden: true});
+  const infoTitle = el("strong"), infoSub = el("small"), infoBtn = el("button", {type: "button"});
+  info.append(el("div", {}, infoTitle, infoSub), infoBtn);
+  const menu = el("div", {class: "gm-menu", role: "menu", hidden: true});
+  const cal = el("div", {class: "gm-cal", role: "dialog", "aria-label": "日历", hidden: true});
+  const panel = el("div", {class: "gm-panel", hidden: true});
+  const chip = el("button", {type: "button", class: "gm-chip", hidden: true});
+  root.replaceChildren(canvas, top, legend, info, menu, cal, panel, chip);
   const ctx = canvas.getContext("2d");
 
   // ---------- 数据 ----------
@@ -42,7 +75,10 @@ export function createGapMap(host, graph, options) {
   }
   for (const e of graph.edges) { adj.get(e.source)?.add(e.target); adj.get(e.target)?.add(e.source); }
   const pathOf = n => { const out = []; for (let p = n; p && p.kind !== "root"; p = byId.get(p.parent)) if (p.kind !== "gap") out.unshift(p.label); return out; };
-  const days = [...new Set(nodes.filter(n => n.kind === "gap" && n.day).map(n => n.day))].sort();
+  const gapNodes = nodes.filter(n => n.kind === "gap");
+  const dayCount = new Map();
+  for (const n of gapNodes) if (n.day) dayCount.set(n.day, (dayCount.get(n.day) || 0) + 1);
+  const days = [...dayCount.keys()].sort();
 
   const sim = createSim(nodes, graph.edges);
   const S = sim.nodes, idx = sim.index;
@@ -57,7 +93,6 @@ export function createGapMap(host, graph, options) {
   }
   function relayout(first = false) {
     visible = visibleIds(nodes, {full: settings.full, cards: settings.cards, until});
-    // 种子按最终的全集来排（回放时也一样），GAP 一张张长出来时骨架不跳
     const seedSet = until ? visibleIds(nodes, {full: settings.full, cards: settings.cards}) : visible;
     sim.setSeeds(seedPositions(nodes, seedSet), visible, id => byId.get(id)?.parent);
     if (first) { sim.place(); sim.alpha = .25; } else sim.reheat(.5);
@@ -65,31 +100,51 @@ export function createGapMap(host, graph, options) {
   }
   applyForces();
 
-  // ---------- 视图与主题 ----------
-  let W = 0, H = 0, dpr = 1, touched = false;
+  // ---------- 视图、主题、颜色 ----------
+  let W = 0, H = 0, dpr = 1, touched = false, fitK = .3;
   const view = {x: 0, y: 0, k: .3};
   let anim = null, fling = null;
-  let theme = {};
+  let theme = {}, shades = new Map();
   function readTheme() {
-    const css = getComputedStyle(area);
+    const css = getComputedStyle(root);
     const bg = css.getPropertyValue("--iris-bg").trim() || "#0e0c12";
-    const light = /^#?f|^#[c-e]/i.test(bg) || document.documentElement.dataset.theme === "light";
-    theme = {bg, fg: css.getPropertyValue("--iris-fg").trim() || "#eee", muted: css.getPropertyValue("--iris-muted").trim(),
+    const [r, g, b] = rgb(bg), light = (r * .299 + g * .587 + b * .114) > 150;
+    theme = {bg, fg: css.getPropertyValue("--iris-fg").trim() || "#eee", muted: css.getPropertyValue("--iris-muted").trim() || "#999",
       err: css.getPropertyValue("--iris-c2").trim() || "#ff6b5a", light, colors: PALETTE[light ? "light" : "dark"]};
+    shades = new Map();
+    buildLegend();
     wake();
   }
-  const colorOf = n => { const i = CATS.indexOf(n.category); return i < 0 ? theme.muted : theme.colors[i]; };
+  const baseColor = cat => { const i = CATS.indexOf(cat); return i < 0 ? theme.muted : theme.colors[i]; };
+  // 同一类按层级分深浅：大类最饱和，越往下的骨架越淡，卡片最亮
+  function colorOf(n) {
+    const key = n.category + "|" + n.kind + "|" + (n.kind === "branch" ? Math.min(n.depth, 3) : 0);
+    let c = shades.get(key);
+    if (!c) {
+      const base = baseColor(n.category), bg = theme.bg;
+      const t = n.kind === "category" ? 0 : n.kind === "branch" ? (n.depth <= 2 ? .28 : .42) : n.kind === "leaf" ? .52 : 0;
+      c = n.kind === "gap" ? (theme.light ? mix(base, "#000000", .06) : mix(base, "#ffffff", .22)) : mix(base, bg, t);
+      shades.set(key, c);
+    }
+    return c;
+  }
   function resize() {
-    const r = host.getBoundingClientRect();
+    const r = root.getBoundingClientRect();
+    if (!r.width || !r.height) return;
     dpr = Math.min(devicePixelRatio || 1, 2.5);
     const changed = r.width !== W || r.height !== H;
     W = r.width; H = r.height;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     canvas.style.width = W + "px"; canvas.style.height = H + "px";
-    // 用户还没动过画布：尺寸一变（页面高度刚调好、转屏）就重新装满屏幕
-    if (changed && W && !touched) fitTo(selected ? focus : filter.lit, false);
+    if (changed && !touched) fitTo(selected ? focus : lit, false);
     wake();
   }
+  const insets = () => {
+    const css = getComputedStyle(root);
+    const sat = parseFloat(css.getPropertyValue("--sat")) || 0, sab = parseFloat(css.getPropertyValue("--sab")) || 0;
+    // 底部被什么挡着：日历 > 信息条 > 图例
+    return {top: sat + 64, bottom: sab + (!cal.hidden ? cal.offsetHeight + 28 : info.hidden ? 70 : 120)};
+  };
   const toScreen = (x, y) => [x * view.k + view.x, y * view.k + view.y];
   const toWorld = (sx, sy) => [(sx - view.x) / view.k, (sy - view.y) / view.k];
   function radiusPx(n) {
@@ -97,13 +152,42 @@ export function createGapMap(host, graph, options) {
     let r = base * settings.nodeSize;
     if (n.kind === "gap") r *= 1 + .14 * Math.min(n.encounters || 1, 5) - (n.role === "side" ? .18 : 0);
     if (n.kind === "category") r *= 1 + Math.min(Math.sqrt(n.count) / 9, .8);
-    // 放大时节点只缓慢变大（k 的 0.35 次方），不会胀成大圆饼
     const k = view.k, scale = k <= 1 ? k : Math.pow(k, .35);
     return Math.max(r * scale, MIN_PX[n.kind] * Math.sqrt(settings.nodeSize));
   }
 
+  // ---------- 边界 ----------
+  function contentBox() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of S) {
+      if (!s.on || s.kind === "root") continue;
+      x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x); y1 = Math.max(y1, s.y);
+    }
+    return isFinite(x0) ? {x0, y0, x1, y1} : {x0: 0, y0: 0, x1: 0, y1: 0};
+  }
+  const kRange = () => [fitK * .55, 8];
+  function limits(k = view.k) {
+    const b = contentBox(), ins = insets(), cx = W / 2, cy = (ins.top + H - ins.bottom) / 2;
+    return {xlo: cx - b.x1 * k, xhi: cx - b.x0 * k, ylo: cy - b.y1 * k, yhi: cy - b.y0 * k};
+  }
+  const STRETCH = () => Math.min(W, H) * .22;
+  // 松手、甩完、滚轮停下以后：越界的部分弹回来
+  function settleBounds() {
+    if (anim || pts.size) return;
+    const [kmin, kmax] = kRange();
+    const k = clamp(view.k, kmin, kmax);
+    const cx = (W / 2 - view.x) / view.k, cy = (H / 2 - view.y) / view.k;
+    let x = W / 2 - cx * k, y = H / 2 - cy * k;
+    const L = limits(k);
+    x = clamp(x, Math.min(L.xlo, L.xhi), Math.max(L.xlo, L.xhi));
+    y = clamp(y, Math.min(L.ylo, L.yhi), Math.max(L.ylo, L.yhi));
+    if (Math.abs(x - view.x) + Math.abs(y - view.y) + Math.abs(k - view.k) * 100 > .8)
+      animateTo((W / 2 - x) / k, (H / 2 - y) / k, k, 380);
+  }
+
   // ---------- 聚焦与筛选 ----------
-  let selected = null, focus = null, filter = {active: false, ids: new Set(), lit: null};
+  let selected = null, focus = null, lit = null;
+  const filter = {category: "", day: ""};
   function focusSet(n) {
     const set = new Set([n.id]);
     for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) set.add(p.id);
@@ -116,22 +200,29 @@ export function createGapMap(host, graph, options) {
     }
     return set;
   }
-  function litFromFilter() {
-    if (!filter.active) return null;
-    const lit = new Set();
-    for (const n of nodes) {
-      if (n.kind !== "gap" || !filter.ids.has(n.gap_id)) continue;
-      for (let p = n; p; p = byId.get(p.parent)) lit.add(p.id);
+  const matches = n => (!filter.category || n.category === filter.category) && (!filter.day || n.day === filter.day);
+  function applyFilter(fly = true) {
+    if (!filter.category && !filter.day) lit = null;
+    else {
+      lit = new Set();
+      for (const n of gapNodes) if (matches(n)) for (let p = n; p; p = byId.get(p.parent)) lit.add(p.id);
+      if (filter.category) lit.add(filter.category);
     }
-    return lit;
+    const count = gapNodes.filter(matches).length;
+    title.textContent = [filter.category, filter.day && dayText(filter.day), (filter.category || filter.day) ? count + " 张" : ""].filter(Boolean).join(" · ");
+    for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
+    legend.classList.toggle("picking", !!filter.category);
+    if (!cal.hidden) renderCal();
+    clearSelection();
+    if (fly) fitTo(lit && lit.size > 1 ? lit : null);
   }
-  const isLit = id => focus ? focus.has(id) : !filter.lit || filter.lit.has(id);
+  const isLit = id => focus ? focus.has(id) : !lit || lit.has(id);
 
   // ---------- 画 ----------
   const labelCache = new Map();
   const measure = document.createElement("canvas").getContext("2d");
   function wrap(text, font, max, lines = 2) {
-    const key = font + "|" + max + "|" + text;
+    const key = font + "|" + max + "|" + lines + "|" + text;
     if (labelCache.has(key)) return labelCache.get(key);
     measure.font = font;
     const out = [""];
@@ -147,94 +238,77 @@ export function createGapMap(host, graph, options) {
     return res;
   }
   function labelFor(n, k) {
+    if (n.kind === "root" || n.kind === "category") return null;  // 大类看底部图例
     const f = settings.textFade;
     const at = n.kind === "branch" ? (n.depth === 2 ? SHOW_AT.branch2 : SHOW_AT.branch) : SHOW_AT[n.kind];
     const forced = focus && focus.has(n.id) && (n.kind !== "gap" || focus.size < 40);
-    let fade = at === 0 ? 1 : clamp((k - at * f) / (at * f * .35), 0, 1);
+    let fade = clamp((k - at * f) / (at * f * .35), 0, 1);
     if (forced) fade = 1;
     if (!fade) return null;
     if (n.kind === "gap") {
       const long = forced && n.id === selected?.id || k >= SHOW_AT.gapLong * f;
       return {text: long ? n.label : n.short || n.label, size: 11.5, weight: 400, fade, long};
     }
-    if (n.kind === "root") return {text: n.label, size: 15, weight: 650, fade};
-    if (n.kind === "category") return {text: n.label + (n.count ? " " + n.count : ""), size: 13.5, weight: 620, fade};
-    return {text: n.label, size: n.kind === "leaf" ? 11.5 : 12, weight: n.kind === "leaf" ? 400 : 520, fade};
+    return {text: n.label, size: n.kind === "leaf" ? 11.5 : 12, weight: n.kind === "leaf" ? 400 : 560, fade};
   }
-  const PRIORITY = {root: 0, category: 1, branch: 2, leaf: 4, gap: 5};
+  const PRIORITY = {branch: 2, leaf: 4, gap: 5};
 
   function draw() {
     const k = view.k, lw = settings.linkWidth;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = theme.bg; ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(0, 0, W, H);
     ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.x, dpr * view.y);
     const dimAlpha = theme.light ? .1 : .08;
-    // 连线：先画暗的，再画亮的
+    const showEpisodes = settings.episodes || selected?.kind === "gap";
     for (const pass of [false, true]) {
       for (const kind of ["tree", "attach", "same_episode"]) {
-        if (kind === "same_episode" && !settings.episodes && selected?.kind !== "gap") continue;
-        const base = kind === "tree" ? (theme.light ? .26 : .2) : kind === "attach" ? .34 : .5;
+        if (kind === "same_episode" && !showEpisodes) continue;
+        const base = kind === "tree" ? (theme.light ? .5 : .42) : kind === "attach" ? .42 : .55;
         ctx.lineWidth = (kind === "tree" ? 1 : .8) * lw / k;
         ctx.setLineDash(kind === "same_episode" ? [3 / k, 3 / k] : []);
-        if (kind === "tree") {
-          ctx.strokeStyle = theme.fg; ctx.globalAlpha = pass ? base : base * dimAlpha * 3;
-          ctx.beginPath();
-          for (const e of sim.links) {
-            if (e.kind !== kind) continue;
-            const a = S[e.a], b = S[e.b];
-            if (!a.on || !b.on || (isLit(a.id) && isLit(b.id)) !== pass) continue;
-            ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-          }
+        const groups = new Map();
+        for (const e of sim.links) {
+          if (e.kind !== kind) continue;
+          const a = S[e.a], b = S[e.b];
+          if (!a.on || !b.on || a.kind === "root" || (isLit(a.id) && isLit(b.id)) !== pass) continue;
+          if (kind === "same_episode" && !settings.episodes && !pass) continue;
+          // 连线用下游节点的颜色，跟着层级一起变深浅
+          const c = colorOf(byId.get(b.id));
+          if (!groups.has(c)) groups.set(c, []);
+          groups.get(c).push(a, b);
+        }
+        ctx.globalAlpha = pass ? base : base * dimAlpha * 2;
+        for (const [c, line] of groups) {
+          ctx.strokeStyle = c; ctx.beginPath();
+          for (let i = 0; i < line.length; i += 2) { ctx.moveTo(line[i].x, line[i].y); ctx.lineTo(line[i + 1].x, line[i + 1].y); }
           ctx.stroke();
-        } else {
-          // 卡片连线按大类上色
-          const groups = new Map();
-          for (const e of sim.links) {
-            if (e.kind !== kind) continue;
-            const a = S[e.a], b = S[e.b];
-            if (!a.on || !b.on || (isLit(a.id) && isLit(b.id)) !== pass) continue;
-            if (kind === "same_episode" && !settings.episodes && !pass) continue;
-            const c = colorOf(byId.get(b.id));
-            if (!groups.has(c)) groups.set(c, []);
-            groups.get(c).push(a, b);
-          }
-          ctx.globalAlpha = pass ? base : base * dimAlpha * 2;
-          for (const [c, pts] of groups) {
-            ctx.strokeStyle = c; ctx.beginPath();
-            for (let i = 0; i < pts.length; i += 2) { ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[i + 1].x, pts[i + 1].y); }
-            ctx.stroke();
-          }
         }
       }
     }
     ctx.setLineDash([]);
-    // 节点
     const [wx0, wy0] = toWorld(-20, -20), [wx1, wy1] = toWorld(W + 20, H + 20);
     const memory = settings.color === "memory";
     for (const pass of [false, true]) {
       for (const s of S) {
-        if (!s.on || s.x < wx0 || s.x > wx1 || s.y < wy0 || s.y > wy1) continue;
-        const n = byId.get(s.id), lit = isLit(s.id);
-        if (lit !== pass) continue;
+        if (!s.on || s.kind === "root" || s.x < wx0 || s.x > wx1 || s.y < wy0 || s.y > wy1) continue;
+        const n = byId.get(s.id), lt = isLit(s.id);
+        if (lt !== pass) continue;
         const r = radiusPx(n) / k;
-        let color = n.kind === "root" ? theme.fg : colorOf(n), alpha = lit ? 1 : dimAlpha * 2.2;
+        let color = colorOf(n), alpha = lt ? 1 : dimAlpha * 2.2;
         if (n.kind === "gap" && memory) {
-          // 记忆着色：常忘的亮、带光晕；稳了的淡下去
           const weak = n.lapses >= 2;
           const fresh = 1 - clamp((n.stability || 0) / 30, 0, 1);
           alpha *= weak ? 1 : .3 + .6 * fresh;
-          if (weak && lit) { ctx.globalAlpha = .22; ctx.fillStyle = theme.err; ctx.beginPath(); ctx.arc(s.x, s.y, r * 2.6, 0, 7); ctx.fill(); }
+          if (weak && lt) { ctx.globalAlpha = .22; ctx.fillStyle = theme.err; ctx.beginPath(); ctx.arc(s.x, s.y, r * 2.6, 0, 7); ctx.fill(); }
           if (weak) color = theme.err;
         }
         ctx.globalAlpha = alpha;
         ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7);
         if (n.kind === "leaf" && !n.count) {
-          ctx.lineWidth = 1 / k; ctx.strokeStyle = color; ctx.globalAlpha = alpha * .55; ctx.stroke();
-        } else {
-          ctx.fillStyle = color; ctx.fill();
-          if (n.kind === "branch" || n.kind === "leaf") { ctx.globalAlpha = alpha * .35; ctx.fillStyle = theme.bg; ctx.beginPath(); ctx.arc(s.x, s.y, r * .45, 0, 7); ctx.fill(); }
-        }
-        if (n.role === "error" && !memory) { ctx.globalAlpha = alpha; ctx.lineWidth = 1.2 / k; ctx.strokeStyle = theme.err; ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.4 / k, 0, 7); ctx.stroke(); }
+          ctx.lineWidth = 1 / k; ctx.strokeStyle = color; ctx.globalAlpha = alpha * .7; ctx.stroke();
+        } else { ctx.fillStyle = color; ctx.fill(); }
+        // 说错的卡：外面一圈细环
+        if (n.role === "error" && !memory) { ctx.globalAlpha = alpha * .85; ctx.lineWidth = 1.1 / k; ctx.strokeStyle = theme.fg; ctx.beginPath(); ctx.arc(s.x, s.y, r + 1.8 / k, 0, 7); ctx.stroke(); }
         if (n.id === selected?.id) { ctx.globalAlpha = 1; ctx.lineWidth = 2 / k; ctx.strokeStyle = theme.fg; ctx.beginPath(); ctx.arc(s.x, s.y, r + 3.5 / k, 0, 7); ctx.stroke(); }
       }
     }
@@ -244,13 +318,14 @@ export function createGapMap(host, graph, options) {
     for (const s of S) {
       if (!s.on) continue;
       const n = byId.get(s.id);
-      if (!isLit(s.id) && focus) continue;
+      if (focus ? !focus.has(s.id) : lit && !lit.has(s.id)) continue;  // 变暗的节点不写字
       const [sx, sy] = toScreen(s.x, s.y);
       if (sx < -150 || sx > W + 150 || sy < -40 || sy > H + 40) continue;
       const lab = labelFor(n, k);
       if (!lab) continue;
       let pri = PRIORITY[n.kind] + (n.kind === "branch" ? n.depth * .4 : 0) - (n.kind === "gap" ? Math.min(n.encounters || 1, 5) * .05 : 0);
       if (n.id === selected?.id) pri = -2; else if (focus?.has(n.id)) pri -= 1.5;
+      if (!isLit(n.id)) pri += 3;
       cand.push({n, sx, sy, lab, pri, r: radiusPx(n)});
     }
     cand.sort((a, b) => a.pri - b.pri);
@@ -263,31 +338,25 @@ export function createGapMap(host, graph, options) {
       const {lab, n} = c, font = `${lab.weight} ${lab.size}px system-ui, -apple-system, "PingFang SC", sans-serif`;
       const w = wrap(lab.text, font, lab.long ? 180 : 150, lab.long ? 3 : 1);
       const h = w.lines.length * (lab.size + 3);
-      let x = c.sx, y = c.sy + c.r + 3;
-      // 选中的卡：长标签放到点的上方，下面留给它的叶子和同段的卡
+      const x = c.sx;
+      let y = c.sy + c.r + 3;
       if (n.id === selected?.id && n.kind === "gap") y = c.sy - c.r - 5 - h;
-      // 缩得很小时，大类的字放在点的外侧
-      if (n.kind === "category" && view.k < .5) {
-        const s = P(n.id), a = Math.atan2(s.y, s.x);
-        x = c.sx + Math.cos(a) * (c.r + 8 + w.width / 2); y = c.sy + Math.sin(a) * (c.r + 10) - h / 2;
-      }
       const box = [x - w.width / 2 - 2, y - 1, x + w.width / 2 + 2, y + h];
-      if (n.kind !== "root" && n.kind !== "category" && hits(...box)) continue;
+      if (hits(...box)) continue;
       placed.push(box); count++;
       ctx.font = font;
       ctx.globalAlpha = lab.fade * (isLit(n.id) ? 1 : .35);
       w.lines.forEach((line, i) => {
         const ly = y + i * (lab.size + 3);
         ctx.lineWidth = 3; ctx.strokeStyle = theme.bg; ctx.strokeText(line, x, ly);
-        ctx.fillStyle = n.kind === "gap" || n.kind === "leaf" ? theme.fg : n.kind === "root" ? theme.fg : colorOf(n);
-        if (n.kind === "branch" && !theme.light) ctx.fillStyle = theme.fg;
+        ctx.fillStyle = n.kind === "branch" ? (theme.light ? mix(baseColor(n.category), "#000000", .25) : mix(baseColor(n.category), "#ffffff", .45)) : theme.fg;
         ctx.fillText(line, x, ly);
       });
     }
     ctx.globalAlpha = 1;
   }
 
-  // ---------- 循环：力模拟、镜头动画、惯性，都静下来就停 ----------
+  // ---------- 循环 ----------
   let raf = 0, dirty = true, disposed = false;
   function wake() { dirty = true; if (!raf && !disposed) raf = requestAnimationFrame(frame); }
   function frame(t) {
@@ -297,16 +366,19 @@ export function createGapMap(host, graph, options) {
     if (anim) {
       const p = clamp((t - anim.t0) / anim.ms, 0, 1), e = ease(p);
       view.k = anim.from.k * Math.pow(anim.to.k / anim.from.k, e);
-      // 屏幕中心对着的世界点沿直线移动
       const cx = anim.from.cx + (anim.to.cx - anim.from.cx) * e, cy = anim.from.cy + (anim.to.cy - anim.from.cy) * e;
       view.x = W / 2 - cx * view.k; view.y = H / 2 - cy * view.k;
       if (p >= 1) anim = null;
       busy = true;
     }
     if (fling) {
+      const L = limits();
       view.x += fling.vx * 16; view.y += fling.vy * 16;
       fling.vx *= .92; fling.vy *= .92;
-      if (Math.hypot(fling.vx, fling.vy) < .02) fling = null;
+      // 甩到边界外：越出去减速越快，然后弹回
+      if (view.x < L.xlo || view.x > L.xhi) fling.vx *= .55;
+      if (view.y < L.ylo || view.y > L.yhi) fling.vy *= .55;
+      if (Math.hypot(fling.vx, fling.vy) < .02) { fling = null; settleBounds(); }
       busy = true;
     }
     if (busy || dirty) { draw(); dirty = false; }
@@ -314,45 +386,38 @@ export function createGapMap(host, graph, options) {
   }
   function animateTo(cx, cy, k, ms = 520) {
     const from = {k: view.k, cx: (W / 2 - view.x) / view.k, cy: (H / 2 - view.y) / view.k};
-    anim = {from, to: {k: clamp(k, .05, 8), cx, cy}, t0: performance.now(), ms};
+    anim = {from, to: {k: clamp(k, .03, 8), cx, cy}, t0: performance.now(), ms};
     fling = null; wake();
   }
-  // 让一组节点刚好装进屏幕；底部给信息条和按钮留位置
   function fitTo(ids, animate = true, maxK = 2.2) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of S) {
-      if (!s.on || ids && !ids.has(s.id)) continue;
-      // 用种子坐标：力模拟还没停时也能对准最后的位置
+      if (!s.on || s.kind === "root" || ids && !ids.has(s.id)) continue;
       const x = s.ax || s.x, y = s.ay || s.y;
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
     }
     if (!isFinite(x0) || !W) return;
-    const padX = 46, padTop = 30, padBottom = info.hidden ? 70 : 120;
-    const k = clamp(Math.min((W - padX * 2) / Math.max(x1 - x0, 1), (H - padTop - padBottom) / Math.max(y1 - y0, 1)), .05, maxK);
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + (padBottom - padTop) / 2 / k;
+    const ins = insets(), padX = 30;
+    const k = clamp(Math.min((W - padX * 2) / Math.max(x1 - x0, 1), (H - ins.top - ins.bottom) / Math.max(y1 - y0, 1)), .03, maxK);
+    if (!ids) fitK = k;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + (ins.bottom - ins.top) / 2 / k;
     if (animate) animateTo(cx, cy, k);
     else { view.k = k; view.x = W / 2 - cx * k; view.y = H / 2 - cy * k; wake(); }
   }
-  function zoomAt(factor, sx = W / 2, sy = H / 2) {
-    const k = clamp(view.k * factor, .05, 8), f = k / view.k;
-    view.x = sx - (sx - view.x) * f; view.y = sy - (sy - view.y) * f; view.k = k;
-    anim = null; wake();
-  }
 
   // ---------- 信息条 ----------
-  const infoTitle = info.querySelector("strong"), infoSub = info.querySelector("small"), infoBtn = info.querySelector("button");
   function showInfo(n) {
     if (n.kind === "gap") {
       infoTitle.textContent = n.label;
-      infoSub.textContent = [n.day && `${+n.day.slice(5, 7)}月${+n.day.slice(8)}日`, n.direction, pathOf(byId.get(n.leaf)).join(" › ")].filter(Boolean).join("　");
+      infoSub.textContent = [n.day && dayText(n.day), n.direction, pathOf(byId.get(n.leaf)).join(" › ")].filter(Boolean).join("　");
       infoBtn.textContent = "打开卡片 ›";
     } else {
-      infoTitle.textContent = pathOf(n).join(" · ") + " · " + n.count + " 张";
+      infoTitle.textContent = pathOf(n).join(" › ") + " · " + n.count + " 张";
       infoSub.textContent = n.example || "";
       infoBtn.textContent = n.count ? "在列表中查看 ›" : "";
     }
     infoBtn.hidden = !infoBtn.textContent;
-    info.hidden = false;
+    info.hidden = false; legend.classList.add("away");
   }
   infoBtn.addEventListener("click", () => {
     if (!selected) return;
@@ -360,12 +425,12 @@ export function createGapMap(host, graph, options) {
     const ids = [];
     const walk = m => { if (m.kind === "gap") ids.push(m.gap_id); for (const c of children.get(m.id) || []) walk(c); };
     walk(selected);
-    options.showList({...selected, id: pathOf(selected).join(" · ")}, ids);
+    options.showList({...selected, id: pathOf(selected).join(" › ")}, ids);
   }, on);
-
   function select(n) {
-    if (!n || n.kind === "root") { clearSelection(); fitTo(null); return; }
+    if (!n || n.kind === "root") { clearSelection(); return; }
     if (selected?.id === n.id && n.kind === "gap") { options.openCard(n); return; }
+    closeMenu(); closeCal();
     selected = n; focus = focusSet(n);
     showInfo(n);
     if (n.kind === "gap") {
@@ -374,26 +439,22 @@ export function createGapMap(host, graph, options) {
     } else fitTo(focus, true, 2.6);
     wake();
   }
-  function clearSelection() { selected = null; focus = null; info.hidden = true; wake(); }
+  function clearSelection() { selected = null; focus = null; info.hidden = true; legend.classList.toggle("away", !cal.hidden); wake(); }
 
   // ---------- 手势 ----------
   const pts = new Map();
-  let gesture = null, lastTap = 0;
+  let gesture = null, lastTap = 0, wheelTimer = 0;
   function hitTest(sx, sy) {
     let best = null, bestD = Infinity;
-    for (const s of S) {
-      if (!s.on) continue;
-      const n = byId.get(s.id);
-      if (focus && !focus.has(s.id)) continue;
-      const [x, y] = toScreen(s.x, s.y), d = Math.hypot(x - sx, y - sy), reach = Math.max(radiusPx(n) + 6, 14);
-      if (d < reach && d - (n.kind === "gap" ? 2 : 0) < bestD) { best = n; bestD = d; }
-    }
-    if (!best && focus) {  // 聚焦时也能点到变暗的点，直接换焦点
+    for (const pass of [true, false]) {
       for (const s of S) {
-        if (!s.on) continue;
-        const [x, y] = toScreen(s.x, s.y), d = Math.hypot(x - sx, y - sy);
-        if (d < 12 && d < bestD) { best = byId.get(s.id); bestD = d; }
+        if (!s.on || s.kind === "root") continue;
+        if (pass && focus && !focus.has(s.id)) continue;
+        const n = byId.get(s.id), [x, y] = toScreen(s.x, s.y), d = Math.hypot(x - sx, y - sy);
+        const reach = pass ? Math.max(radiusPx(n) + 6, 14) : 12;
+        if (d < reach && d - (n.kind === "gap" ? 2 : 0) < bestD) { best = n; bestD = d; }
       }
+      if (best || !focus) break;
     }
     return best;
   }
@@ -403,14 +464,14 @@ export function createGapMap(host, graph, options) {
     const [x, y] = local(e);
     pts.set(e.pointerId, {x, y});
     anim = null; fling = null; touched = true;
+    closeMenu();
     if (pts.size === 1) {
-      const hit = hitTest(x, y);
-      gesture = {type: "one", x0: x, y0: y, t0: performance.now(), node: hit, moved: false, vx: 0, vy: 0, lx: x, ly: y, lt: performance.now(), vx0: view.x, vy0: view.y};
+      gesture = {type: "one", x0: x, y0: y, t0: performance.now(), node: hitTest(x, y), moved: false, vx: 0, vy: 0,
+        lx: x, ly: y, lt: performance.now(), vx0: view.x, vy0: view.y, L: limits()};
     } else if (pts.size === 2) {
       if (gesture?.dragging) release();
       const [a, b] = [...pts.values()];
-      gesture = {type: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), k0: view.k,
-        w: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2)};
+      gesture = {type: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), k0: view.k, w: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2)};
     }
   }, on);
   canvas.addEventListener("pointermove", e => {
@@ -421,9 +482,13 @@ export function createGapMap(host, graph, options) {
     if (!g) return;
     if (g.type === "pinch" && pts.size >= 2) {
       const [a, b] = [...pts.values()];
-      const k = clamp(g.k0 * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(g.d0, 1), .05, 8);
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      view.k = k; view.x = mx - g.w[0] * k; view.y = my - g.w[1] * k;
+      const [kmin, kmax] = kRange();
+      // 缩放也有弹性：过了最小 / 最大还能再捏一点，松手弹回
+      const raw = Math.log(g.k0 * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(g.d0, 1));
+      const k = Math.exp(soft(raw, Math.log(kmin), Math.log(kmax), .6));
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, L = limits(k);
+      view.k = k;
+      view.x = soft(mx - g.w[0] * k, L.xlo, L.xhi, STRETCH()); view.y = soft(my - g.w[1] * k, L.ylo, L.yhi, STRETCH());
       wake(); return;
     }
     if (g.type !== "one") return;
@@ -432,12 +497,13 @@ export function createGapMap(host, graph, options) {
     const now = performance.now(), dt = Math.max(now - g.lt, 1);
     g.vx = (x - g.lx) / dt; g.vy = (y - g.ly) / dt; g.lx = x; g.ly = y; g.lt = now;
     if (g.node && g.node.kind !== "root") {
-      // 拖节点：钉在手指下，邻居被连线拽着走
       const s = P(g.node.id), [wx, wy] = toWorld(x, y);
       s.fx = wx; s.fy = wy; g.dragging = true;
       sim.alphaTarget = .25; sim.reheat(.25); wake();
     } else {
-      view.x = g.vx0 + (x - g.x0); view.y = g.vy0 + (y - g.y0); wake();
+      view.x = soft(g.vx0 + (x - g.x0), g.L.xlo, g.L.xhi, STRETCH());
+      view.y = soft(g.vy0 + (y - g.y0), g.L.ylo, g.L.yhi, STRETCH());
+      wake();
     }
   }, on);
   function release() {
@@ -448,39 +514,94 @@ export function createGapMap(host, graph, options) {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
     const g = gesture;
-    if (g?.type === "pinch") { if (pts.size === 0) gesture = null; else gesture = {type: "none"}; return; }
-    if (!g || g.type !== "one") { if (!pts.size) gesture = null; return; }
+    if (g?.type === "pinch") { gesture = pts.size ? {type: "none"} : null; if (!pts.size) settleBounds(); return; }
+    if (!g || g.type !== "one") { if (!pts.size) { gesture = null; settleBounds(); } return; }
     release();
     gesture = null;
-    if (e.type === "pointercancel") return;
+    if (e.type === "pointercancel") { settleBounds(); return; }
     const [x, y] = local(e);
     if (!g.moved && performance.now() - g.t0 < 450) {
       if (g.node) select(g.node);
       else {
         const now = performance.now();
-        if (now - lastTap < 320) { zoomAt(2, x, y); lastTap = 0; }
-        else { lastTap = now; if (selected) clearSelection(); }
+        if (now - lastTap < 320) { lastTap = 0; const [wx, wy] = toWorld(x, y); animateTo(wx, wy, Math.min(view.k * 2, kRange()[1]), 300); }
+        else { lastTap = now; if (selected) clearSelection(); else closeCal(); }
       }
     } else if (!g.dragging && performance.now() - g.lt < 80 && Math.hypot(g.vx, g.vy) > .25) {
       fling = {vx: g.vx, vy: g.vy}; wake();
-    }
+    } else settleBounds();
   }
   canvas.addEventListener("pointerup", up, on);
   canvas.addEventListener("pointercancel", up, on);
   canvas.addEventListener("wheel", e => {
-    e.preventDefault(); touched = true;
-    const [x, y] = local(e);
-    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0016)), x, y);
+    e.preventDefault(); touched = true; anim = null;
+    const [x, y] = local(e), [kmin, kmax] = kRange();
+    const k = clamp(view.k * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0016)), kmin, kmax), f = k / view.k;
+    view.x = x - (x - view.x) * f; view.y = y - (y - view.y) * f; view.k = k;
+    wake(); clearTimeout(wheelTimer); wheelTimer = setTimeout(settleBounds, 160);
   }, {passive: false, signal: life.signal});
 
-  area.querySelector('[data-map-action="fit"]').addEventListener("click", () => { clearSelection(); fitTo(filter.lit); }, on);
-  area.querySelector('[data-map-action="plus"]').addEventListener("click", () => animateTo((W / 2 - view.x) / view.k, (H / 2 - view.y) / view.k, view.k * 1.7, 260), on);
-  area.querySelector('[data-map-action="minus"]').addEventListener("click", () => animateTo((W / 2 - view.x) / view.k, (H / 2 - view.y) / view.k, view.k / 1.7, 260), on);
+  // ---------- 图例：点一类只亮这一类，再点恢复 ----------
+  function buildLegend() {
+    const cats = CATS.filter(c => byId.has(c));
+    legend.replaceChildren(...cats.map(c => el("button", {type: "button", "data-cat": c,
+      onclick: () => { filter.category = filter.category === c ? "" : c; applyFilter(); }},
+      el("i", {style: `background:${baseColor(c)}`}), c)));
+    for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
+    legend.classList.toggle("picking", !!filter.category);
+  }
+
+  // ---------- 日历：和土星一样从底部升起，点一天只亮那天的卡 ----------
+  let month = days.length ? days[days.length - 1].slice(0, 7) : new Date().toISOString().slice(0, 7);
+  function renderCal() {
+    const [y, m] = month.split("-").map(Number);
+    const first = new Date(y, m - 1, 1).getDay(), total = new Date(y, m, 0).getDate();
+    const now = new Date(Date.now() - 4 * 3600e3);
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const grid = el("div", {class: "gm-cal-grid"}, ...[..."日一二三四五六"].map(w => el("span", {class: "w"}, w)));
+    for (let i = 0; i < first; i++) grid.append(el("span"));
+    for (let d = 1; d <= total; d++) {
+      const key = `${month}-${String(d).padStart(2, "0")}`, n = dayCount.get(key) || 0;
+      grid.append(el("button", {type: "button", disabled: !n,
+        class: [n && "has", key === filter.day && "on", key === today && "today"].filter(Boolean).join(" "),
+        onclick: () => { filter.day = filter.day === key ? "" : key; applyFilter(); }}, String(d), el("i", {class: "dot"})));
+    }
+    const prev = days.some(d => d < month + "-01"), next = days.some(d => d > month + "-31");
+    const step = dir => { const t = new Date(y, m - 1 + dir, 1); month = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; renderCal(); };
+    const n = filter.day ? gapNodes.filter(matches).length : 0;
+    cal.replaceChildren(
+      el("div", {class: "gm-cal-top"},
+        el("button", {type: "button", class: "gm-cal-nav", "aria-label": "上个月", disabled: !prev, onclick: () => step(-1)}, "‹"),
+        el("span", {class: "gm-cal-title"}, `${y} 年 ${m} 月`),
+        el("button", {type: "button", class: "gm-cal-nav", "aria-label": "下个月", disabled: !next, onclick: () => step(1)}, "›"),
+        el("button", {type: "button", class: "gm-x", "aria-label": "收起日历", onclick: closeCal}, "×")),
+      grid,
+      el("div", {class: "gm-cal-day"}, filter.day
+        ? [el("span", {}, el("b", {}, dayText(filter.day)), `${n} 张${filter.category ? "（" + filter.category + "）" : ""}`),
+           el("button", {type: "button", onclick: () => { filter.day = ""; applyFilter(); }}, "看全部日期")]
+        : [el("span", {}, "有点的日子整理过 GAP，点一天只看那天的卡")]));
+  }
+  function openCal() { closeMenu(); clearSelection(); renderCal(); cal.hidden = false; legend.classList.add("away"); calBtn.classList.add("on"); }
+  function closeCal() {
+    if (cal.hidden) return false;
+    cal.hidden = true; calBtn.classList.remove("on"); legend.classList.toggle("away", !info.hidden);
+    if (lit && !selected) fitTo(lit.size > 1 ? lit : null);  // 日历收起，高亮的卡重新摆到屏幕中间
+    return true;
+  }
+
+  // ---------- 视图菜单 ----------
+  function openMenu() {
+    const item = (icon, label, sub, fn, attrs = {}) => el("button", {type: "button", role: "menuitem", ...attrs, onclick: () => { closeMenu(); fn(); }},
+      el("span", {class: "gm-mi", html: icon}), el("span", {}, el("b", {}, label), sub && el("small", {}, sub)));
+    menu.replaceChildren(
+      item(ICONS.saturn, "土星近景", "一个 GAP 一块石头", () => options.openSaturn?.()),
+      item(ICONS.play, "生长回放", "一天一天看图谱长出来", play, {disabled: days.length < 2}),
+      item(ICONS.gear, "图谱设置", "显示、外观、力的大小", openPanel));
+    menu.hidden = false; viewBtn.classList.add("on");
+  }
+  function closeMenu() { if (menu.hidden) return false; menu.hidden = true; viewBtn.classList.remove("on"); return true; }
 
   // ---------- 设置面板 ----------
-  const panel = document.createElement("div");
-  panel.className = "gm-panel"; panel.hidden = true;
-  const el = (tag, attrs = {}, ...kids) => { const x = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) if (k.startsWith("on")) x.addEventListener(k.slice(2), v, on); else if (v != null) x.setAttribute(k, v); x.append(...kids); return x; };
   const toggles = [["full", "完整分类骨架", "没有卡的分支也画出来"], ["cards", "GAP 卡片"], ["episodes", "一直显示同段连线", "关掉时，选中卡片才显示"]];
   const sliders = {
     外观: [["nodeSize", "节点大小", .5, 2.2], ["linkWidth", "连线粗细", .3, 3], ["textFade", "标签出现", .4, 2.5, "早", "晚"]],
@@ -495,13 +616,12 @@ export function createGapMap(host, graph, options) {
       shown.append(el("label", {class: "gm-row"}, el("span", {}, label, hint ? el("small", {}, hint) : ""), box));
     }
     const seg = el("div", {class: "gm-seg"});
-    for (const [v, label] of [["category", "按大类"], ["memory", "按记忆"]]) {
+    for (const [v, label] of [["category", "按大类"], ["memory", "按记忆"]])
       seg.append(el("button", {type: "button", "aria-pressed": String(settings.color === v), onclick: () => set("color", v)}, label));
-    }
     shown.append(el("div", {class: "gm-row"}, el("span", {}, "着色", el("small", {}, "按记忆：常忘的红亮，记牢的变淡")), seg));
     rows.push(shown);
-    for (const [title, list] of Object.entries(sliders)) {
-      const sec = el("section", {}, el("h4", {}, title));
+    for (const [name, list] of Object.entries(sliders)) {
+      const sec = el("section", {}, el("h4", {}, name));
       for (const [key, label, min, max, lo, hi] of list) {
         const input = el("input", {type: "range", min, max, step: .05, oninput: e => set(key, +e.target.value, false), onchange: () => saveSettings(settings)});
         input.value = settings[key];
@@ -509,40 +629,34 @@ export function createGapMap(host, graph, options) {
       }
       rows.push(sec);
     }
-    rows.push(el("footer", {},
-      el("button", {type: "button", class: "gm-play", onclick: () => { closePanel(); play(); }, disabled: days.length < 2 ? "" : null}, "▶ 生长回放"),
-      el("button", {type: "button", onclick: () => { settings = {...DEFAULTS}; saveSettings(settings); applyForces(); relayout(); buildPanel(); fitTo(null); }}, "恢复默认")));
+    rows.push(el("footer", {}, el("button", {type: "button", onclick: () => {
+      settings = {...DEFAULTS}; saveSettings(settings); applyForces(); relayout(); buildPanel(); fitTo(null); }}, "恢复默认")));
     panel.replaceChildren(...rows);
   }
   function set(key, value, save = true) {
     settings[key] = value;
     if (save) saveSettings(settings);
-    if (key === "full" || key === "cards") { clearSelection(); relayout(); setTimeout(() => fitTo(null), 60); }
-    else if (key in FORCES || key === "anchor") { applyForces(); sim.reheat(.45); }
+    if (key === "full" || key === "cards") { clearSelection(); relayout(); setTimeout(() => fitTo(lit), 60); }
+    else if (key in FORCES) { applyForces(); sim.reheat(.45); }
     if (key === "color") buildPanel();
     labelCache.clear(); wake();
   }
-  function openPanel() { buildPanel(); panel.hidden = false; }
+  function openPanel() { closeCal(); buildPanel(); panel.hidden = false; }
   function closePanel() { if (panel.hidden) return false; panel.hidden = true; return true; }
-  area.append(panel);
-  area.querySelector('[data-map-action="settings"]')?.addEventListener("click", () => panel.hidden ? openPanel() : closePanel(), on);
 
-  // ---------- 生长回放：一天一天长出来 ----------
-  const chip = el("button", {type: "button", class: "gm-chip", hidden: ""});
-  area.append(chip);
+  // ---------- 生长回放 ----------
   let playing = 0;
   function play() {
     if (playing || days.length < 2) return;
-    clearSelection();
+    clearSelection(); closeCal();
     let i = 0;
     until = days[0]; relayout(); fitTo(null);
     const step = () => {
-      const day = days[i], n = nodes.filter(x => x.kind === "gap" && x.day <= day).length;
-      chip.textContent = `${+day.slice(5, 7)}月${+day.slice(8)}日 · ${n} 张　■`;
+      const day = days[i], n = gapNodes.filter(x => x.day <= day).length;
+      chip.textContent = `${dayText(day)} · ${n} 张　■`;
       until = day; relayout();
       i++;
-      if (i < days.length) playing = setTimeout(step, clamp(9000 / days.length, 260, 700));
-      else playing = setTimeout(stop, 1400);
+      playing = setTimeout(i < days.length ? step : stop, i < days.length ? clamp(9000 / days.length, 260, 700) : 1400);
     };
     chip.hidden = false; step();
   }
@@ -550,36 +664,22 @@ export function createGapMap(host, graph, options) {
   chip.addEventListener("click", stop, on);
 
   // ---------- 生命周期 ----------
-  const page = area.closest("#page-gaps");
-  const sizePage = () => { if (page) page.style.height = `calc(100dvh - ${Math.max(0, page.getBoundingClientRect().top)}px)`; };
-  sizePage();
-  addEventListener("resize", sizePage, on);
-  const ro = new ResizeObserver(resize); ro.observe(host);
+  const ro = new ResizeObserver(resize); ro.observe(root);
   const mo = new MutationObserver(readTheme); mo.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]});
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", readTheme, on);
   readTheme();
   relayout(true);
   resize();
+  applyFilter(false);
   requestAnimationFrame(() => options.loaded?.());
 
   return {
-    update(ids, category, day, query) {
-      const was = filter.active, key = [category, day, query].join("|"), changed = key !== filter.key;
-      filter = {active: !!(category || day || query), ids: new Set(ids), key};
-      filter.lit = litFromFilter();
-      clearSelection();
-      if (!changed) return;
-      if (filter.active) fitTo(filter.lit && filter.lit.size > 1 ? filter.lit : null);
-      else if (was) fitTo(null);
-    },
-    setFull(value) { if (settings.full !== !!value) set("full", !!value); },
-    openSettings: openPanel,
+    // 返回键：先收起最上面那层（菜单、日历、设置、回放、选中），都没有就返回 false
+    back() { return closeMenu() || closePanel() || closeCal() || (playing ? (stop(), true) : false) || (selected ? (clearSelection(), true) : false); },
     screenOf(id) { const s = P(id); return s?.on ? toScreen(s.x, s.y) : null; },  // 界面检查脚本用
-    closePanel: () => closePanel() || (selected ? (clearSelection(), true) : false),
     destroy() {
-      disposed = true; stop(); cancelAnimationFrame(raf); life.abort(); ro.disconnect(); mo.disconnect();
-      if (page) page.style.height = "";
-      panel.remove(); chip.remove(); canvas.remove(); info.hidden = true;
+      disposed = true; stop(); cancelAnimationFrame(raf); clearTimeout(wheelTimer); life.abort(); ro.disconnect(); mo.disconnect();
+      root.replaceChildren();
     },
   };
 }
