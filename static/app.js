@@ -3638,7 +3638,7 @@ async function drawGapMap(list) {
     if (!gapMap) {
       status.hidden = false; status.textContent = "正在打开图谱…";
       graphData ??= api("/api/gap-graph");
-      const [module, graph] = await Promise.all([import("/static/gap-map.js?v=obs1"), graphData]);
+      const [module, graph] = await Promise.all([import("/static/gap-map.js?v=obs2"), graphData]);
       if (!gapMapOpen || request !== gapMapRequest) return;
       gapMap = module.createGapMap($("#gap-map-canvas"), graph, {
         account: state.status?.username, openCard: n => openUnitSheet(n.unit_id,n.gap_id),

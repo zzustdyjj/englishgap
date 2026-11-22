@@ -264,6 +264,8 @@ export function createGapMap(host, graph, options) {
       const w = wrap(lab.text, font, lab.long ? 180 : 150, lab.long ? 3 : 1);
       const h = w.lines.length * (lab.size + 3);
       let x = c.sx, y = c.sy + c.r + 3;
+      // 选中的卡：长标签放到点的上方，下面留给它的叶子和同段的卡
+      if (n.id === selected?.id && n.kind === "gap") y = c.sy - c.r - 5 - h;
       // 缩得很小时，大类的字放在点的外侧
       if (n.kind === "category" && view.k < .5) {
         const s = P(n.id), a = Math.atan2(s.y, s.x);
