@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import hashlib
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -17,6 +18,17 @@ import httpx
 from app import config, markers
 from app.grammar_points import GRAMMAR_POINTS
 from app.night_gap_scope import worker_settings
+
+
+def too_small(data):
+    """True when the image cannot be decoded or a side is 10 px or less."""
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(BytesIO(data)) as image:
+            return min(image.size) <= 10
+    except Exception:
+        return True
 
 account, account_data, report_root = worker_settings()
 
@@ -175,7 +187,12 @@ if with_images:
             assert path.is_relative_to(root)
             mime = mimetypes.guess_type(path.name)[0]
             assert mime in {'image/jpeg','image/png','image/webp'}
-            encoded = base64.b64encode(path.read_bytes()).decode('ascii')
+            data = path.read_bytes()
+            if too_small(data):
+                # The model rejects the whole request when any image side is 10 px or less (a broken upload).
+                user_content.append({'type':'text','text':f"消息 {msg['id']} 附图 {index}/{len(attached)}：图片损坏，已跳过。"})
+                continue
+            encoded = base64.b64encode(data).decode('ascii')
             user_content.append({'type':'text','text':f"消息 {msg['id']} 附图 {index}/{len(attached)}："})
             user_content.append({'type':'image_url','image_url':{'url':f'data:{mime};base64,{encoded}'}})
     if pending:
