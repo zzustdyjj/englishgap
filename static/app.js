@@ -56,6 +56,7 @@ const PAGES = {
   settings: { title: "设置", load: () => loadSettings() },
   export: { title: "导出", load: () => loadExportTab() },
   review: { title: "复习", load: () => loadReview() },
+  graph: { title: "图谱", load: () => openGraph() },
   "grouped-review": { title: "复习", load: () => window.GroupedReview.load() },
 };
 let currentPage = null, navigationEpoch = 0;
@@ -63,7 +64,8 @@ let currentPage = null, navigationEpoch = 0;
 const navStack = [];
 
 function showPage(name, { back = false, messageId = null } = {}) {
-  if (currentPage === "gaps" && name !== "gaps") { closeGraph(); graphUnmount(); gapBranchFilter = null; }
+  if (currentPage === "gaps" && name !== "gaps") gapBranchFilter = null;
+  if (currentPage === "graph" && name !== "graph") { closeGraph(); graphUnmount(); }
   closeMessageTools();
   window.MessageActions?.close();
   navigationEpoch++;
@@ -125,12 +127,6 @@ function closeDrawerOnNarrow() {
 $("#menu-btn").addEventListener("click", () => (subLevel() ? subLevel().back() : toggleDrawer()));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
-// 一级菜单「图谱」：先到 GAP 库，再整屏滑进图谱（返回时回到 GAP 库的列表）
-$("#nav-graph").addEventListener("click", () => {
-  if (currentPage !== "gaps") showPage("gaps");
-  document.body.classList.remove("drawer-open");
-  openGraph();
-});
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -1453,7 +1449,6 @@ let drawerWidth = 0; // 每帧都读 offsetWidth 会逼浏览器排版，记下�
 const drawerW = () => drawerWidth || (drawerWidth = $("#drawer").offsetWidth || 272);
 function navTarget() {
   const b = document.body.classList;
-  if (b.contains("graph-open")) return -innerWidth;
   if (b.contains("drawer-open") && !isWide()) return drawerW();
   return 0;
 }
@@ -1469,7 +1464,7 @@ function navStyles(x) {
     [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
     [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
     [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
-    [navEls.graph, { transform: `translate3d(${W + x}px,0,0)` }], // 右边那一层：GAP 视图（图谱 / 土星近景）
+    [navEls.graph, { transform: currentPage === "graph" ? "none" : `translate3d(${W}px,0,0)` }], // 图谱页：整屏一层，抽屉盖在它上面
     [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
     [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
   ];
@@ -1478,7 +1473,6 @@ function navStyles(x) {
 function navSide(x) {
   const W = innerWidth, dw = drawerW();
   Iris.pan(Math.min(0, x) * 0.3);
-  if (x < 0) { graphMount(); if (gapMap?.mode === "saturn") saturnShow(); }
   // 停在土星上、或抽屉完全打开时，底下的雾定格（盖着深色 / 毛玻璃，看不出来），省 GPU；一拖动就接着流
   const irisOn = currentPage === "home" && !((x <= -W || x >= dw) && !nav.drag && !nav.spring);
   if (irisOn !== nav.irisOn) { nav.irisOn = irisOn; Iris.show(irisOn); }
@@ -1552,7 +1546,8 @@ function navSettle(s) {
   navApply();
   for (const a of nav.anims) a.cancel();
   nav.anims = [];
-  if (nav.x >= 0) saturnHide(); // 回到列表、首页或抽屉：土星停下不画
+  // 土星只在图谱页、土星形态、抽屉收着时画；抽屉完全盖上或去了别的页就停
+  if (currentPage === "graph" && gapMap?.mode === "saturn" && nav.x === 0) saturnShow(); else saturnHide();
   for (const fn of nav.settled.splice(0)) fn();
 }
 // 等这次滑动落定再做（拉数据、重绘列表）：动画中途插进来的活会让它顿一下
@@ -1586,8 +1581,7 @@ function dragMove(x, y) {
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
-  const lo = d.from === "graph" || (d.from === "page" && currentPage === "gaps") ? -innerWidth : 0;
-  const hi = d.from === "graph" || isWide() ? 0 : drawerW();
+  const lo = 0, hi = isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
   if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
@@ -1601,12 +1595,9 @@ function dragEnd() {
   nav.rightAt = nav.edgeBackAt = 0;
   const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
   let dest;
-  if (nav.x < 0) dest = v < -0.5 ? "graph" : v > 0.5 ? "home" : -nav.x > innerWidth / 2 ? "graph" : "home";
-  else dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
+  dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
   if (isWide() && dest === "drawer") dest = "home";
   const b = document.body.classList;
-  b.toggle("graph-open", dest === "graph");
-  $("#graph-layer").setAttribute("aria-hidden", String(dest !== "graph"));
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
@@ -1675,10 +1666,7 @@ window.irisBack = () => {
   if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
   if (closeLightbox()) return true;
   if (closeSheet()) return true; // 卡片详情盖在 GAP 视图上：先关卡片
-  if (b.contains("graph-open")) { // GAP 视图：先收设置、日历、选中、隐藏文字，再退回列表
-    if (gapMap?.back()) return true;
-    closeGraph(); return true;
-  }
+  if (currentPage === "graph" && !b.contains("drawer-open") && gapMap?.back()) return true; // 图谱：先收设置、日历、选中、隐藏文字
   // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
   if ((nav.drag?.from === "home" && nav.drag.axis === "x" && nav.x > 0)
       || (nav.edgeBackAt && performance.now() - nav.edgeBackAt < 800)) {
@@ -1710,7 +1698,7 @@ window.irisBack = () => {
   toast("再按一次返回键退出", 2000);
   return true;
 };
-const DRAWER_PAGES = new Set(["gaps", "grouped-review", "materials", "settings", "history", "chat"]);
+const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
 
 // 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
@@ -1839,15 +1827,14 @@ addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
   if (m.type === "saturn:ready") { if (saturnFilter) saturnTell(saturnFilter); if (saturnShown) saturnTell(saturnShowMsg()); }
-  // 土星里从左边那一条往右划：整层（GAP 视图）跟手退回列表
-  else if (m.type === "saturn:drag-start") dragStart("graph", m.x, m.y, "x");
-  else if (m.type === "saturn:drag" && nav.drag?.from === "graph") dragMove(m.x, m.y);
-  else if (m.type === "saturn:drag-end" && nav.drag?.from === "graph") dragEnd();
+  // 土星里从左边那一条往右划：和别的页面一样拉出功能栏
+  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
+  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
+  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
   else if (m.type === "saturn:open-gap") openUnitSheet(m.unitId, m.gapId); // 点了石头：和图谱同一张卡片详情
-  else if (m.type === "saturn:close") closeGraph();
+  else if (m.type === "saturn:close") window.irisBack();
   else if (m.type === "saturn:haptic") haptic(m.kind);
   else if (m.type === "saturn:discuss") { // 点了“和 Iris 聊这个”：回到 Iris，她醒来就问这一条
-    closeGraph();
     if (currentPage !== "home") showPage("home");
     recallAsk({ gap_id: m.gapId });
   }
@@ -3591,9 +3578,10 @@ function graphMount() {
       openCard: n => openUnitSheet(n.unit_id, n.gap_id),
       // 点了分支「在列表中查看」：回到列表，只看这一枝
       showList: (n, ids) => {
+        showPage("gaps");
         gapState.category = n.category; gapState.day = "";
         gapBranchFilter = n.kind === "category" ? null : { id: n.id, category: n.category, ids: new Set(ids) };
-        closeGraph(); renderGaps();
+        renderGaps();
       },
       // 切到土星：装好、显出来；切回图谱：土星停下
       saturn: {
@@ -3617,26 +3605,21 @@ function graphUnmount() {
   gapMapRequest++; graphMount.pending = false;
   gapMap?.destroy(); gapMap = null;
 }
-function openGraph() {
-  if (currentPage !== "gaps") return;
+async function openGraph() {
   graphMount();
   document.body.classList.add("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "false");
+  // 点卡片要用 GAP 库的数据（直接从菜单进图谱、还没开过 GAP 库时补拉一次）
+  if (!gapState.all.length) { const epoch = navigationEpoch; const gaps = await api("/api/gaps").catch(() => null); if (gaps && epoch === navigationEpoch) gapState.all = gaps; }
 }
 function closeGraph() {
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }
-// 一级菜单里高亮「图谱」还是「GAP 库」：跟着图谱开没开
-new MutationObserver(() => {
-  const open = document.body.classList.contains("graph-open");
-  $("#nav-graph").classList.toggle("active", open);
-  document.querySelector('.nav-item[data-page="gaps"]')?.classList.toggle("active", currentPage === "gaps" && !open);
-}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-// 图谱左边缘：往右划回到列表（整屏跟手）
+// 图谱左边缘：往右划拉出功能栏（和别的页面一样跟手）
 $("#graph-layer").addEventListener("pointerdown", (e) => {
-  if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide()) return;
-  dragStart("graph", e.clientX, e.clientY, "x", e.pointerId);
+  if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide() || document.body.classList.contains("drawer-open")) return;
+  dragStart("page", e.clientX, e.clientY, "x", e.pointerId);
 });
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();

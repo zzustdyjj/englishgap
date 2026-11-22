@@ -1204,10 +1204,8 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
   #graph-layer { transform: translateX(100%); visibility: hidden; transition: transform .55s cubic-bezier(.22,.8,.24,1), visibility 0s .55s; }
   body.graph-open #graph-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
 }
-/* 左边缘：往右划回到列表，和土星一样淡淡地提示一下 */
-.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; z-index: 4; touch-action: none;
-  background: linear-gradient(90deg, rgba(255, 190, 150, .06), transparent); }
-.gm-edge::after { content: "‹"; position: absolute; left: 6px; top: 50%; transform: translateY(-50%); color: var(--iris-muted); font-size: 18px; opacity: .45; }
+/* 左边缘：往右划拉出功能栏（不画提示，和别的页面一样） */
+.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; z-index: 4; touch-action: none; }
 .gm-canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: grab; }
 .gm-canvas:active { cursor: grabbing; }
 /* 顶部：中间一行淡淡的当前筛选，右上日历和视图（同土星） */
