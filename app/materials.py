@@ -322,11 +322,34 @@ def _expand(url: str) -> str:
 
 
 
+_bili_cookie: str | None = None
+
+
+def _bili_guest_cookie(fresh: bool = False) -> str:
+    """B 站接口（2026-11 起）不带访客 cookie（buvid3/buvid4）会 412：先向它领一个，不用登录。"""
+    global _bili_cookie
+    if _bili_cookie is None or fresh:
+        import json
+        req = urllib.request.Request("https://api.bilibili.com/x/frontend/finger/spi",
+                                     headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r).get("data") or {}
+        _bili_cookie = f"buvid3={d.get('b_3', '')}; buvid4={d.get('b_4', '')}"
+    return _bili_cookie
+
+
 def _bili_get(url: str, raw: bool = False):
     import json
-    req = urllib.request.Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read() if raw else json.load(r)
+    for attempt in range(2):
+        req = urllib.request.Request(url, headers={"User-Agent": BILI_UA, "Referer": "https://www.bilibili.com/",
+                                                   "Origin": "https://www.bilibili.com",
+                                                   "Cookie": _bili_guest_cookie(fresh=attempt > 0)})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read() if raw else json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 412 or attempt:  # 412：cookie 可能过期了，换一个再试一次
+                raise
 
 
 def _download_bilibili(bvid: str, page: int) -> tuple[str, dict]:
