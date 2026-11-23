@@ -85,9 +85,13 @@ def load_day(data_dir: Path, day: str):
     start, end = window(day)
     db = sqlite3.connect((data_dir / "app.db").as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
-    rows = db.execute("""SELECT id, role, text, image_path, more_images, audio_path, kind, correction FROM messages
+    rows = db.execute("""SELECT id, role, text, image_path, more_images, audio_path, kind, correction, conversation_id FROM messages
         WHERE deleted_at IS NULL AND role IN ('user','assistant') AND created_at >= ? AND created_at < ?
         ORDER BY created_at, id""", (start, end)).fetchall()
+    # 从 GAP 库「继续聊」开的会话：告诉模型这段是围绕哪张卡聊的
+    topics = {}
+    if any(r["name"] == "gap_id" for r in db.execute("PRAGMA table_info(conversations)")):
+        topics = {r["id"]: r["title"] for r in db.execute("SELECT id, title FROM conversations WHERE gap_id IS NOT NULL")}
     db.close()
     transcript, images = [], {}
     for row in rows:
@@ -99,7 +103,11 @@ def load_day(data_dir: Path, day: str):
         item = {"id": row["id"], "role": "user" if row["role"] == "user" else "iris", "text": text}
         if row["role"] == "user" and row["audio_path"]:
             item["input"] = "voice"
-        edits = [e for e in (json.loads(row["correction"] or "null") or {}).get("edits") or [] if e.get("original")]
+        if row["conversation_id"] in topics:
+            item["topic"] = f"从 GAP 库继续聊：{topics[row['conversation_id']]}"
+        # zh：语音里的中文换成英文，只是显示用，不是学习者的错
+        edits = [e for e in (json.loads(row["correction"] or "null") or {}).get("edits") or []
+                 if e.get("original") and e.get("type") != "zh"]
         if row["role"] == "user" and edits:
             item["corrections"] = [{"type": e.get("type"), "original": e["original"], "suggested": e.get("replacement")}
                                    for e in edits]

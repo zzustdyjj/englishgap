@@ -29,6 +29,7 @@ from .serializers import message_out, gap_out, attempt_out, _image_url
 from .api import memory as memory_api, templates as templates_api, trash as trash_api
 from .api.grouped_review import router as grouped_review_router
 from . import trash
+from . import gap_discuss
 from .template_store import resolve_spec as _resolve_spec
 from .uploads import save_audio_chunks, save_images
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Unit
@@ -306,6 +307,12 @@ def today_session(prefer: int | None = None, db: Session = Depends(get_db)):
 def new_session(body: ConversationPatch | None = None, db: Session = Depends(get_db)):
     """新建一个会话（算在今天）。"""
     return get_conversation(daily.new_session(db, title=body.title if body else None).id, db)
+
+
+@app.post("/api/gaps/{gap_id}/discuss")
+def discuss_gap(gap_id: int, db: Session = Depends(get_db)):
+    """GAP 库 / 图谱里点「继续聊」：开一段围绕这个 GAP 的新会话。"""
+    return get_conversation(gap_discuss.start(db, _get_gap(db, gap_id)).id, db)
 
 
 @app.get("/api/sessions")
@@ -952,6 +959,7 @@ def _chat_history(conv: Conversation, current_audio: str | None = None, voice_mo
     system = (CHAT_SYSTEM + (VOICE_MODE_RULES if voice_mode else "")
               + (memory.context_block(db) if db is not None else "")  # agent.md + 用户画像
               + _materials_context(conv, listen_pos, listen or _listen_state(None, listen_pos))
+              + (gap_discuss.context_block(db, conv) if db is not None and conv.gap_id else "")  # 从 GAP 库「继续聊」
               + weave_context
               + (_drill_block(db, conv, live=live) if db is not None else ""))  # 用户说“考考我”时专门复习
     if conv.summary:
@@ -1333,11 +1341,14 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
     """AI 先开口：“陪我聊”附上资料后先开个头；或者首页点了一条 GAP，寒暄一句就问它（gap_id）。
     打字时逐段流式（delta）；语音对话里逐句合成（sentence / pcm / audio_fail / marker）。最后是 done（保存好的消息）。"""
     conv = _get_conv(db, conv_id)
-    gap = _get_gap(db, body.gap_id) if body and body.gap_id else None
-    if gap is None and not any(m.role == "material" for m in conv.messages):
+    discuss = bool(body and body.discuss and conv.gap_id)
+    gap = _get_gap(db, body.gap_id) if body and body.gap_id and not discuss else None
+    if gap is None and not discuss and not any(m.role == "material" for m in conv.messages):
         raise HTTPException(400, "先附上一份资料")
-    spoken = gap is not None or conv.source == "voice"
-    if gap is not None:  # 这句请求不存进对话，Iris 的回答（带 [复习:编号]）照常存
+    spoken = gap is not None or discuss or conv.source == "voice"
+    if discuss:  # 「继续聊」：GAP 已经在系统提示里，这句开场请求不存进对话
+        history = _chat_history(conv, voice_mode=True) + [{"role": "user", "content": gap_discuss.OPENER}]
+    elif gap is not None:  # 这句请求不存进对话，Iris 的回答（带 [复习:编号]）照常存
         history = _chat_history(conv, voice_mode=True) + [_recall_turn(gap)]
     else:
         history = _chat_history(conv, voice_mode=spoken, opener=True)

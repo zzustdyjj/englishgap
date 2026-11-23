@@ -751,6 +751,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .gap-library-actions button { min-height: 44px; }
 .gap-library-actions .more-btn { min-width: 44px; }
 .gap-context { color: var(--iris-fg); background: var(--accent-soft); border-color: var(--accent-line); }
+.gap-discuss { color: var(--primary-text); background: var(--primary); border-color: var(--primary); font-weight: 600; }
 .gap-review-options { margin-top: 12px; }
 .gap-review-options summary { color: var(--iris-muted); cursor: pointer; }
 .gap-library-card .editor > label, .gap-review-options > label { display: block; margin-top: 8px; }

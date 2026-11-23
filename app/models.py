@@ -25,6 +25,8 @@ class Conversation(Base):
     material_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"))
     # 一天一个会话：这一天的日期（如 2026-10-14，以凌晨 4 点为界）；旧的普通对话为空
     day: Mapped[str | None] = mapped_column(String(10), index=True)
+    # 从 GAP 库「继续聊」开的会话：围绕哪个 GAP（整段对话 Iris 都知道）
+    gap_id: Mapped[int | None] = mapped_column()
     # 结束后的整理：""（没在整理）| running | failed；失败原因放 organize_error
     organize_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
     organize_error: Mapped[str | None] = mapped_column(Text)

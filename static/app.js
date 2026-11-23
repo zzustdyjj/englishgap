@@ -1223,7 +1223,7 @@ async function startDiscussionWhenReady(materialId, status) {
 }
 
 // 语音对话里逐句播出来（和语音回复一样）；打字时逐段显示
-async function startDiscussion(gapId = null) {
+async function startDiscussion(gapId = null, { discuss = false } = {}) {
   const convId = state.convId;
   const voiceMode = state.mode === "voice";
   const turn = ++speech.turn;
@@ -1244,8 +1244,8 @@ async function startDiscussion(gapId = null) {
   let reply = "";
   let failed = false;
   try {
-    const res = await fetch(`/api/conversations/${convId}/opener`, gapId
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gap_id: gapId }) }
+    const res = await fetch(`/api/conversations/${convId}/opener`, gapId || discuss
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gap_id: gapId, discuss }) }
       : { method: "POST" });
     if (res.status === 401) return (location.href = "/login");
     if (!res.ok) {
@@ -3961,7 +3961,19 @@ function renderLibraryGap(g) {
     imageUrls.length > 0 && h("div", { class: "gap-library-images" }, ...imageUrls.map((url, index) =>
       h("button", { type: "button", "aria-label": `查看图片 ${index + 1}`, onclick: () => openLightbox(url) },
         h("img", { src: url, alt: "", loading: "lazy" })))),
-    h("div", { class: "gap-library-actions" }, context, more), tools);
+    h("div", { class: "gap-library-actions" }, context,
+      h("button", { type: "button", class: "gap-discuss", onclick: () => discussGap(g) }, "继续聊"), more), tools);
+}
+
+// 「继续聊」：开一段围绕这个 GAP 的新会话，回到首页，Iris 先开口
+async function discussGap(g) {
+  if (state.sending) return toast("等 Iris 回答完再开新话题");
+  unlockAudio();
+  const conv = await api(`/api/gaps/${g.id}/discuss`, jsonBody("POST", {})).catch((err) => toast(err.message, 4000));
+  if (!conv) return;
+  closeSheet();
+  await switchSession(conv.id, "home");
+  startDiscussion(null, { discuss: true });
 }
 
 function renderLibraryGapMenu(g, area) {

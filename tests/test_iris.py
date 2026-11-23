@@ -618,3 +618,32 @@ def test_added_markers_keeps_prepended_video_action():
     assert markers.added(before, after) == [{"kind": "listen_open", "material_id": 42}]
     assert markers.added("[继续]", "[继续][继续]") == [{"kind": "resume"}]
     assert markers.added("[继续][收起视频]", "[收起视频][继续]") == []
+
+
+def test_continue_talking_about_a_gap():
+    """GAP 库「继续聊」：新会话以这个 GAP 命名，Iris 整段都知道它和原对话附近的几句，先开口。"""
+    cid = _fresh_today()
+    _say(cid, "split the bill 是什么意思")
+    client.post(f"/api/conversations/{cid}/end")
+    _wait_organized(cid)
+    g = next(g for g in client.get("/api/gaps").json() if g["unit"]["display"] == "split the bill")
+    conv = client.post(f"/api/gaps/{g['id']}/discuss").json()
+    again = client.post(f"/api/gaps/{g['id']}/discuss").json()
+    assert conv["id"] != again["id"] and conv["id"] != cid  # 每次都开新的
+    assert conv["title"] == (g["card"]["title"] or "split the bill") and conv["day"] == daily.day_key()
+    from app.main import _chat_history
+    with SessionLocal() as db:
+        system = _chat_history(db.get(Conversation, conv["id"]))[0]["content"]
+    assert "继续聊" in system and "学习者：split the bill 是什么意思" in system
+    r = client.post(f"/api/conversations/{conv['id']}/opener", json={"discuss": True})
+    assert r.status_code == 200 and '"done"' in r.text
+    msgs = client.get(f"/api/conversations/{conv['id']}").json()["messages"]
+    assert [m["role"] for m in msgs] == ["assistant"]  # 开场请求不存，Iris 的话存
+    # 晚上整理：这段会话标上是围绕哪张卡聊的
+    import importlib.util, sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("gap_episodes", Path(config.BASE_DIR) / "scripts" / "night_gap" / "gap_episodes.py")
+    mod = importlib.util.module_from_spec(spec); sys.modules["gap_episodes"] = mod; spec.loader.exec_module(mod)
+    _say(conv["id"], "so I can say let's split it?")
+    transcript, _ = mod.load_day(config.DATA_DIR, daily.day_key())
+    assert any(m.get("topic", "").endswith(conv["title"]) for m in transcript)

@@ -28,6 +28,7 @@ class AttachIn(BaseModel):
 
 class OpenerIn(BaseModel):
     gap_id: int | None = None
+    discuss: bool = False  # 「继续聊」开的会话：Iris 先开口，回顾这个 GAP、引出话题
 
 
 class MisheardIn(BaseModel):

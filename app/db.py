@@ -39,6 +39,7 @@ _ADDED_COLUMNS = [
     ("gaps", "streak", "INTEGER NOT NULL DEFAULT 0"),
     ("units", "ignored", "BOOLEAN NOT NULL DEFAULT 0"),
     ("conversations", "auto_titled", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("conversations", "gap_id", "INTEGER"),
     ("record_batches", "results", "JSON"),
     ("record_batches", "before", "JSON"),
     ("messages", "misheard", "BOOLEAN NOT NULL DEFAULT 0"),
