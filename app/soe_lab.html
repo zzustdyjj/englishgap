@@ -144,7 +144,7 @@ async function start() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
   } catch (e) { return status("拿不到麦克风：" + e.message); }
-  const res = await fetch("/api/soe/session", { method: "POST", headers: { "Content-Type": "application/json" },
+  const res = await fetch("/api/soe/session", { method: "POST", headers: { "Content-Type": "application/json", "X-Saturn-Request": "1" },
     body: JSON.stringify({ mode: mode.id, ref, coeff: +$("#coeff").value, intermediate: $("#inter").checked }) });
   if (!res.ok) { stream.getTracks().forEach((t) => t.stop()); return status((await res.json().catch(() => ({}))).detail || `出错了（${res.status}）`); }
   const { url } = await res.json();
