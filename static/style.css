@@ -218,7 +218,7 @@ input[type=search], input:not([type]) { border: 1px solid var(--border); backgro
 #attach-menu small { color: var(--muted); font-size: 12px; }
 
 /* 标在用户原句上的改正 */
-.fix { cursor: pointer; }
+.fix { cursor: default; }
 .fix-error del { color: var(--danger); text-decoration: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 2px; }
 .fix-error ins { color: var(--danger); text-decoration: none; font-weight: 600; }
 .fix-style .fix-orig { text-decoration: underline wavy var(--primary); text-underline-offset: 4px; }
@@ -1503,3 +1503,63 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .rename-input { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px 12px; margin: 0 0 14px; }
 #day-list .day-new { color: var(--iris-c2); font-weight: 600; }
 .day-note { display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* 语音里说的中文：划掉，换成英文 */
+.fix-zh del { color: var(--muted); text-decoration: line-through; opacity: .7; }
+.fix-zh ins { color: var(--primary); text-decoration: none; font-weight: 600; }
+.vs-line .fix-zh del { color: var(--iris-muted); }
+.vs-line .fix-zh ins { color: var(--iris-c2); }
+
+/* 练这句 */
+.pr-overlay { position: fixed; inset: 0; z-index: 400; background: var(--scrim); display: flex; align-items: flex-end; justify-content: center; }
+.pr-sheet { width: 100%; max-width: 560px; max-height: 92vh; display: flex; flex-direction: column; background: var(--card); color: var(--text);
+            border-radius: 18px 18px 0 0; border: 1px solid var(--border); border-bottom: 0; padding-bottom: var(--sab); }
+.pr-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
+.pr-head b { font-size: 15px; letter-spacing: .06em; }
+.pr-x { border: 0; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; padding: 4px 8px; }
+.pr-body { overflow-y: auto; padding: 4px 16px 18px; }
+.pr-text { font-size: 19px; line-height: 1.5; margin: 6px 0 10px; }
+.pr-flow details { margin: 0 0 12px; font-size: 13px; }
+.pr-flow summary { color: var(--muted); cursor: pointer; padding: 4px 0; }
+.pr-fl { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px 0; margin: 8px 0; }
+.pr-fw { display: inline-flex; flex-direction: column; align-items: center; padding: 0 2px; }
+.pr-fw b { font-weight: 500; font-size: 15px; }
+.pr-fw i { font-style: normal; font-size: 11.5px; color: var(--muted); }
+.pr-fw.weak b { opacity: .55; }
+.pr-fw.weak i { color: var(--primary); }
+.pr-fj { display: inline-flex; flex-direction: column; align-items: center; min-width: 8px; color: var(--primary); }
+.pr-fj b { font-size: 15px; }
+.pr-fj small { font-size: 9.5px; white-space: nowrap; }
+.pr-fj.pause { color: var(--muted); }
+.pr-rules { margin: 6px 0 0; padding-left: 18px; color: var(--text); }
+.pr-rules li { margin: 4px 0; }
+.pr-rules span { color: var(--muted); }
+.pr-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.pr-row button, .pr-word-play { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 14px; }
+.pr-rec { width: 100%; border: 0; border-radius: 999px; padding: 14px; font-size: 16px; font-weight: 600; background: var(--primary); color: var(--primary-text); }
+.pr-rec.live { background: var(--danger); animation: pr-pulse 1.2s ease-in-out infinite; }
+@keyframes pr-pulse { 50% { opacity: .75; } }
+@media (prefers-reduced-motion: reduce) { .pr-rec.live { animation: none; } }
+.pr-status { min-height: 1.4em; margin: 8px 0 0; font-size: 13px; color: var(--muted); text-align: center; }
+.pr-scores { display: flex; align-items: flex-end; gap: 18px; margin: 6px 0 8px; }
+.pr-scores div { display: flex; flex-direction: column; align-items: center; }
+.pr-scores b { font-size: 20px; }
+.pr-scores .pr-total b { font-size: 40px; line-height: 1; }
+.pr-scores span { font-size: 12px; color: var(--muted); }
+.pr-overlay .good { color: var(--ok); } .pr-overlay .ok { color: #d6a23a; } .pr-overlay .bad { color: var(--danger); } .pr-overlay .none { color: var(--muted); }
+.pr-hint { font-size: 12px; color: var(--muted); margin: 6px 0; }
+.pr-words { display: flex; flex-wrap: wrap; gap: 6px; }
+.pr-w { display: inline-flex; flex-direction: column; align-items: center; border: 1px solid currentColor; background: transparent; border-radius: 10px; padding: 4px 8px; font-size: 15px; }
+.pr-w small { font-size: 10.5px; opacity: .85; }
+.pr-w.sel { background: color-mix(in srgb, currentColor 16%, transparent); }
+.pr-w.miss { text-decoration: line-through; } .pr-w.extra { font-style: italic; }
+.pr-detail { margin: 10px 0; padding: 10px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+.pr-detail p { margin: 0 0 6px; }
+.pr-phones { width: 100%; border-collapse: collapse; }
+.pr-phones td { padding: 3px 4px; }
+.pr-phones .ipa { font-size: 15px; }
+.pr-phones .n { text-align: right; width: 2.5em; }
+.pr-phones .note { color: var(--danger); font-size: 12px; }
+.pr-bar { width: 70px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.pr-bar i { display: block; height: 100%; background: currentColor; }
+.pr-word-play { margin-top: 8px; }

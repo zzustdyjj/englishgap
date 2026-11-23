@@ -53,7 +53,7 @@ def test_cancelled_reply_still_saves_late_asr(monkeypatch):
             return json.dumps(event)
         except StopIteration:raise EOFError
     async def send_json(ev):sent.append(ev)
-    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text:False)
+    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text,spoken=False:False)
     async def run():
         bridge=realtime_voice.Bridge(SimpleNamespace(send_json=send_json),main,cid,'legacy',None)
         bridge.cloud=SimpleNamespace(recv=recv);bridge.audio_control=True;bridge.context=''

@@ -75,17 +75,22 @@ class SessionIn(BaseModel):
 @router.post("/api/soe/session")
 def session(body: SessionIn):
     _guard()
+    return sign(body.mode, body.ref, body.coeff, body.intermediate)
+
+
+def sign(mode: str, ref: str, coeff: float = 3.5, intermediate: bool = True) -> dict:
+    """签一个两分钟内有效的评测地址，浏览器拿它直接连腾讯。"""
     c = _creds()
     if c is None:
         raise HTTPException(503, "服务器上还没有配置腾讯云口语评测的密钥")
-    if body.mode not in MODES:
+    if mode not in MODES:
         raise HTTPException(400, "未知模式")
     now = int(time.time())
     voice_id = str(uuid.uuid4())
     params = {"secretid": c["SOE_SECRET_ID"], "timestamp": now, "expired": now + 120, "nonce": random.randint(1, 9_999_999),
-              "voice_id": voice_id, "server_engine_type": "16k_en", "eval_mode": MODES[body.mode],
-              "score_coeff": body.coeff, "voice_format": 0, "text_mode": 0,
-              "sentence_info_enabled": int(body.intermediate), "rec_mode": 0, "ref_text": body.ref.strip()}
+              "voice_id": voice_id, "server_engine_type": "16k_en", "eval_mode": MODES[mode],
+              "score_coeff": coeff, "voice_format": 0, "text_mode": 0,
+              "sentence_info_enabled": int(intermediate), "rec_mode": 0, "ref_text": ref.strip()}
     host = f"soe.cloud.tencent.com/soe/api/{c['SOE_APPID']}"
     raw = "&".join(f"{k}={params[k]}" for k in sorted(params))  # 签名用未编码的值
     sig = base64.b64encode(hmac.new(c["SOE_SECRET_KEY"].encode(), f"{host}?{raw}".encode(), hashlib.sha1).digest()).decode()

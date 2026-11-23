@@ -79,8 +79,8 @@ def test_two_segments_persist_one_message_and_correct_full_expression_once(monke
     from app import main,realtime_voice
     from test_voice_resilience import Browser,Cloud
     cid=new_conv();checked=[]
-    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda _:True)
-    monkeypatch.setattr(realtime_voice.correct,'check',lambda text,context:checked.append(text))
+    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda _,spoken=False:True)
+    monkeypatch.setattr(realtime_voice.correct,'check',lambda text,context,spoken=False:checked.append(text))
     async def scenario():
         b=realtime_voice.Bridge(Browser(),main,cid,'legacy',None);b.cloud=Cloud();b.context=''
         b.frames.append((0,b'\0\x10'*80000));b.received=160000

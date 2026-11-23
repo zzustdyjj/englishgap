@@ -74,6 +74,8 @@ app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
 from .api.soe_lab import available as soe_lab_available, router as soe_lab_router  # 发音评测试验台，只给 first001
 app.include_router(soe_lab_router)
+from .api.practice import available as practice_available, router as practice_router  # 练这句：示范、跟读、评测
+app.include_router(practice_router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
@@ -189,6 +191,7 @@ def status(request: Request, db: Session = Depends(get_db)):
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
         "soe_lab": soe_lab_available(),
+        "practice": practice_available(),
     }
 
 
@@ -560,8 +563,9 @@ def send_message_stream(
         heard = transcript_of() if f_text is not None else ""
         return f"{typed}\n{heard}" if typed and heard else typed or heard
 
-    # 纠错：文字直接查；语音输入等转写出来再查（查的是存进消息的完整文字）
-    f_corr = _pool.submit(lambda: (lambda t: (t, correct.check(t, context) if check else None))(full_text()))
+    # 纠错：文字直接查；语音输入等转写出来再查（查的是存进消息的完整文字），语音里的中文也换成英文
+    voice_in = f_text is not None and not typed
+    f_corr = _pool.submit(lambda: (lambda t: (t, correct.check(t, context, voice_in) if check else None))(full_text()))
 
     voice_only = f_text is not None and not typed and not user_msg.images
 
@@ -1253,9 +1257,9 @@ def send_voice_stream(conv_id: int, audio: UploadFile = File(...), pos: float | 
                 yield _sse({"type": "transcript", "text": transcript})
                 yield from held
                 held = None
-                if correct.needs_check(transcript):  # 转写出来后纠错，和回答、合成同时进行
+                if correct.needs_check(transcript, spoken=True):  # 转写出来后纠错，和回答、合成同时进行
                     waiting.add("correction")
-                    f_corr = _pool.submit(correct.check, transcript, context)
+                    f_corr = _pool.submit(correct.check, transcript, context, True)
                     f_corr.add_done_callback(lambda f: out.put(("correction", f)))
             elif kind == "correction":
                 waiting.discard("correction")

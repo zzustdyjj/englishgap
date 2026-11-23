@@ -60,7 +60,7 @@ def validate_evidence(db, draft) -> ValidatedEvidence | None:
     # Asking why/how or exploring is not an attempted retrieval failure.
     if d.outcome == 'fail':
         forget = re.search(r'(忘了|想不起来|记不起来|不会说|forgot|can.t remember|don.t remember)',text,re.I)
-        edits = (src.correction or {}).get('edits') or []
+        edits = [e for e in (src.correction or {}).get('edits') or [] if e.get('type')!='zh']
         relevant = bool(d.problem_quote and norm(d.problem_quote) in norm(text)
                         and norm(d.problem_quote) in norm(str(edits)))
         if not forget and not relevant:

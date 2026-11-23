@@ -389,7 +389,7 @@ class Bridge:
         turn.user_ready.set()
         self.trace('transcript_saved',turn)
         await self.send('transcript', turn, text=turn.transcript, user=turn.user)
-        if not turn.input_incomplete and correct.needs_check(turn.transcript):
+        if not turn.input_incomplete and correct.needs_check(turn.transcript, spoken=True):
             job = asyncio.create_task(self.correction(turn, self.context))
             _corrections.add(job); job.add_done_callback(_corrections.discard)
 
@@ -450,7 +450,7 @@ class Bridge:
             started=time.monotonic()
             original=turn.transcript
             revision = (turn.user or {}).get('revision', 0)
-            fix = await asyncio.to_thread(correct.check, original, context)
+            fix = await asyncio.to_thread(correct.check, original, context, True)
             self.trace('correction_result',turn,ms=round((time.monotonic()-started)*1000))
             if fix is None: return
             if turn.cancelled and not getattr(getattr(turn,'intent',None),'committed',False):return

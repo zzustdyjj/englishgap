@@ -89,7 +89,7 @@ def test_slow_correction_does_not_hold_reply(monkeypatch):
         gate.wait(5)
         return None
     monkeypatch.setattr(realtime_voice.correct,'check',slow)
-    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text:True)
+    monkeypatch.setattr(realtime_voice.correct,'needs_check',lambda text,spoken=False:True)
     try:
         test_live_turn_saves_input_reply_and_markers(monkeypatch)
         assert started.is_set()

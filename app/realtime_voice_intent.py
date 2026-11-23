@@ -265,7 +265,7 @@ class IntentBridge(Bridge):
                 if rechecking:turn.input_incomplete=True
                 await asyncio.sleep(max(0,(turn.stopped or time.monotonic())+u.grace-time.monotonic()))
                 if not self.valid(turn):return
-            if not turn.input_incomplete and correct.needs_check(turn.transcript):
+            if not turn.input_incomplete and correct.needs_check(turn.transcript, spoken=True):
                 job=asyncio.create_task(self.correction(turn,self.context))
                 _corrections.add(job);job.add_done_callback(_corrections.discard)
             instructions=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)

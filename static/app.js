@@ -514,10 +514,12 @@ function clipRow(markers) {
 
 // ---------- 对话：标在用户原句上的改正 ----------
 
-// 错误：红线划掉、补上正确的；不地道：蓝色波浪线，后面给出地道说法。点一下就追问为什么
+// 错误：红线划掉、补上正确的；不地道：蓝色波浪线，后面给出地道说法；语音里说的中文：划掉，换成英文
 function renderCorrected(text, correction) {
   const edits = correction?.edits || [];
-  if (!edits.length) return [text];
+  // 改好后的完整英文：不显示，「练这句」用它
+  const en = correction?.english ? [h("span", { class: "practice-en", hidden: "", "data-en": correction.english })] : [];
+  if (!edits.length) return [text, ...en];
   const out = [];
   let pos = 0;
   for (const e of edits) {
@@ -526,24 +528,23 @@ function renderCorrected(text, correction) {
     pos = e.end;
   }
   out.push(text.slice(pos));
-  return out.filter((x) => x !== "");
+  return [...out.filter((x) => x !== ""), ...en];
 }
 
 function renderFix(e) {
-  const ask = (ev) => {
-    ev.stopPropagation();
-    askAboutFix(e);
-  };
   if (e.type === "style") {
-    return h("span", { class: "fix fix-style", title: "更地道的说法，点一下问为什么", onclick: ask },
+    return h("span", { class: "fix fix-style", title: "更地道的说法" },
       h("span", { class: "fix-orig" }, e.original), h("span", { class: "fix-note" }, ` → ${e.replacement}`));
+  }
+  if (e.type === "zh") {
+    return h("span", { class: "fix fix-zh", title: "换成英文" }, h("del", {}, e.original), " ", h("ins", {}, e.replacement));
   }
   const parts = [];
   wordDiff(e.original, e.replacement).forEach(([op, word], i) => {
     if (i) parts.push(" ");
     parts.push(op === "del" ? h("del", {}, word) : op === "ins" ? h("ins", {}, word) : word);
   });
-  return h("span", { class: "fix fix-error", title: "点一下问为什么", onclick: ask }, ...parts);
+  return h("span", { class: "fix fix-error" }, ...parts);
 }
 
 // 逐词比对：a apple → an apple 得到 [删 a][加 an][apple]
@@ -563,13 +564,6 @@ function wordDiff(a, b) {
     else { out.push(["ins", y[j]]); j++; }
   }
   return out;
-}
-
-function askAboutFix(e) {
-  if (state.sending) return toast("等 AI 回答完再问");
-  sendText(e.type === "style"
-    ? `为什么说“${e.replacement}”比“${e.original}”更地道？`
-    : `为什么“${e.original}”要改成“${e.replacement}”？`, null, null, { check: false });
 }
 
 function appendMessage(m, { autoplay = false, spoken = false } = {}) {
@@ -2086,7 +2080,8 @@ const toolIcons={
   edit:'<path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z"/>',
   more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
-  check:'<path d="m5 12 4 4L19 6"/>'
+  check:'<path d="m5 12 4 4L19 6"/>',
+  practice:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'
 };
 function toolIcon(button,key,label){
   button.innerHTML=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[key]}</svg>`;
@@ -2138,6 +2133,16 @@ function showMessageTools(bubble){
     copy();
     const btn=button('edit','编辑消息',()=>{closeMessageTools();rewriteMessage(id,line);});
     btn.disabled=!id||state.sending;
+  }
+  if(state.status.practice&&window.Practice){
+    const target=mine?Practice.fromUser(line):Practice.fromReply(
+      stripMarkdown(splitExtra(replyDisplayText(line.dataset.raw||raw))[0]),state.status.unified_audio?line.dataset.audioUrl||null:null);
+    if(target)button('practice','练这句',()=>{
+      closeMessageTools();
+      if(state.awake)sleepIris();
+      stopPlayback();
+      Practice.open(target);
+    });
   }
   const more=button('more','更多',()=>window.MessageActions.open(more,[{
     label:'移入垃圾箱',danger:true,disabled:!id,
