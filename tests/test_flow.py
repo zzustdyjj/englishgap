@@ -1395,6 +1395,19 @@ def test_text_message_gets_correction_and_follow_up_context():
     assert any("【系统标出：a apple → an apple（错误）" in p.get("text", "") for p in parts)
 
 
+def test_slow_correction_comes_after_the_reply(monkeypatch):
+    # 纠错比回答慢：回答先收尾（done），纠错之后补发，也照样存进消息
+    import time
+    real = correct.check
+    monkeypatch.setattr(correct, "check", lambda *a, **k: (time.sleep(0.5), real(*a, **k))[1])
+    cid = new_conv()
+    r = client.post(f"/api/conversations/{cid}/messages/stream", data={"text": "I have a apple"})
+    types = [_json.loads(line[6:])["type"] for line in r.text.split("\n\n") if line.startswith("data: ")]
+    assert types.index("done") < types.index("correction")
+    user = client.get(f"/api/conversations/{cid}").json()["messages"][0]
+    assert user["correction"]["edits"][0]["original"] == "a apple"
+
+
 def test_voice_transcripts_get_corrected():
     # 演示转写是 “I want split the bill with my friend.”
     cid = new_conv()

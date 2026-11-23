@@ -4444,6 +4444,19 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         if(old && +(old.dataset.messageRevision||0)===(m.revision||0))old.replaceWith(buildMessage(m,{spoken:!!m.audio_url}));
         return;
       }
+      if (ev.type === "correction" && saved) { // 纠错可能在回答之后才到，那时已经能发下一句了：照样画到这一句上
+        const el = buildMessage({ ...saved, text: ev.text, correction: ev.correction });
+        if (userEl.isConnected) userEl.replaceWith(el);
+        userEl = el;
+        heard = null;
+        const line = homeTurn?.querySelector(".vs-line.you");
+        if (line?.isConnected && +line.dataset.messageId === saved.id) {
+          line.replaceChildren(...[thumbsOf(images), h("span", {}, ...renderCorrected(ev.text, ev.correction))].filter(Boolean));
+          line.dataset.raw = ev.text;
+        }
+        if (owns()) (ev.correction?.edits || []).filter((e) => e.type === "error").forEach((e) => Iris.markError(e.original));
+        return;
+      }
       if(!owns())return;
       if(ev.type==='native_audio'){
         nativeReceived=true;
@@ -4454,11 +4467,6 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         saved = ev.message;
         userEl.dataset.messageId = saved.id;
         if (homeTurn) bindCaptionMessage(homeTurn, saved);
-      } else if (ev.type === "correction" && saved) {
-        const el = buildMessage({ ...saved, text: ev.text, correction: ev.correction });
-        userEl.replaceWith(el);
-        userEl = el;
-        heard = null;
       } else if (ev.type === "delta") {
         reply += ev.text;
         const stick = nearBottom();
@@ -4474,6 +4482,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         if (homeTurn) bindCaptionMessage(homeTurn, ev.message);
         captionAi(ev.message.text, ev.message.markers);
         if (spoken && !reportedError && !nativeReceived && !unified) readAloud(ev.message.text);
+        if (!unified) setSending(false); // 回答完了就能接着说；迟到的纠错照样会补上
         if(unified){
           setSending(false);
           if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}

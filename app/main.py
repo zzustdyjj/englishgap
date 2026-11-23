@@ -578,9 +578,9 @@ def send_message_stream(
             late = f_text is not None and heard is None
             if late:
                 heard = transcript_of()
+            # 回答写完了纠错还没出来：先把回答收尾发出去，纠错之后单独补发，不让它拖住回答
             late_fix = fixed is None and (finished or parts)
-            if late_fix:  # 回答写完了纠错还没出来：再等一会儿（最多 20 秒）
-                fixed = _correction_of(f_corr) or (None, None)
+            saved_text = None
             # 自己开会话：请求作用域的会话此时可能已关闭
             with SessionLocal() as s:
                 reply = "".join(parts).strip()
@@ -592,6 +592,7 @@ def send_message_stream(
                         _set_title(conv2, user.text)
                     if fixed and fixed[0] == user.text:
                         user.correction = fixed[1]
+                    saved_text = user.text
                     if finished:
                         reply = _listen_fixup(user.text, reply, listen_now, s)
                     ai_msg = Message(conversation_id=conv_id, role="assistant", text=reply)
@@ -613,10 +614,16 @@ def send_message_stream(
                     done = None
         if late:
             yield _sse({"type": "transcript", "text": heard})
-        if late_fix and fixed and fixed[1] and done:
-            yield _sse({"type": "correction", "text": fixed[0], "correction": fixed[1]})
         if done:
             yield done
+        if late_fix and done:  # 回答已经发完，再等纠错（最多 20 秒）
+            fixed = _correction_of(f_corr) or (None, None)
+            if fixed[1] and fixed[0] == saved_text:
+                with SessionLocal() as s:
+                    if (user := s.get(Message, user_id)) is not None:
+                        user.correction = fixed[1]
+                        s.commit()
+                yield _sse({"type": "correction", "text": fixed[0], "correction": fixed[1]})
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
