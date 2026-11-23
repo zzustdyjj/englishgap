@@ -1601,8 +1601,12 @@ function dragEnd() {
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
-// 功能栏只从左上角的 ☰ 打开（首页也有一个）；拉出来以后可以往左拖回去
+// 功能栏：左上角的 ☰ 点开（首页也有一个），或者在任何页面上往右划拉出来
 $("#home-menu").addEventListener("click", () => toggleDrawer());
+$("#home").addEventListener("pointerdown", (e) => {
+  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet, #home-menu")) return;
+  if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
+});
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
   el.addEventListener("pointerdown", (e) => {
     if (e.isPrimary && e.button === 0 && (nav.x > 0 || document.body.classList.contains("drawer-open")) && !isWide())
@@ -1688,6 +1692,12 @@ window.irisBack = () => {
   toast("再按一次返回键退出", 2000);
   return true;
 };
+// 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
+$("#main").addEventListener("pointerdown", (e) => {
+  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .rv-rail, .grouped-review-tabs, #gap-map")) return;
+  if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
+});
 const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
 
@@ -1811,6 +1821,10 @@ addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
   if (m.type === "saturn:ready") { if (saturnFilter) saturnTell(saturnFilter); if (saturnShown) saturnTell(saturnShowMsg()); }
+  // 土星里从左边那一条往右划：和别的页面一样拉出功能栏
+  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
+  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
+  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
   else if (m.type === "saturn:open-gap") openUnitSheet(m.unitId, m.gapId); // 点了石头：和图谱同一张卡片详情
   else if (m.type === "saturn:close") window.irisBack();
   else if (m.type === "saturn:haptic") haptic(m.kind);
@@ -3597,6 +3611,11 @@ function closeGraph() {
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }
+// 图谱左边缘：往右划拉出功能栏（画布本身拖动是平移图谱）
+$("#graph-layer").addEventListener("pointerdown", (e) => {
+  if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide() || document.body.classList.contains("drawer-open")) return;
+  dragStart("page", e.clientX, e.clientY, "x", e.pointerId);
+});
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";

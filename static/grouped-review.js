@@ -1,5 +1,5 @@
 // 复习：一次一张卡。先只露标题（中→英 的卡用中文问，开口说英文；英→中 的卡用英文问，说出意思），
-// 点一下看内容——打开了就算复习过。「还不熟 / 记得」可选；左右划或点左边的小横条换卡。
+// 点一下看内容——打开了就算复习过。「还不熟 / 记得」可选；左划下一张，点左边的小横条跳到任意一张。
 // 排期仍由 core/review-engine.js 决定（第 1、3、7、15、30 天）；进度存服务器，换设备接着复习。
 (() => {
   const stage = $("#grouped-review-cards");
@@ -181,7 +181,7 @@
     setTimeout(() => go(current + 1), 180);
   }
 
-  // 卡片上左右划：往左下一张，往右上一张
+  // 卡片上往左划：下一张（往右划和别的页面一样拉出菜单；回上一张点左边的小横条）
   function swipe(element) {
     let start;
     element.addEventListener("pointerdown", event => {
@@ -193,7 +193,7 @@
       if (start?.id !== event.pointerId) return;
       const dx = event.clientX - start.x, dy = event.clientY - start.y;
       start = null;
-      if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) go(dx < 0 ? current + 1 : current - 1);
+      if (dx <= -48 && Math.abs(dx) > Math.abs(dy) * 1.4) go(current + 1);
     });
   }
 
