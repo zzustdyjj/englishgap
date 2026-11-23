@@ -4852,22 +4852,21 @@ function renderGuide() {
       h("ol", { class: "guide-steps" },
         step("①", "白天：问 Iris", "说话、打字、发截图都行，想到什么问什么。"),
         step("②", "夜里：自动整理", "凌晨 4 点算新的一天。前一天的对话会被整理成 GAP 卡，早上就能看到。"),
-        step("③", "第二天：复习", "学完后的第 1、3、7、15、30 天提醒你再看一遍。"),
+        step("③", "第二天：复习", "每天最多 20 张新卡。记得的，间隔越拉越长：3、7、15、30、90 天，之后就毕业了。"),
         step("④", "随时：看全貌", "在 GAP 库、图谱、土星里看自己都卡在哪。"))),
     feature("Iris", "首页就是 Iris。右下角圆按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图、视频链接（边听边问）和文件。", go("home", "去找 Iris")),
     feature("GAP 库", "所有卡按六大类放好：单词、表达、语法、语音、语篇、语用。可以按日期、类型筛选，点开看答案和当时的来龙去脉。", go("gaps", "打开 GAP 库")),
     feature("图谱 · 土星", "把所有卡画成一张图，颜色是类别，同一段对话的卡连在一起；右上角能切到土星近景。按住日历按钮上下拨换日期，底部类别左右滑换类别。", go("graph", "打开图谱")),
-    feature("复习", "先看问题自己想，点一下看答案，看过就算复习了。左边的小横条是这一批的卡。按钮和复习周期还在调整。", go("grouped-review", "去复习"), true),
+    feature("复习", "先只看问题，自己想；点一下看答案。想起来了就往左划，下一张。没想起来点「还不熟」，过几张它会再来，直到你记住。问题旁的 ⓘ 能看这张卡的节奏，也能标「我已经会了」。左边的小横条是今天的卡，颜色是类别。", go("grouped-review", "去复习")),
     feature("资料 · 历史对话", "上传的文章、录音放在「资料」；以前每天的对话在菜单的「历史对话」里。", go("materials", "打开资料")),
     feature("私教笔记", "在设置的「人设与教学原则」「关于我」里，写下你的目标和偏好，Iris 每次都会读到；她观察到的也会记在这里，你可以改。", null),
     h("section", { class: "guide-card" }, h("h3", {}, "手势"),
       h("ul", { class: "guide-list" },
         h("li", {}, "左上角 ☰，或从屏幕左边缘往右划：打开菜单"),
-        h("li", {}, "复习卡左右划：换卡"),
+        h("li", {}, "复习：点一下看答案；左划下一张，右划回上一张"),
         h("li", {}, "图谱：双指缩放，拖动平移，点一个点看详情"))),
     h("section", { class: "guide-card" }, h("h3", {}, "还在做的", wip.cloneNode(true)),
       h("ul", { class: "guide-list" },
-        h("li", {}, "复习：按钮怎么设计、多久复习一次、卡片什么时候算「学会了」"),
         h("li", {}, "用说的来回答复习卡"),
         h("li", {}, "这份指南本身：更详细的图文和手势演示"))));
 }
@@ -5056,24 +5055,30 @@ async function showReviewUpdate() {
   const account = state.status.account_id;
   if (!account || PREVIEW_NEW_DAY) return;
   const key = `saturn-update-gap-v3:${account}`; // 2026-11-23 新版本：GAP 重新整理、图谱、复习改版
-  try { if (localStorage.getItem(key)) return; } catch {}
+  const key4 = `saturn-update-review-v4:${account}`; // 同日稍晚：复习又改了一版，看过上一条的只补这一条
+  let seen3 = false;
+  try { seen3 = !!localStorage.getItem(key); if (seen3 && localStorage.getItem(key4)) return; } catch {}
 
   const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
   if (edgePending?.pending || edgeRequest?.preparing || currentPage !== "home" ||
       state.awake || state.sending || hc.refs.length || document.body.classList.contains("composing")) return;
   const item = (title, text) => h("p", {}, h("b", {}, title), "　", text);
-  const selected = await chooseDialog(h("div", { class: "update-notes" },
+  const review = item("复习改版", "整屏只有问题，自己想；点一下看答案。想起来了就往左划；没想起来点「还不熟」，过几张会再来，直到记住。记得的卡间隔越拉越长（3、7、15、30、90 天），之后毕业。每天最多 20 张新卡。问题旁的 ⓘ 看这张卡的节奏。");
+  const selected = await chooseDialog(!seen3 ? h("div", { class: "update-notes" },
     item("GAP 全部重新整理", "以前所有的对话都按新方法重新整理了一遍：按一段段对话找出你真正卡住的点，卡片更短更准，每张都归到六大类下面的具体小类。以后每晚也这样整理。"),
     item("新增「图谱」", "在菜单「GAP 库」下面。所有卡画成一张图，颜色是类别；右上角能切到土星近景。按住日历按钮上下拨换日期，在底部类别上左右滑换类别。"),
-    item("复习改版", "先只看问题，点一下才显示内容，看过就算复习了。左边的小横条是这一批的卡，颜色是类别，暗的是看过的，点它跳过去。「还不熟 / 记得」可选，左划下一张。卡片下面还有拓展和这张卡的信息。"),
+    review,
     item("GAP 库", "先按六大类折叠，用日历和类型筛选。"),
-    item("菜单", "左上角 ☰，或者往右划。"),
-  ), [
+    item("菜单", "左上角 ☰，或者从屏幕左边缘往右划。"),
+  ) : h("div", { class: "update-notes" }, review), seen3 ? [
+    { label: "去复习", value: "review", class: "primary" },
+    { label: "知道了", value: "dismiss" },
+  ] : [
     { label: "看看图谱", value: "graph", class: "primary" },
     { label: "去复习", value: "review" },
     { label: "知道了", value: "dismiss" },
-  ], { title: "更新日志 · 新版本" });
-  try { localStorage.setItem(key, "1"); } catch {}
+  ], { title: seen3 ? "更新日志 · 复习改版" : "更新日志 · 新版本" });
+  try { localStorage.setItem(key, "1"); localStorage.setItem(key4, "1"); } catch {}
   if (selected === "review") showPage("grouped-review");
   if (selected === "graph") showPage("graph");
 }
