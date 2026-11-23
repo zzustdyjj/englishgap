@@ -429,16 +429,17 @@ const lit = (r) => (focusConv == null || (r.g.encounters || []).some((e) => e.co
   && (!focusCat || r.cat === focusCat);
 // 外层的图例、日历改了筛选：类别直接用；日期换成那天的会话
 let filterSeq = 0;
+const monthDays = new Map(); // 月份 → 那个月每天的会话（拨日期时一格一格换，同一个月只拉一次）
 async function hostFilter({ category = null, day = null } = {}) {
   const seq = ++filterSeq;
   focusCat = category || null;
   let conv = null;
   if (day) {
     conv = -1; // 那天没有会话：什么都不亮
-    try {
-      const r = await fetch(`/api/library/calendar?month=${day.slice(0, 7)}`);
-      if (r.ok) conv = (await r.json()).days?.find((x) => x.day === day)?.conversation_id ?? -1;
-    } catch {}
+    const month = day.slice(0, 7);
+    if (!monthDays.has(month)) monthDays.set(month, fetch(`/api/library/calendar?month=${month}`)
+      .then((r) => (r.ok ? r.json() : { days: [] })).then((j) => j.days || []).catch(() => { monthDays.delete(month); return []; }));
+    conv = (await monthDays.get(month)).find((x) => x.day === day)?.conversation_id ?? -1;
   }
   if (seq === filterSeq) focusConv = conv;
 }

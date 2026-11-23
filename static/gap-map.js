@@ -73,6 +73,7 @@ export function createGapMap(root, graph, options) {
   info.append(el("div", {}, infoTitle, infoSub), infoBtn);
   const cal = el("div", {class: "gm-cal", role: "dialog", "aria-label": "日历", hidden: true});
   const panel = el("div", {class: "gm-panel", hidden: true});
+  panel.addEventListener("scroll", () => panel.classList.toggle("scrolled", panel.scrollTop > 2), {passive: true});
   const chip = el("button", {type: "button", class: "gm-chip", hidden: true});
   root.replaceChildren(canvas, top, legend, info, cal, panel, chip);
   const ctx = canvas.getContext("2d");
@@ -239,7 +240,8 @@ export function createGapMap(root, graph, options) {
     for (const b of legend.children) b.classList.toggle("on", b.dataset.cat === filter.category);
     legend.classList.toggle("picking", !!filter.category);
     if (!cal.hidden) renderCal();
-    if (!live) options.saturn?.filter({...filter});
+    // 土星近景里拨日期 / 滑类别：每一格都马上告诉土星，跟图谱一样滑到哪亮到哪
+    if (!live || mode === "saturn") options.saturn?.filter({...filter});
     clearSelection();
     if (fly && mode === "graph") fitTo(lit && lit.size > 1 ? lit : null);
   }

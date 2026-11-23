@@ -1634,7 +1634,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261122-gap-view", title: "GAP：土星近景" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261123-live", title: "GAP：土星近景" });
   $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
@@ -3565,7 +3565,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=menu1"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=live1"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {

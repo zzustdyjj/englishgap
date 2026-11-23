@@ -1216,7 +1216,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .gm-canvas:active { cursor: grabbing; }
 /* 顶部：中间一行淡淡的当前筛选，右上日历和视图（同土星） */
 .gm-top { position: absolute; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: center; z-index: 3; pointer-events: none; }
-.gm-icons-left { width: 132px; }
+.gm-icons-left { flex: none; }  /* 只有 ☰：标题多占点地方，日期和类别显示得下 */
 .gm-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gm-title { flex: 1; text-align: center; font: 500 13px/1.4 var(--font-ui, system-ui); letter-spacing: .12em; color: var(--iris-muted); }
 .gm-icons { display: flex; }
@@ -1286,7 +1286,11 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
   border-radius: 18px 18px 0 0; border-bottom: 0; padding: 4px 18px calc(14px + var(--sab)); box-shadow: 0 -10px 40px rgba(0,0,0,.3);
   animation: gm-up .3s cubic-bezier(.2,.8,.2,1); }
 @media (min-width: 720px) { .gm-panel:not([hidden]) { inset: calc(var(--sat) + 58px) 12px auto auto; width: 300px; max-height: calc(100% - 80px); border-radius: 16px; border-bottom: 1px solid var(--iris-line); } }
-.gm-panel header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 12px 0 6px; background: inherit; }
+/* 设置面板是实心的；标题栏吸顶，盖住滚上去的内容（连左右留白一起盖） */
+.gm-panel { background: var(--iris-chip); }
+.gm-panel header { position: sticky; top: -4px; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  margin: -4px -18px 0; padding: 16px 18px 8px; background: var(--iris-chip); border-bottom: 1px solid transparent; transition: border-color .2s; }
+.gm-panel.scrolled header { border-bottom-color: var(--iris-line); }
 .gm-panel header b { font-size: 15px; }
 .gm-x { background: transparent; border: 0; color: var(--iris-muted); font-size: 22px; padding: 0 4px; }
 .gm-panel section { padding: 8px 0 10px; border-top: 1px solid var(--iris-line); }
