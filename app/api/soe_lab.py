@@ -41,6 +41,11 @@ def _creds() -> dict | None:
     return env if all(env.values()) else None
 
 
+def available() -> bool:
+    """设置里显示入口：是 first001，且这台服务器配了密钥。"""
+    return _allowed() and _creds() is not None
+
+
 def _guard():
     if not _allowed():
         raise HTTPException(404, "Not Found")

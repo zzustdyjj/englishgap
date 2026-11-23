@@ -72,7 +72,7 @@ app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
-from .api.soe_lab import router as soe_lab_router  # 发音评测试验台，只给 first001
+from .api.soe_lab import available as soe_lab_available, router as soe_lab_router  # 发音评测试验台，只给 first001
 app.include_router(soe_lab_router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
@@ -188,6 +188,7 @@ def status(request: Request, db: Session = Depends(get_db)):
         "accounts": config.ACCOUNTS_ENABLED,
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
+        "soe_lab": soe_lab_available(),
     }
 
 

@@ -4785,6 +4785,7 @@ function renderSettingsList() {
         h("span", {}, name || "已登录")),
       onclick: () => openSettingsView("account") })),
     setGroup("开始", setRow({ label: "上手指南", sub: "Saturn 是怎么工作的", onclick: () => openSettingsView("guide") })),
+    st.soe_lab && setGroup("试验", setRow({ label: "发音评测", sub: "腾讯口语评测，只有你能看到", onclick: () => { location.href = "/soe-lab"; } })),
     setGroup("Iris",
       setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
       setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
