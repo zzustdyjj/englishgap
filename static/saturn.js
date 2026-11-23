@@ -487,7 +487,7 @@ function updateRocks(t, dt) {
 // ---------- 镜头：绕着土星，很慢地自己转；上下拖动换俯仰 ----------
 // 角度分“目标值”和“当前值”：手指只改目标，当前值每帧平滑地追过去（滤掉抖动）
 const view = { yaw: 0.4, yawT: 0.4, pitch: 0.62, pitchT: 0.62, velX: 0, velY: 0, dist: 0, lift: 0 };
-const EDGE = () => innerWidth * 0.3; // 左边这三成：从这里往右拖总是回 Iris
+const EDGE = () => 32; // 左边缘（和外面各页面一样宽）：从这里往右拖拉出菜单，别处横划是转土星
 
 // 土星和环此刻在屏幕上占的地方（环外沿投影成的一圈 + 星球的圆）：手指按在这里面是“抓住它转”
 const ringOutline = [], tmpV = new THREE.Vector3();

@@ -1205,7 +1205,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
   body.graph-open #graph-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
 }
 /* 图谱左边缘：往右划拉出功能栏 */
-.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; z-index: 4; touch-action: none; }
+.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 32px; z-index: 4; touch-action: none; }
 /* 首页左上角的菜单按钮（别的页面在顶栏里） */
 .home-menu { position: absolute; z-index: 6; top: calc(var(--sat, 0px) + 10px); left: 10px; width: 44px; height: 44px; padding: 0; border: 0;
   border-radius: 50%; background: transparent; color: var(--iris-fg); opacity: .6; display: flex; align-items: center; justify-content: center; }

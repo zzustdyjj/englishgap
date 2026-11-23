@@ -1601,10 +1601,12 @@ function dragEnd() {
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
-// 功能栏：左上角的 ☰ 点开（首页也有一个），或者在任何页面上往右划拉出来
+// 功能栏：左上角的 ☰ 点开（首页也有一个），或者从屏幕左边缘往右划拉出来。
+// 只认左边缘起手（EDGE_PX 以内），屏幕中间的横划留给页面自己（翻卡、滑动条……）；图谱、土星的边缘一样宽
+const EDGE_PX = 32;
 $("#home-menu").addEventListener("click", () => toggleDrawer());
 $("#home").addEventListener("pointerdown", (e) => {
-  if (currentPage !== "home" || e.target.closest(".home-controls, .sheet, #home-menu")) return;
+  if (currentPage !== "home" || e.clientX > EDGE_PX || e.target.closest(".home-controls, .sheet, #home-menu")) return;
   if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
 });
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
@@ -1634,7 +1636,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261123-live", title: "GAP：土星近景" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261123-edge", title: "GAP：土星近景" });
   $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
@@ -1692,10 +1694,10 @@ window.irisBack = () => {
   toast("再按一次返回键退出", 2000);
   return true;
 };
-// 页面上从左往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
+// 页面上从左边缘往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || isWide() || document.body.classList.contains("drawer-open") || subLevel()
-      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .rv-rail, .grouped-review-tabs, #gap-map")) return;
+  if (currentPage === "home" || e.clientX > EDGE_PX || isWide() || document.body.classList.contains("drawer-open") || subLevel()
+      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-tabs, #gap-map")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
 const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "settings", "history", "chat"]);

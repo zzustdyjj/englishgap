@@ -67,9 +67,21 @@
       bars.forEach((b, i) => b.classList.toggle("now", i === best));
       renderCard(items());
     };
-    el.addEventListener("pointerdown", e => { if (e.isPrimary) { dragging = true; el.setPointerCapture(e.pointerId); pick(e.clientY); } });
-    el.addEventListener("pointermove", e => { if (dragging) pick(e.clientY); });
-    for (const t of ["pointerup", "pointercancel"]) el.addEventListener(t, () => { dragging = false; });
+    // 横条贴着左边缘：竖着拖 = 选卡，点一下 = 跳到那张，往右横划 = 交给外面拉出菜单
+    let start = null;
+    el.addEventListener("pointerdown", e => { if (e.isPrimary) start = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+    el.addEventListener("pointermove", e => {
+      if (!start || start.id !== e.pointerId) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!dragging) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { start = null; return; }
+        if (Math.abs(dy) < 6) return;
+        dragging = true; el.setPointerCapture(e.pointerId);
+      }
+      pick(e.clientY);
+    });
+    el.addEventListener("pointerup", e => { if (start && !dragging) pick(e.clientY); start = null; dragging = false; });
+    el.addEventListener("pointercancel", () => { start = null; dragging = false; });
     return el;
   }
 
