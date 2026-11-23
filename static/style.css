@@ -1356,3 +1356,18 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .update-notes { max-height: min(58vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
 .update-notes p { margin: 0 0 10px; font-size: 14px; line-height: 1.65; }
 .update-notes b { font-weight: 650; }
+
+/* 上手指南 */
+.guide { display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
+.guide-hero { padding: 8px 4px 4px; }
+.page .guide-hero h2, .guide-hero h2 { margin: 0 0 10px; font: 650 22px/1.4 system-ui, "PingFang SC", sans-serif; letter-spacing: 0; }
+.guide-hero p { margin: 0; color: var(--iris-muted); font-size: 14.5px; line-height: 1.75; }
+.guide-card { padding: 16px 18px; border-radius: 18px; background: var(--iris-card); border: 1px solid var(--iris-line); }
+.page .guide-card h3, .guide-card h3 { margin: 0 0 6px; font: 650 16px/1.4 system-ui, "PingFang SC", sans-serif; display: flex; align-items: center; gap: 8px; }
+.guide-card p { margin: 0; font-size: 14px; line-height: 1.7; color: var(--iris-fg); opacity: .88; }
+.guide-steps, .guide-list { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; font-size: 14px; line-height: 1.6; }
+.guide-steps li { display: grid; gap: 2px; }
+.guide-steps span, .guide-list li { opacity: .85; }
+.guide-list li::before { content: "·"; margin-right: 8px; color: var(--iris-c2); }
+.guide-wip { font: 600 11px/1 system-ui; padding: 4px 8px; border-radius: 999px; background: color-mix(in srgb, var(--iris-c2) 18%, transparent); color: var(--iris-c2); letter-spacing: .04em; }
+.guide-go { margin-top: 10px; padding: 0; border: 0; background: transparent; color: var(--iris-c2); font: 600 14px/1.4 system-ui, sans-serif; }

@@ -4718,7 +4718,7 @@ async function openDay(convId, messageId = null) {
 // ---------- 设置：一条一条的分组列表（大厂 App 那样）；复杂的（账号、人设、关于我）点进去编辑 ----------
 
 const VERSION_SOURCES = { user: "我改的", ai: "Iris 整理时更新", restore: "退回" };
-const SETTINGS_VIEWS = { account: "账号", agent: "人设与教学原则", profile: "关于我", trash: "垃圾箱" };
+const SETTINGS_VIEWS = { guide: "上手指南", account: "账号", agent: "人设与教学原则", profile: "关于我", trash: "垃圾箱" };
 // view：现在看的是哪个子页（null = 列表）；drafts：没保存的修改，离开子页也先留着，回来接着改
 const setUI = { view: null, mem: null, edge: null, drafts: {}, epoch: 0 };
 const MEM_FIELDS = { agent: ["agent"], profile: ["profile_user", "profile_ai"] };
@@ -4774,6 +4774,7 @@ function renderSettingsList() {
       label: h("span", { class: "set-who" }, h("span", { class: "set-avatar", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
         h("span", {}, name || "已登录")),
       onclick: () => openSettingsView("account") })),
+    setGroup("开始", setRow({ label: "上手指南", sub: "Saturn 是怎么工作的", onclick: () => openSettingsView("guide") })),
     setGroup("Iris",
       setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
       setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
@@ -4835,7 +4836,43 @@ async function settingsBack() {
   return true;
 }
 
+// 上手指南：产品理念、主要功能、怎么用。只讲大概；还没做完的标「施工中」
+function renderGuide() {
+  const go = (page, label) => h("button", { type: "button", class: "guide-go", onclick: () => showPage(page) }, label + " →");
+  const wip = h("span", { class: "guide-wip" }, "施工中");
+  const step = (n, title, text) => h("li", {}, h("b", {}, `${n} ${title}`), h("span", {}, text));
+  const feature = (title, text, action, building) => h("section", { class: "guide-card" },
+    h("h3", {}, title, building && wip.cloneNode(true)), h("p", {}, text), action);
+  return h("div", { class: "set-sub-page guide" },
+    h("section", { class: "guide-hero" },
+      h("h2", {}, "和 Iris 聊天，Saturn 帮你记住不会的"),
+      h("p", {}, "学英语最难的不是查到答案，而是下次还会忘。你只管像问朋友一样问 Iris；你卡住的地方（我们叫它 GAP），夜里自动整理成卡片，按遗忘规律提醒你复习。")),
+    h("section", { class: "guide-card" }, h("h3", {}, "一天是这样过的"),
+      h("ol", { class: "guide-steps" },
+        step("①", "白天：问 Iris", "说话、打字、发截图都行，想到什么问什么。"),
+        step("②", "夜里：自动整理", "凌晨 4 点算新的一天。前一天的对话会被整理成 GAP 卡，早上就能看到。"),
+        step("③", "第二天：复习", "学完后的第 1、3、7、15、30 天提醒你再看一遍。"),
+        step("④", "随时：看全貌", "在 GAP 库、图谱、土星里看自己都卡在哪。"))),
+    feature("Iris", "首页就是 Iris。右下角圆按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图、视频链接（边听边问）和文件。", go("home", "去找 Iris")),
+    feature("GAP 库", "所有卡按六大类放好：单词、表达、语法、语音、语篇、语用。可以按日期、类型筛选，点开看答案和当时的来龙去脉。", go("gaps", "打开 GAP 库")),
+    feature("图谱 · 土星", "把所有卡画成一张图，颜色是类别，同一段对话的卡连在一起；右上角能切到土星近景。按住日历按钮上下拨换日期，底部类别左右滑换类别。", go("graph", "打开图谱")),
+    feature("复习", "先看问题自己想，点一下看答案，看过就算复习了。左边的小横条是这一批的卡。按钮和复习周期还在调整。", go("grouped-review", "去复习"), true),
+    feature("资料 · 历史对话", "上传的文章、录音放在「资料」；以前每天的对话在菜单的「历史对话」里。", go("materials", "打开资料")),
+    feature("私教笔记", "在设置的「人设与教学原则」「关于我」里，写下你的目标和偏好，Iris 每次都会读到；她观察到的也会记在这里，你可以改。", null),
+    h("section", { class: "guide-card" }, h("h3", {}, "手势"),
+      h("ul", { class: "guide-list" },
+        h("li", {}, "左上角 ☰，或从屏幕左边缘往右划：打开菜单"),
+        h("li", {}, "复习卡左右划：换卡"),
+        h("li", {}, "图谱：双指缩放，拖动平移，点一个点看详情"))),
+    h("section", { class: "guide-card" }, h("h3", {}, "还在做的", wip.cloneNode(true)),
+      h("ul", { class: "guide-list" },
+        h("li", {}, "复习：按钮怎么设计、多久复习一次、卡片什么时候算「学会了」"),
+        h("li", {}, "用说的来回答复习卡"),
+        h("li", {}, "这份指南本身：更详细的图文和手势演示"))));
+}
+
 function renderSettingsSub(view) {
+  if (view === "guide") return renderGuide();
   if (view === "trash") return renderTrash();
   if (view === "account") return renderAccountView();
   const mem = setUI.mem;
