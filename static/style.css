@@ -1371,3 +1371,47 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .guide-list li::before { content: "·"; margin-right: 8px; color: var(--iris-c2); }
 .guide-wip { font: 600 11px/1 system-ui; padding: 4px 8px; border-radius: 999px; background: color-mix(in srgb, var(--iris-c2) 18%, transparent); color: var(--iris-c2); letter-spacing: .04em; }
 .guide-go { margin-top: 10px; padding: 0; border: 0; background: transparent; color: var(--iris-c2); font: 600 14px/1.4 system-ui, sans-serif; }
+
+/* ===== 复习 v3：一屏固定（页面不上下滑），卡片里面内容长了自己滚；左边队列条，底部一个「还不熟」 ===== */
+#page-grouped-review.page { height: calc(100dvh - 64px - var(--sat, 0px)); min-height: 0; padding-top: 10px; padding-bottom: 0; overflow: hidden; }
+#grouped-review-cards { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: row; gap: 10px; }
+.rv-top-count { color: var(--iris-muted); font: 500 14px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; padding-right: 6px; }
+.rv-rail { position: relative; top: auto; align-self: stretch; height: auto; margin: 0 0 0 -8px; width: 20px; display: flex; flex-direction: column;
+  justify-content: center; touch-action: none; padding: 4px 0 calc(70px + var(--sab, 0px)); }
+.rv-tick { flex: 0 1 8px; min-height: 2px; width: 20px; }
+.rv-tick.gap { margin-top: 7px; }
+.rv-tick::before { left: 5px; width: 9px; }
+.rv-tick.redo::before { background: transparent; box-shadow: inset 0 0 0 1px var(--c); height: 4px; max-height: 4px; }
+.rv-tick.peek::before { width: 15px; opacity: 1; }
+.rv-rail-tip:not([hidden]) { position: absolute; left: 26px; transform: translateY(-50%); z-index: 5; white-space: nowrap; pointer-events: none;
+  padding: 6px 10px; border-radius: 10px; background: var(--iris-chip); border: 1px solid var(--iris-line); box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  font: 500 12.5px/1.3 system-ui, sans-serif; color: var(--iris-fg); }
+.rv-main { min-height: 0; }
+.rv-card { flex: 1; min-height: 0; padding: 0; gap: 0; display: flex; }
+.rv-card::before { display: none; }
+.rv-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; gap: 16px; padding: 24px 20px 44px; }
+.rv-reveal { flex: 1; min-height: 120px; margin-top: 4px; }
+.rv-answer { animation: rv-in .25s ease both; }
+.rv-asked { border-top: 1px solid var(--iris-line); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; animation: rv-in .3s ease both; }
+.page .rv-asked h3, .rv-asked h3 { margin: 0; font: 600 12px/1.4 system-ui, sans-serif; letter-spacing: .12em; color: var(--iris-muted); }
+.rv-asked p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--iris-fg); opacity: .8; }
+.rv-info-btn { position: absolute; right: 10px; bottom: 8px; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--iris-muted); font-size: 18px; line-height: 1; }
+.rv-info-btn:active { background: var(--glass); }
+.rv-actions { min-height: 58px; display: flex; justify-content: center; align-items: center; padding-bottom: max(10px, var(--sab, 0px)); }
+.rv-again { width: 100%; min-height: 50px; border-radius: 16px; border: 1px solid var(--iris-line); background: var(--glass); color: var(--iris-fg);
+  font: 600 15px/1 system-ui, "PingFang SC", sans-serif; }
+.rv-again.on { opacity: .6; }
+.rv-flash { position: absolute; left: 50%; bottom: calc(76px + var(--sab, 0px)); transform: translateX(-50%); z-index: 6; pointer-events: none;
+  padding: 8px 16px; border-radius: 999px; background: var(--iris-chip); border: 1px solid var(--iris-line); color: var(--iris-fg);
+  font: 500 13.5px/1.2 system-ui, sans-serif; white-space: nowrap; animation: rv-flash 1.4s ease both; }
+@keyframes rv-flash { 0% { opacity: 0; transform: translate(-50%, 6px); } 15%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+.rv-done { flex: 1; }
+.rv-outlook { color: var(--iris-muted); font-size: 13.5px; }
+.rv-sheet { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px 8px; }
+.rv-sheet h3 { margin: 0; font: 650 17px/1.45 system-ui, "PingFang SC", sans-serif; }
+.rv-sheet dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 14px; line-height: 1.5; }
+.rv-sheet dt { color: var(--iris-muted); }
+.rv-sheet dd { margin: 0; }
+.rv-sheet-actions { display: flex; gap: 10px; }
+.rv-sheet-actions button { flex: 1; min-height: 44px; border-radius: 14px; border: 1px solid var(--iris-line); background: transparent; color: var(--iris-fg); font-size: 14.5px; }

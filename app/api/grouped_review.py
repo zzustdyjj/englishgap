@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import markers, taxonomy
 from ..db import get_db
-from ..models import Gap, Message, ReviewProgress, Unit
+from ..models import Gap, Message, ReviewLog, ReviewProgress, Unit
 from ..night_gap_scope import account_name
 from ..serializers import _card_refs, _gap_card_out, _image_url
 
@@ -47,12 +47,14 @@ def grouped_cards(response: Response, db: Session = Depends(get_db)):
     gaps = db.scalars(select(Gap).join(Unit).where(Unit.ignored.is_(False)).options(
         selectinload(Gap.unit), selectinload(Gap.card), selectinload(Gap.encounters))).all()
     source_ids = {ref["message_id"] for gap in gaps if gap.card for ref in _card_refs(gap.card.sources)}
-    sources = {}
+    sources, texts = {}, {}
     ids = sorted(source_ids)
     for offset in range(0, len(ids), 400):
-        query = select(Message.id, Message.revision, Message.created_at).where(
+        query = select(Message.id, Message.revision, Message.created_at, Message.text).where(
             Message.id.in_(ids[offset:offset + 400]), Message.role == "user", Message.deleted_at.is_(None))
-        sources.update(((row.id, row.revision), _day(row.created_at)) for row in db.execute(query))
+        for row in db.execute(query):
+            sources[(row.id, row.revision)] = _day(row.created_at)
+            texts[row.id] = markers.strip(row.text or "").strip()
 
     cards = {}
     for gap in gaps:
@@ -71,7 +73,10 @@ def grouped_cards(response: Response, db: Session = Depends(get_db)):
         prior = None
         if gap.review_count and gap.last_reviewed_at and gap.due_at:
             prior = {"last": _day(gap.last_reviewed_at), "due": _day(gap.due_at), "stable": gap.status == "solved"}
-        cards[gap.id] = {"id": gap.id, "learnedOn": content.get("episode", {}).get("day") or min(dates),
+        # 当时你问的那几句原话（帮你想起当时在干嘛），最多两句
+        asked = [texts[ref["message_id"]][:160] for ref in _card_refs(gap.card.sources if gap.card else [])
+                 if texts.get(ref["message_id"])][:2]
+        cards[gap.id] = {"id": gap.id, "asked": asked, "solved": gap.status == "solved", "learnedOn": content.get("episode", {}).get("day") or min(dates),
                          "reviewReady": True, "reviewPrompt": question, "answer": answer, "images": content["images"],
                          "audio": clip, "priorReview": prior, "reviewCount": gap.review_count or 0, "category": content["category"],
                          "leaf": content.get("leaf", ""), "direction": content.get("direction", ""),
@@ -103,12 +108,30 @@ def review_progress(response: Response, db: Session = Depends(get_db)):
 def save_review_progress(progress: dict = Body(..., embed=True), db: Session = Depends(get_db)):
     if account_name() is None:
         raise HTTPException(404, "复习入口未开放")
-    if progress.get("version") != 2 or len(str(progress)) > 2_000_000:
+    if progress.get("version") not in (2, 3) or len(str(progress)) > 2_000_000:
         raise HTTPException(400, "复习进度格式不对")
     row = db.get(ReviewProgress, 1)
     if row is None:
         db.add(ReviewProgress(id=1, data=progress, updated_at=datetime.now()))
     else:
         row.data, row.updated_at = progress, datetime.now()
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/api/review/log")
+def log_review(entry: dict = Body(..., embed=True), db: Session = Depends(get_db)):
+    """Append one review outcome (see ReviewLog). Graduating a card also marks its GAP as solved."""
+    if account_name() is None:
+        raise HTTPException(404, "复习入口未开放")
+    gap = db.get(Gap, int(entry.get("id", 0)))
+    if gap is None or entry.get("rating") not in ("ok", "again", "grad"):
+        raise HTTPException(400, "复习记录格式不对")
+    num = lambda key: entry[key] if isinstance(entry.get(key), int) else None
+    db.add(ReviewLog(gap_id=gap.id, kind=str(entry.get("kind", ""))[:10], rating=entry["rating"],
+                     level_before=num("levelBefore"), level_after=num("levelAfter"), elapsed_days=num("elapsedDays"),
+                     due_after=(entry.get("due") or None) and str(entry["due"])[:10]))
+    if entry["rating"] == "grad" and gap.status != "solved":
+        gap.status = "solved"
     db.commit()
     return {"ok": True}

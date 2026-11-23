@@ -106,6 +106,7 @@ function setTopbar() {
   $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
   if (sub) actions.push(sub.action);
+  if (currentPage === "grouped-review" && !sub) actions.push(h("span", { id: "rv-top-count", class: "rv-top-count", "aria-label": "今天的进度" }));
   if (currentPage === "chat") {
     actions.push(h("button", { class: "ghost top-btn", title: "回到 Iris，用说的", onclick: () => showPage("home") }, "◉ Iris"));
   }

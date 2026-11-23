@@ -191,6 +191,22 @@ class GapCard(Base):
     gap: Mapped[Gap] = relationship(back_populates="card")
 
 
+class ReviewLog(Base):
+    """One row per review in the review page (2026-11-23 scheduler): what was shown, the outcome and the
+    interval. Kept so a trained scheduler (FSRS-style) can replace the fixed ladder later."""
+
+    __tablename__ = "review_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    gap_id: Mapped[int] = mapped_column(index=True)
+    at: Mapped[datetime] = mapped_column(default=datetime.now)
+    kind: Mapped[str] = mapped_column(String(10))  # new | review | again (a same-day repeat) | known (marked as known)
+    rating: Mapped[str] = mapped_column(String(10))  # ok | again | grad
+    level_before: Mapped[int | None] = mapped_column(default=None)
+    level_after: Mapped[int | None] = mapped_column(default=None)
+    elapsed_days: Mapped[int | None] = mapped_column(default=None)  # days since the previous review of this card
+    due_after: Mapped[str | None] = mapped_column(String(10), default=None)
+
+
 class ReviewProgress(Base):
     """Date-grouped review progress (static/core/review-engine.js state), one row per account database,
     so every device continues the same batch."""
