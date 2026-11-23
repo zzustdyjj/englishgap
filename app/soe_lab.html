@@ -46,6 +46,10 @@ input[type=checkbox]{accent-color:var(--accent)}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;width:90px}
 .bar i{display:block;height:100%}
 .note{color:var(--bad)}
+.how ol{margin:0;padding-left:20px;color:var(--text);font-size:14px}
+.how li{margin:3px 0}
+.tip{margin:8px 0 0;color:var(--accent);font-size:13.5px;min-height:1em}
+.chip.on{border-color:var(--accent);color:var(--text)}
 details{margin-top:8px}
 summary{color:var(--dim);font-size:13px;cursor:pointer}
 pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;color:var(--dim);max-height:340px;overflow:auto}
@@ -66,11 +70,13 @@ audio{width:100%;margin-top:8px}
   <p class="label">模式</p>
   <div class="modes" id="modes"></div>
   <p class="hint" id="mode-hint"></p>
+  <div class="how"><p class="label" style="margin:12px 0 6px">怎么测</p><ol id="how"></ol></div>
 </section>
 
 <section class="card" id="ref-card">
   <p class="label">原文</p>
   <textarea id="ref" spellcheck="false"></textarea>
+  <p class="tip" id="tip"></p>
   <div class="presets" id="presets"></div>
   <div class="row">
     <label>严格度 <input type="range" id="coeff" min="1" max="4" step="0.5" value="3.5"> <b id="coeff-v">3.5</b></label>
@@ -100,14 +106,39 @@ audio{width:100%;margin-top:8px}
 </div></div>
 
 <script>
+// engine：真正发给腾讯的模式；「语流」用的也是句子模式，只是换了句子和测法
+const P = (t, tip) => ({ t, tip });
 const MODES = [
-  { id: "sentence", name: "句子", hint: "照着原文读一句（≤30 词）。每个词、每个音素打分，标出漏读、多读、读错。", presets: ["I think this is a good idea.", "Three thin thieves thought a thousand thoughts.", "I would very much like a glass of wine.", "I want to leave here, not live here.", "He worked hard and finished the report yesterday.", "Could you record the meeting? I need a record of it."] },
-  { id: "word", name: "单词", hint: "读一个词。每个音素打分，看重音。", presets: ["comfortable", "vegetable", "thorough", "world", "rural", "squirrel", "temperature"] },
-  { id: "word_fix", name: "单词纠错", hint: "读一个词。能说出你把哪个音读成了哪个音。", presets: ["think", "leave", "very", "light", "world", "thorough"] },
-  { id: "paragraph", name: "段落", hint: "照着读一段（≤120 词，≤5 分钟）。", presets: ["When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. The rainbow is a division of white light into many beautiful colors."] },
-  { id: "free", name: "自由说", hint: "不用原文，随便说（≤5 分钟）。只给到词级分数，没有音素细节，也没有时间点。", presets: [] },
-  { id: "multi", name: "多种答法", hint: "原文里用 | 分开几种都算对的说法，它按你说的那种来评。", presets: ["Yes, I do.|Yes, I have.|Of course."] },
-  { id: "word_live", name: "单词实时", hint: "原文用 | 分开几个词，一个一个读，每读完一个就出结果。", presets: ["apple|banana|orange"] },
+  { id: "sentence", engine: "sentence", name: "句子", hint: "照着原文读一句（≤30 词）。每个词、每个音素打分，标出漏读、多读、读错。",
+    how: ["先正常读一遍，记下总分，这是你的基线。", "再读一遍，故意把一个音读错（比如 think 读成 sink），看那个词是不是变红；点开它，看是不是那个音素分低。", "故意漏掉一个词，看它会不会划线标「漏读」；多加一个词，看会不会斜体标「多读」。", "同一句把严格度从 3.5 调到 2，再读一遍，感受分数松了多少。"],
+    presets: [P("I think this is a good idea.", "th /θ/ /ð/：think、this"), P("Three thin thieves thought a thousand thoughts.", "th /θ/ 密集"), P("I would very much like a glass of wine.", "v 和 w：very、wine、would"),
+      P("I want to leave here, not live here.", "长短元音 /i/ 和 /ɪ/"), P("The light is on in the living room.", "l 和 n、r"), P("He worked hard and finished the report yesterday.", "词尾 -ed 和词尾辅音"),
+      P("Could you record the meeting? I need a record of it.", "重音：动词 reCORD，名词 REcord")] },
+  { id: "flow", engine: "sentence", name: "语流", hint: "连读、弱读、闪音（浊化）、失爆、同化。用的是句子模式。",
+    how: ["每句读两遍：第一遍一个词一个词、每个词都读完整；第二遍按下面提示的语流自然地说。", "对比两次的总分和流利度，看它是奖励自然语流，还是把连读、弱读当成读错扣分。", "点开提示里提到的那几个词，看音素分数，比如弱读的 to、of，闪音的 t。", "这项是要弄清它能不能用来教语流，不是测你读得好不好。"],
+    presets: [
+      P("Pick it up and check it out.", "连读：pi-ki-tup，che-ki-tout"), P("Turn it off and come on in.", "连读：tur-ni-toff，co-mo-nin"), P("Not at all. I'm an only child.", "连读：no-ta-tall；I'm an only 连成一串"),
+      P("I want to go to the bank.", "弱读：两个 to 都读 /tə/，want to 接近 wanna"), P("Some of them are from Canada.", "弱读：of /əv/、them /ðəm/、are /ər/、from /frəm/"), P("I can do it, but I can't do it now.", "弱读：can /kən/；can't 不弱读"),
+      P("Water is better than butter.", "闪音（美式 t 浊化）：water、better、butter 的 t 像轻轻的 d"), P("A lot of people got it.", "闪音 + 连读：a lodda，go-dit"), P("The student stopped at the store.", "s 后面的 t 不送气（课本叫「浊化」）：student、stopped、store"),
+      P("Good job. Sit down, please.", "失爆：good 的 d、sit 的 t 只做口型不爆破"), P("I need to stop by the next bus stop.", "失爆：stop by、next bus"),
+      P("Did you see it? Would you mind?", "同化：did you → /dɪdʒu/，would you → /wʊdʒu/"), P("Nice to meet you. Don't you know?", "同化：meet you → /mitʃu/，don't you → /doʊntʃu/"), P("I don't know what you mean.", "省音 + 同化：don't know 接近 dunno，what you → /wʌtʃu/")] },
+  { id: "word", engine: "word", name: "单词", hint: "读一个词。每个音素打分，看重音。",
+    how: ["先正常读，看每个音素的分数。", "再故意把重音放错（comfortable 读成 com-FOR-ta-ble），看有没有「该重读 / 不该重读」的提示。", "故意吞掉一个音（temperature 读成 tem-pa-ture），看那个音素是不是低分或标漏读。"],
+    presets: [P("comfortable", "重音在第一音节，中间的 or 几乎不读"), P("vegetable", "重音在第一音节，三个音节"), P("temperature", "四个音节，常被吞掉中间的 per"), P("thorough", "th + 两个弱读元音"),
+      P("world", "/ɝ/ + l，中国人常读成 word"), P("rural", "两个 r 和一个 l"), P("squirrel", "skw + r + l")] },
+  { id: "word_fix", engine: "word_fix", name: "单词纠错", hint: "读一个词。能说出你把哪个音读成了哪个音。",
+    how: ["先正常读一遍，看是不是都对。", "再故意换一个音（按下面每个词的提示），看它会不会写出「听成 /x/」。", "这项要看它是只会说「错了」，还是能说出你读成了什么。"],
+    presets: [P("think", "故意读成 sink（th → s）"), P("leave", "故意读成 live（/i/ → /ɪ/）"), P("very", "故意读成 wery（v → w）"), P("light", "故意读成 right 或 night（l → r / n）"),
+      P("thank", "故意读成 sank 或 fank（th → s / f）"), P("ship", "故意读成 sheep（/ɪ/ → /i/）")] },
+  { id: "paragraph", engine: "paragraph", name: "段落", hint: "照着读一段（≤120 词，≤5 分钟）。",
+    how: ["顺着读完一遍，看总分、流利、完整。", "再读一遍，中途停顿几秒、重复一句，看流利度掉多少。", "跳过一整句不读，看完整度和漏读标记。"],
+    presets: [P("When the sunlight strikes raindrops in the air, they act as a prism and form a rainbow. The rainbow is a division of white light into many beautiful colors.", "经典朗读语料，音素覆盖全")] },
+  { id: "free", engine: "free", name: "自由说", hint: "不用原文，随便说（≤5 分钟）。只给到词级分数，没有音素细节，也没有时间点。",
+    how: ["随便说 15～30 秒，比如介绍你今天做了什么。", "看它认出来的词对不对：这就是它的「听写」。", "再说一遍，故意含糊一些，对比哪些词分数掉了。", "注意：故意读错的词，它可能会按正确的词认出来，只是给低分。"], presets: [] },
+  { id: "multi", engine: "multi", name: "多种答法", hint: "原文里用 | 分开几种都算对的说法，它按你说的那种来评。",
+    how: ["从几种答法里挑一种说，看它是不是按那种来评。", "说一个不在里面的答案，看分数和标记。"], presets: [P("Yes, I do.|Yes, I have.|Of course.", "说其中任意一种")] },
+  { id: "word_live", engine: "word_live", name: "单词实时", hint: "原文用 | 分开几个词，一个一个读，每读完一个就出结果。",
+    how: ["打开「边说边出中间结果」。", "按顺序读，每个词之间停一下，看是不是读完一个就出一个。", "跳过一个词，看它怎么处理。"], presets: [P("apple|banana|orange", "按顺序一个一个读")] },
 ];
 const ARPA = { aa:"ɑ", ae:"æ", ah:"ʌ", ao:"ɔ", aw:"aʊ", ay:"aɪ", b:"b", ch:"tʃ", d:"d", dh:"ð", eh:"ɛ", er:"ɝ", ey:"eɪ", f:"f", g:"ɡ", hh:"h",
   ih:"ɪ", iy:"i", jh:"dʒ", k:"k", l:"l", m:"m", n:"n", ng:"ŋ", ow:"oʊ", oy:"ɔɪ", p:"p", r:"r", s:"s", sh:"ʃ", t:"t", th:"θ", uh:"ʊ", uw:"u", v:"v", w:"w", y:"j", z:"z", zh:"ʒ" };
@@ -124,9 +155,12 @@ function pickMode(m) {
   $("#modes").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.id === m.id));
   $("#mode-hint").textContent = m.hint;
   $("#ref-card").style.display = m.id === "free" ? "none" : "";
-  if (m.presets.length) $("#ref").value = m.presets[0];
-  $("#presets").innerHTML = m.presets.map((p) => `<button class="chip" type="button">${esc(p.length > 34 ? p.slice(0, 32) + "…" : p)}</button>`).join("");
-  $("#presets").querySelectorAll("button").forEach((b, i) => b.onclick = () => $("#ref").value = m.presets[i]);
+  $("#how").innerHTML = m.how.map((x) => `<li>${esc(x)}</li>`).join("");
+  $("#presets").innerHTML = m.presets.map((p) => `<button class="chip" type="button">${esc(p.t.length > 34 ? p.t.slice(0, 32) + "…" : p.t)}</button>`).join("");
+  const chips = [...$("#presets").querySelectorAll("button")];
+  const pick = (i) => { $("#ref").value = m.presets[i].t; $("#tip").textContent = m.presets[i].tip; chips.forEach((c, j) => c.classList.toggle("on", i === j)); };
+  chips.forEach((c, i) => c.onclick = () => pick(i));
+  if (m.presets.length) pick(0); else $("#tip").textContent = "";
 }
 $("#modes").innerHTML = MODES.map((m) => `<button type="button" data-id="${m.id}">${m.name}</button>`).join("");
 $("#modes").querySelectorAll("button").forEach((b, i) => b.onclick = () => pickMode(MODES[i]));
@@ -147,7 +181,7 @@ async function start() {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
   } catch (e) { return status("拿不到麦克风：" + e.message); }
   const res = await fetch("/api/soe/session", { method: "POST", headers: { "Content-Type": "application/json", "X-Saturn-Request": "1" },
-    body: JSON.stringify({ mode: mode.id, ref, coeff: +$("#coeff").value, intermediate: $("#inter").checked }) });
+    body: JSON.stringify({ mode: mode.engine, ref, coeff: +$("#coeff").value, intermediate: $("#inter").checked }) });
   if (!res.ok) { stream.getTracks().forEach((t) => t.stop()); return status((await res.json().catch(() => ({}))).detail || `出错了（${res.status}）`); }
   const { url } = await res.json();
   const ws = new WebSocket(url); ws.binaryType = "arraybuffer";
