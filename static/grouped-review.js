@@ -45,7 +45,7 @@
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
     const bars = es.map((e, i) => h("button", { type: "button", tabindex: "-1",
-      class: ["rv-tick", e.res && "seen", i === current && "now", e.kind === "again" && "redo", i && group(e) !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
+      class: ["rv-tick", e.res && "seen", i === current && "now", i && group(e) !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
       style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-label": `第 ${i + 1} 张` }));
     const tip = h("div", { class: "rv-rail-tip", hidden: "" });
     const el = h("nav", { class: "rv-rail", "aria-label": "今天的队列" }, ...bars, tip);
@@ -94,6 +94,18 @@
   }
 
   // ---------- 一张卡 ----------
+  // 没有卡片框：问题（衬线大字）→ 一小段细线 → 答案 → 拓展 → 当时的问题；ⓘ 在问题右边；底部左「还不熟」，右边写着划走会怎样
+  const icon = (d, w = 1.8) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`; return svg; };
+  const ICON = { again: "M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4", done: "M5 12l5 5L20 7", left: "M19 12H5M11 6l-6 6 6 6",
+    info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5v.5" };
+  // 划走会怎样（只预演，不改进度）；重练的卡和点了还不熟的只写「下一张」，用户不用感知后台怎么排
+  function outcome(e) {
+    if (!e || e.kind === "again" || e.res) return "下一张";
+    const r = R.pass(JSON.parse(JSON.stringify(progress)), current, today(), Date.now());
+    return r?.rating === "grad" ? "毕业" : r?.text || "下一张";
+  }
   function render() {
     const es = entries();
     if (!es.length) return renderDone();
@@ -102,31 +114,34 @@
     const e = es[current], card = byId.get(e.id);
     const shown = e.shown || !!e.res;
     const top = $("#rv-top-count");
-    if (top) top.textContent = `${es.filter(x => x.res).length} / ${es.length}`;
+    if (top) top.replaceChildren(String(es.filter(x => x.res).length), h("span", {}, ` / ${es.length}`));
 
-    const parts = [h("h2", { class: "rv-q" }, card.reviewPrompt), card.audio && h("audio", { src: card.audio, controls: true, preload: "none" })];
-    if (!shown) parts.push(h("button", { type: "button", class: "rv-reveal", onclick: () => reveal() }, "点一下看答案"));
+    const head = h("div", { class: "rv-head2" }, h("h2", { class: "rv-q" }, card.reviewPrompt),
+      shown && h("button", { type: "button", class: "rv-info-btn", "aria-label": "这张卡的信息", onclick: () => openInfo(card) }, icon(ICON.info)));
+    const parts = [head, card.audio && h("audio", { src: card.audio, controls: true, preload: "none" })];
+    if (!shown) parts.push(h("button", { type: "button", class: "sr-only", onclick: () => reveal() }, "看答案"));
     else {
-      parts.push(h("section", { class: "rv-answer gap-library-content md" }, ...renderMarkdown(card.answer)));
-      const sibs = siblings(card);
+      parts.push(h("div", { class: "rv-rule", "aria-hidden": "true" }),
+        h("section", { class: "rv-answer gap-library-content md" }, ...renderMarkdown(card.answer)));
+      // 拓展：更正、截图、同一段对话里的别的卡（只列问题，点开看答案）
       const extra = [
-        card.episode?.fix && h("p", { class: "gl-fix" }, "更正：" + card.episode.fix),
+        card.episode?.fix && h("p", {}, "更正：" + card.episode.fix),
         card.images?.length > 0 && h("div", { class: "rv-images" }, ...card.images.slice(0, 3).map(url =>
           h("button", { type: "button", onclick: () => openLightbox(url), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" })))),
-        ...sibs.map(o => h("details", { class: "rv-sib" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
+        ...siblings(card).map(o => h("details", { class: "rv-sib" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
       ].filter(Boolean);
-      if (extra.length) parts.push(h("section", { class: "rv-extra" }, h("h3", {}, "拓展"), ...extra));
-      if (card.asked?.length) parts.push(h("section", { class: "rv-asked" }, h("h3", {}, "当时你问的"), ...card.asked.map(t => h("p", {}, "「" + t + "」"))));
+      if (extra.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "拓展"), ...extra));
+      if (card.asked?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的问题"), ...card.asked.map(t => h("p", {}, t))));
     }
-    const info = h("button", { type: "button", class: "rv-info-btn", "aria-label": "这张卡的信息", onclick: () => openInfo(card) }, "ⓘ");
-    const cardEl = h("article", { class: `rv-card${shown ? " revealed" : ""}` }, h("div", { class: "rv-scroll" }, ...parts.filter(Boolean)), info);
+    const cardEl = h("article", { class: `rv-card2${shown ? " revealed" : ""}` }, ...parts.filter(Boolean));
     swipe(cardEl);
-    const actions = h("div", { class: "rv-actions" },
-      shown && (e.res === "again"
-        ? h("button", { type: "button", class: "rv-again on", disabled: "" }, "已记下 · 一会儿再来")
-        : h("button", { type: "button", class: "rv-again", onclick: () => markAgain() }, "还不熟 · 一会儿再来")));
-    let main = stage.querySelector(".rv-main");
-    stage.replaceChildren(rail(), main = h("div", { class: "rv-main" }, cardEl, actions));
+    const again = e.res === "again";
+    const actions = h("div", { class: "rv-foot" },
+      shown && h("button", { type: "button", class: `rv-again2${again ? " on" : ""}`, disabled: again ? "" : null, onclick: () => markAgain() },
+        icon(again ? ICON.done : ICON.again, again ? 2 : 1.8), "还不熟"),
+      h("span", { class: "rv-grow" }),
+      shown && h("button", { type: "button", class: "rv-next2", onclick: () => advance() }, icon(ICON.left), outcome(e)));
+    stage.replaceChildren(rail(), h("div", { class: "rv-main" }, cardEl, actions));
   }
 
   function reveal() {
@@ -140,11 +155,9 @@
   // 往下走：看过答案、没点「还不熟」的就算记得；没看答案的先跳过（还亮着，回头再来）
   function advance() {
     const e = entries()[current];
-    let said = "";
-    if (e && e.shown && !e.res) { const r = R.pass(progress, current, today(), Date.now()); log(r); said = r?.text; save(); }
+    if (e && e.shown && !e.res) { log(R.pass(progress, current, today(), Date.now())); save(); }
     const n = R.next(progress, current, Date.now());
     if (n < 0) renderDone(); else { current = n; haptic("tick"); render(); }
-    flash(said); // 画完再闪，不然被重画掉
   }
   function back() {
     if (current <= 0) return;
@@ -153,7 +166,7 @@
   function markAgain() {
     const r = R.again(progress, current, today(), Date.now());
     if (!r) return;
-    log(r); haptic("tick"); save(); render(); flash("隔几张再来一次");
+    log(r); haptic("tick"); save(); render();
   }
 
   function swipe(el) {
@@ -178,43 +191,59 @@
     else if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); reveal(); }
   });
 
-  // ---------- ⓘ 抽屉：其他信息都在这 ----------
+  // ---------- ⓘ 抽屉：类别和问题、节奏（台阶图）、其他信息、两个按钮 ----------
   function openInfo(card) {
     const c = progress.cards[card.id];
     const role = card.role === "side" || card.role === "error" ? "伴随卡" : card.role === "main" ? "主卡" : "";
+    const at = c?.grad ? R.LADDER.length : c ? c.level : -1;
+    const steps = [...R.LADDER.map(d => `${d} 天`), "毕业"].map((label, i) => h("div", { class: `rv-step${i < at ? " past" : i === at ? " now" : ""}` },
+      h("i", { style: `height:${14 + i * 9}px` }), h("span", {}, label)));
     const rows = [
-      ["类别", [catOf(card), card.leaf].filter(Boolean).join(" · ")],
-      ["方向", card.direction],
-      ["卡片", role],
+      ["方向", [card.direction, role].filter(Boolean).join(" · ")],
       ["学的", dayText(card.learnedOn)],
-      ["复习", `${c?.reps || card.reviewCount || 0} 次${c?.lapses ? `，忘过 ${c.lapses} 次` : ""}`],
-      ["节奏", c?.grad ? "已毕业" : c ? `第 ${c.level + 1} 级（间隔 ${R.LADDER[c.level]} 天，共 ${R.LADDER.length} 级）` : "新卡"],
-      ["下次", c?.due ? `${shortDay(c.due)}（${R.dueText(c.due, today())}）` : ""],
+      ["复习", `${c?.reps || card.reviewCount || 0} 次${c?.lapses ? ` · 忘过 ${c.lapses} 次` : ""}`],
     ].filter(([, v]) => v);
-    showSheet(h("div", { class: "rv-sheet" },
-      h("h3", {}, card.reviewPrompt),
+    showSheet(h("div", { class: "rv-sheet2" },
+      h("div", { class: "rv-sheet-head" },
+        h("p", { class: "rv-cat2" }, h("i", { style: `background:${colorOf(card)}` }), h("b", {}, catOf(card)), card.leaf && h("span", {}, card.leaf)),
+        h("h3", {}, card.reviewPrompt)),
+      h("section", { class: "rv-ladder" },
+        h("div", { class: "rv-ladder-top" }, h("h4", {}, "节奏"),
+          h("span", {}, c?.grad ? "已毕业" : c?.due ? `下次 ${shortDay(c.due)} · ${R.dueText(c.due, today()).replace("见", "")}` : "新卡")),
+        h("div", { class: "rv-steps" }, ...steps)),
       h("dl", {}, ...rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       h("div", { class: "rv-sheet-actions" },
         !c?.grad && h("button", { type: "button", onclick: async () => {
           if (await chooseDialog("这张卡以后不再出现在复习里，GAP 库里会标成已解决。", [{ label: "我已经会了", value: "ok", class: "primary" }, { label: "取消", value: null }]) !== "ok") return;
-          log(R.known(progress, card.id, today())); save(); closeSheet(); flash("毕业了 🎓");
+          log(R.known(progress, card.id, today())); save(); closeSheet();
           const n = R.next(progress, current, Date.now()); if (n < 0) renderDone(); else { current = n; render(); }
         } }, "我已经会了"),
         h("button", { type: "button", onclick: () => { closeSheet(); gapState.pending = card.id; showPage("gaps"); } }, "在 GAP 库里看"))));
   }
 
-  // ---------- 翻完了 ----------
+  // ---------- 翻完了：圆环、一句总结、接下来 7 天、回到 Iris ----------
   function renderDone() {
     const es = entries(), cards = new Set(es.map(e => e.id));
     const forgot = es.filter(e => e.kind !== "again" && e.res === "again").length;
-    const o = R.outlook(progress, deck, today());
+    const t = today(), live = deck.filter(c => !c.reviewDuplicateOf && !c.solved && !progress.cards[c.id]?.grad);
+    const fresh = live.filter(c => !progress.cards[c.id]).length;
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const day = R.addDays(t, i + 1);
+      const due = live.filter(c => { const d = progress.cards[c.id]?.due; return d && (i === 0 ? d <= day : d === day); }).length;
+      return { n: due + (i === 0 ? Math.min(R.NEW_PER_DAY, fresh) : 0), label: "日一二三四五六"[new Date(day + "T00:00:00").getDay()] };
+    });
+    const max = Math.max(1, ...week.map(d => d.n));
     const top = $("#rv-top-count");
-    if (top) top.textContent = es.length ? `${es.length} / ${es.length}` : "";
-    stage.replaceChildren(h("div", { class: "rv-done" },
-      h("div", { class: "rv-check", "aria-hidden": "true" }, "✓"),
+    if (top) top.textContent = "";
+    stage.replaceChildren(h("div", { class: "rv-done2" },
+      h("div", { class: "rv-ring", "aria-hidden": "true" }, icon(ICON.done, 2)),
       h("h2", {}, cards.size ? "今天复习完了" : "今天没有要复习的"),
-      cards.size > 0 && h("p", {}, `${cards.size} 张${forgot ? ` · 还不熟 ${forgot} 张（都练过了）` : ""}`),
-      h("p", { class: "rv-outlook" }, `明天 ${o.tomorrow} 张 · 本周还有 ${o.week} 张`)));
+      cards.size > 0 && h("p", {}, `${cards.size} 张${forgot ? ` · 还不熟 ${forgot} 张，都练过了` : ""}`),
+      h("section", { class: "rv-week", "aria-label": "接下来 7 天" },
+        h("div", { class: "rv-ladder-top" }, h("h4", {}, "接下来 7 天"), h("span", {}, `明天 ${week[0].n} 张`)),
+        h("div", { class: "rv-week-bars" }, ...week.map((d, i) => h("div", { class: i ? "" : "now" },
+          h("span", {}, String(d.n)), h("i", { style: `height:${Math.max(4, Math.round(d.n / max * 60))}px` }), h("small", {}, d.label))))),
+      h("button", { type: "button", class: "rv-home", onclick: () => showPage("home") }, "回到 Iris")));
   }
 
   async function load() {
