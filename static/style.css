@@ -1348,3 +1348,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .rv-rate.on { background: var(--iris-line); font-weight: 650; }
 .rv-next { flex: none; min-height: 52px; padding: 0 22px; border: 0; border-radius: 18px; background: var(--iris-fg); color: var(--iris-bg);
   font: 600 15.5px/1 system-ui, "PingFang SC", sans-serif; }
+/* 更新日志：几条新功能，长了就在框里滚动 */
+.update-notes { max-height: min(58vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
+.update-notes p { margin: 0 0 10px; font-size: 14px; line-height: 1.65; }
+.update-notes b { font-weight: 650; }

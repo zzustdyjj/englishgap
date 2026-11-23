@@ -5015,22 +5015,27 @@ addEventListener("pointercancel", endSubSwipe);
 async function showReviewUpdate() {
   const account = state.status.account_id;
   if (!account || PREVIEW_NEW_DAY) return;
-  const key = `saturn-update-date-review-v1:${account}`;
+  const key = `saturn-update-gap-v3:${account}`; // 2026-11-23 新版本：GAP 重新整理、图谱、复习改版
   try { if (localStorage.getItem(key)) return; } catch {}
 
   const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
   if (edgePending?.pending || edgeRequest?.preparing || currentPage !== "home" ||
       state.awake || state.sending || hc.refs.length || document.body.classList.contains("composing")) return;
-  const selected = await chooseDialog(h("div", {},
-    h("p", {}, "每天聊到的英语问题会在夜间整理成 GAP，第二天就可以到侧边栏的「复习」回顾到期内容。"),
-    h("p", {}, "参考艾宾浩斯遗忘曲线，默认在学完后的第 1、3、7、15、30 天复习。点题目翻答案，左滑「记得」可以拉长间隔，右滑「还不熟」会加一次复习。"),
-    h("p", {}, "把底部每个日期下的到期卡片都翻完，才算完成这一批。中途退出，下次可以接着翻。")
+  const item = (title, text) => h("p", {}, h("b", {}, title), "　", text);
+  const selected = await chooseDialog(h("div", { class: "update-notes" },
+    item("GAP 全部重新整理", "以前所有的对话都按新方法重新整理了一遍：按一段段对话找出你真正卡住的点，卡片更短更准，每张都归到六大类下面的具体小类。以后每晚也这样整理。"),
+    item("新增「图谱」", "在菜单「GAP 库」下面。所有卡画成一张图，颜色是类别；右上角能切到土星近景。按住日历按钮上下拨换日期，在底部类别上左右滑换类别。"),
+    item("复习改版", "先只看问题，点一下才显示内容，看过就算复习了。左边的小横条是这一批的卡，颜色是类别，暗的是看过的，点它跳过去。「还不熟 / 记得」可选，左划下一张。卡片下面还有拓展和这张卡的信息。"),
+    item("GAP 库", "先按六大类折叠，用日历和类型筛选。"),
+    item("菜单", "左上角 ☰，或者往右划。"),
   ), [
-    { label: "去复习", value: "review", class: "primary" },
+    { label: "看看图谱", value: "graph", class: "primary" },
+    { label: "去复习", value: "review" },
     { label: "知道了", value: "dismiss" },
-  ], { title: "更新日志 · 新增复习" });
+  ], { title: "更新日志 · 新版本" });
   try { localStorage.setItem(key, "1"); } catch {}
   if (selected === "review") showPage("grouped-review");
+  if (selected === "graph") showPage("graph");
 }
 
 (async function init() {
