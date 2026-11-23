@@ -72,6 +72,8 @@ app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
+from .api.soe_lab import router as soe_lab_router  # 发音评测试验台，只给 first001
+app.include_router(soe_lab_router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
