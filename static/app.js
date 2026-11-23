@@ -3565,7 +3565,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=live1"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=live2"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {

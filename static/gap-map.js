@@ -583,24 +583,10 @@ export function createGapMap(root, graph, options) {
   }
 
   // ---------- 快速锁定 ----------
-  // 日历按钮上上下拨：一格一天（往上越来越新，最上面是「全部日期」），按钮下面跟着显示拨到哪天；松手锁定。
+  // 日历按钮上上下拨：一格一天（往上越来越新，最上面是「全部日期」），拨到哪天，日历左边的标题就显示哪天；松手锁定。
   // 底部六类上左右滑：手指停在哪一类就是哪一类；松手锁定。点一下还是原来的「选中 / 取消」
-  const scrubTip = el("div", {class: "gm-scrub", hidden: true, "aria-live": "polite"});
-  root.append(scrubTip);
   const DAY_STEP = 22;
   let calScrub = null, legScrub = null, legendSlid = false;
-  const dayLine = d => d ? `${dayText(d)} · ${gapNodes.filter(n => n.day === d && (!filter.category || n.category === filter.category)).length} 张` : "全部日期";
-  function showTip(seq, at) {
-    const r = calBtn.getBoundingClientRect(), box = root.getBoundingClientRect();
-    scrubTip.style.left = (r.left + r.width / 2 - box.left) + "px";
-    scrubTip.style.top = (r.bottom - box.top + 6) + "px";
-    // 像一个小滚轮：上一天淡、当前亮、下一天淡
-    scrubTip.replaceChildren(...[-1, 0, 1].map(o => {
-      const i = at + o;
-      return el("span", {class: o ? "dim" : "on"}, i >= 0 && i < seq.length ? dayLine(seq[i]) : "");
-    }));
-    scrubTip.hidden = false;
-  }
   calBtn.addEventListener("pointerdown", e => {
     if (!e.isPrimary) return;
     calBtn.setPointerCapture(e.pointerId);
@@ -616,7 +602,6 @@ export function createGapMap(root, graph, options) {
     if (!s.moved) { s.moved = true; closeCal(); closePanel(); clearSelection(); calBtn.classList.add("on"); }
     const at = clamp(s.at0 - Math.round(dy / DAY_STEP), 0, s.seq.length - 1);
     if (at !== s.at) { s.at = at; filter.day = s.seq[at]; applyFilter(false, true); options.haptic?.(); }
-    showTip(s.seq, s.at);
   }, on);
   const calEnd = e => {
     const s = calScrub;
@@ -624,7 +609,6 @@ export function createGapMap(root, graph, options) {
     if (!s) return;
     if (!s.moved) { if (e.type === "pointerup") cal.hidden ? openCal() : closeCal(); return; }
     calBtn.classList.remove("on");
-    setTimeout(() => { if (!calScrub) scrubTip.hidden = true; }, 700);  // 松手后日期多停一会儿再收
     applyFilter(true);
   };
   calBtn.addEventListener("pointerup", calEnd, on);
