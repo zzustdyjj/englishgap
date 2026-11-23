@@ -50,6 +50,22 @@ input[type=checkbox]{accent-color:var(--accent)}
 .how li{margin:3px 0}
 .tip{margin:8px 0 0;color:var(--accent);font-size:13.5px;min-height:1em}
 .chip.on{border-color:var(--accent);color:var(--text)}
+.fl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:2px 0;margin:12px 0 4px}
+.fw{display:flex;flex-direction:column;align-items:center;padding:0 2px}
+.fw b{font:500 17px/1.3 Georgia,serif}
+.fw i{font:normal 13px/1.3 "Lucida Sans Unicode","Segoe UI",sans-serif;color:var(--dim)}
+.fw.weak b{color:var(--dim);font-size:15px}
+.fw.weak i{color:var(--blue)}
+.fj{display:flex;flex-direction:column;align-items:center;min-width:14px;padding-top:2px}
+.fj b{font:600 18px/1 Georgia,serif;color:var(--accent)}
+.fj small{font-size:10.5px;color:var(--accent);white-space:nowrap;line-height:1.2}
+.fj.pause b{color:var(--faint)}
+.rules{margin:8px 0 0;padding:0;list-style:none;font-size:13.5px}
+.rules li{margin:6px 0;color:var(--dim)}
+.rules li b{color:var(--text);margin-right:6px}
+.gaps{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+.gaps td{padding:5px 4px;border-top:1px solid var(--line)}
+.gaps td.n{font:13px ui-monospace,monospace;text-align:right;white-space:nowrap}
 details{margin-top:8px}
 summary{color:var(--dim);font-size:13px;cursor:pointer}
 pre{white-space:pre-wrap;word-break:break-all;font-size:11.5px;color:var(--dim);max-height:340px;overflow:auto}
@@ -77,6 +93,7 @@ audio{width:100%;margin-top:8px}
   <p class="label">原文</p>
   <textarea id="ref" spellcheck="false"></textarea>
   <p class="tip" id="tip"></p>
+  <div id="flow"></div>
   <div class="presets" id="presets"></div>
   <div class="row">
     <label>严格度 <input type="range" id="coeff" min="1" max="4" step="0.5" value="3.5"> <b id="coeff-v">3.5</b></label>
@@ -158,12 +175,35 @@ function pickMode(m) {
   $("#how").innerHTML = m.how.map((x) => `<li>${esc(x)}</li>`).join("");
   $("#presets").innerHTML = m.presets.map((p) => `<button class="chip" type="button">${esc(p.t.length > 34 ? p.t.slice(0, 32) + "…" : p.t)}</button>`).join("");
   const chips = [...$("#presets").querySelectorAll("button")];
-  const pick = (i) => { $("#ref").value = m.presets[i].t; $("#tip").textContent = m.presets[i].tip; chips.forEach((c, j) => c.classList.toggle("on", i === j)); };
+  const pick = (i) => { $("#ref").value = m.presets[i].t; loadFlow(); $("#tip").textContent = m.presets[i].tip; chips.forEach((c, j) => c.classList.toggle("on", i === j)); };
   chips.forEach((c, i) => c.onclick = () => pick(i));
   if (m.presets.length) pick(0); else $("#tip").textContent = "";
+  loadFlow();
 }
 $("#modes").innerHTML = MODES.map((m) => `<button type="button" data-id="${m.id}">${m.name}</button>`).join("");
 $("#modes").querySelectorAll("button").forEach((b, i) => b.onclick = () => pickMode(MODES[i]));
+// ---------- 语流标注：按规则标出这句里该连、该弱读、该失爆的地方 ----------
+let flowData = null, flowTimer = 0;
+const FLOW_MODES = new Set(["sentence", "flow", "paragraph", "multi"]);
+async function loadFlow() {
+  const text = $("#ref").value.trim();
+  if (!FLOW_MODES.has(mode.id) || !text || mode.id === "multi") { flowData = null; $("#flow").innerHTML = ""; return; }
+  const r = await fetch("/api/soe/flow?text=" + encodeURIComponent(text)).then((x) => x.ok ? x.json() : null).catch(() => null);
+  if (!r || $("#ref").value.trim() !== text) return;
+  flowData = r; $("#flow").innerHTML = flowHtml(r);
+}
+function flowHtml(r) {
+  const parts = [];
+  r.words.forEach((w, i) => {
+    parts.push(`<span class="fw${w.weak ? " weak" : ""}"><b>${esc(w.text)}</b><i>${w.known ? "/" + esc(w.ipa) + "/" : "?"}</i></span>`);
+    const j = r.joins[i];
+    if (j) parts.push(j.kind ? `<span class="fj"><b>${j.linked ? "‿" : "·"}</b><small>${esc(j.label)}</small></span>` : w.pause ? `<span class="fj pause"><b>|</b></span>` : `<span class="fj"></span>`);
+  });
+  const rules = r.rules.map((x) => `<li><b>${esc(x.label)}</b>${esc(x.where.join("、"))}<br>${esc(x.explain)}</li>`).join("");
+  return `<p class="label" style="margin:14px 0 0">语流标注（美式，自然语速下通常这样读）</p><div class="fl">${parts.join("")}</div>
+    <ul class="rules">${rules || "<li>这句没有明显的语流现象。</li>"}</ul>`;
+}
+$("#ref").addEventListener("input", () => { clearTimeout(flowTimer); flowTimer = setTimeout(loadFlow, 450); });
 $("#coeff").oninput = () => $("#coeff-v").textContent = $("#coeff").value;
 pickMode(MODES[0]);
 
@@ -185,7 +225,7 @@ async function start() {
   if (!res.ok) { stream.getTracks().forEach((t) => t.stop()); return status((await res.json().catch(() => ({}))).detail || `出错了（${res.status}）`); }
   const { url } = await res.json();
   const ws = new WebSocket(url); ws.binaryType = "arraybuffer";
-  const r = rec = { ws, stream, ref, mode, pcm: [], queue: [], t0, ready: false, events: [], inter: null };
+  const r = rec = { ws, stream, ref, mode, flow: flowData, pcm: [], queue: [], t0, ready: false, events: [], inter: null };
   ws.onmessage = (ev) => onMessage(r, JSON.parse(ev.data));
   ws.onerror = () => status("连接出错");
   ws.onclose = (ev) => { if (!r.done) { status(`连接断开（${ev.code}）`); stopAudio(r); setBtn(false); } };
@@ -298,12 +338,34 @@ function render(r, sel = -1) {
       const s = pct(w.PronAccuracy, w.PronAccuracy <= 1 && k === 1 ? 100 : 1), cls = w.MatchTag === 2 ? " miss" : w.MatchTag === 1 ? " extra" : "";
       return `<span class="w${cls}${i === sel ? " sel" : ""}" data-i="${i}" style="background:${color(s)}22;color:${color(s)}">${esc(w.Word)}<small>${s == null ? TAG[w.MatchTag] || "–" : Math.round(s)}${w.MatchTag === 3 ? " 读错" : ""}</small></span>`; }).join("")}</div>
     ${phones}
+    ${gapsHtml(r, words)}
     <audio controls src="${r.audio}"></audio>
     <details><summary>原始返回（JSON）</summary><pre>${esc(JSON.stringify(r.events.at(-1), null, 1))}</pre></details>`;
   $("#result").querySelectorAll(".w").forEach((el) => el.onclick = () => render(r, +el.dataset.i));
   const pb = $("#play-word");
   if (pb) pb.onclick = () => { const a = $("#result audio"); a.currentTime = w.MemBeginTime / 1000; a.play(); const end = w.MemEndTime / 1000;
     const t = () => { if (a.currentTime >= end) { a.pause(); a.removeEventListener("timeupdate", t); } }; a.addEventListener("timeupdate", t); };
+}
+
+// 每两个词之间空了多久：连上了一般接近 0，断开会有一段空白。阈值是猜的，要靠实测校准
+function gapsHtml(r, words) {
+  const ws = words.filter((w) => w.MatchTag !== 1);
+  if (ws.length < 2 || !ws.some((w) => w.MemBeginTime >= 0)) return "";
+  const f = r.flow && r.flow.words.length === ws.length ? r.flow : null;
+  const rows = [];
+  for (let i = 0; i < ws.length - 1; i++) {
+    const a = ws[i], b = ws[i + 1], j = f?.joins[i];
+    const gap = a.MemEndTime >= 0 && b.MemBeginTime >= 0 ? b.MemBeginTime - a.MemEndTime : null;
+    let verdict = "";
+    if (j?.linked && gap != null) verdict = gap <= 40 ? '<span style="color:var(--good)">连上了</span>' : gap <= 120 ? '<span style="color:var(--ok)">有点断</span>' : '<span class="note">断开了</span>';
+    rows.push(`<tr><td>${esc(a.Word)} ${j?.linked ? "‿" : "·"} ${esc(b.Word)}</td><td>${j?.kind ? `应${esc(j.label)}` : f?.words[i]?.pause ? "停顿处" : ""}</td>
+      <td class="n" style="color:${gap == null ? "var(--faint)" : gap <= 40 ? "var(--good)" : gap <= 120 ? "var(--ok)" : "var(--bad)"}">${gap == null ? "–" : gap + " ms"}</td><td>${verdict}</td></tr>`);
+  }
+  const weak = f ? ws.map((w, i) => f.words[i].weak && w.MemEndTime > w.MemBeginTime ? `${esc(w.Word)} ${w.MemEndTime - w.MemBeginTime} ms` : "").filter(Boolean) : [];
+  return `<p class="label" style="margin-top:14px">词间间隔（判断连没连上）</p>
+    <table class="gaps">${rows.join("")}</table>
+    ${weak.length ? `<p class="hint">弱读词的时长：${weak.join("　")}（弱读一般很短）</p>` : ""}
+    <p class="hint">「连上了 / 断开了」按 40 ms、120 ms 粗分，还没校准；${f ? "" : "这次没有标注可对照，"}请对比逐词读和连起来读时的数字。</p>`;
 }
 
 function renderHist() {

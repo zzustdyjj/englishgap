@@ -57,6 +57,14 @@ def page():
     return FileResponse(PAGE, headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/api/soe/flow")
+def flow(text: str = ""):
+    """语流标注：连读、弱读、闪音、失爆、同化、省音、s 后不送气。"""
+    _guard()
+    from ..flow_marks import annotate
+    return annotate(text[:600])
+
+
 class SessionIn(BaseModel):
     mode: str = "sentence"
     ref: str = Field(default="", max_length=2000)
