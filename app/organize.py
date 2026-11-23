@@ -99,10 +99,14 @@ def due(db, now: datetime | None = None) -> list[int]:
     for c in db.scalars(select(Conversation).order_by(Conversation.id)):
         if c.organize_status in ("running", "failed"):
             continue
-        day = daily.day_of(c)
+        pending = extract._unrecorded(c)
+        if not pending:
+            continue
+        # 按消息说的那天算：以前的会话今天又接着聊了，等今晚再整理
+        day = max(daily.day_key(m.created_at) for m in pending)
         if oldest <= day < today and night_gap_job.covers(day) and not night_gap_job.admitted(db, day):
             continue  # Let the account's night agent write the new learning points first.
-        if oldest <= day < today and extract.pending_count(c):
+        if oldest <= day < today:
             ids.append(c.id)
     return ids
 

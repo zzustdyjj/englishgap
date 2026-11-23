@@ -294,9 +294,32 @@ def overview(db: Session = Depends(get_db)):
 # ---------- 一天一个会话 ----------
 
 @app.get("/api/today")
-def today_session(db: Session = Depends(get_db)):
-    """今天的会话（凌晨 4 点为界），没有就新建。打开 app 直接接上它。"""
-    return get_conversation(daily.today(db).id, db)
+def today_session(prefer: int | None = None, db: Session = Depends(get_db)):
+    """现在该接上的会话（凌晨 4 点为界）。prefer：今天在 App 里点开或新建的那个。"""
+    return get_conversation(daily.today(db, prefer=prefer).id, db)
+
+
+@app.post("/api/sessions")
+def new_session(body: ConversationPatch | None = None, db: Session = Depends(get_db)):
+    """新建一个会话（算在今天）。"""
+    return get_conversation(daily.new_session(db, title=body.title if body else None).id, db)
+
+
+@app.get("/api/sessions")
+def list_sessions(db: Session = Depends(get_db)):
+    """历史对话：每个说过话的会话一条，最近说过话的在前。"""
+    convs = db.scalars(select(Conversation).where(Conversation.id.in_(daily._spoken()))).all()
+    active = daily.last_active(db, [c.id for c in convs])
+    convs.sort(key=lambda c: active.get(c.id) or c.created_at, reverse=True)
+    out = []
+    for c in convs[:100]:
+        day = daily.day_of(c)
+        out.append({"conversation_id": c.id, "day": day, "title": c.title, "date": daily.day_title(day),
+                    "named": c.title != daily.day_title(day) and not c.title.startswith(daily.day_title(day) + " ("),
+                    "last_active": (active.get(c.id) or c.created_at).isoformat(),
+                    "active_day": daily.day_key(active.get(c.id) or c.created_at),
+                    "topic": _day_topic(db, [c.id])})
+    return out
 
 
 @app.post("/api/conversations/{conv_id}/end")
@@ -671,10 +694,10 @@ WELCOME_AFTER = timedelta(hours=1)  # 离开多久再回来，Iris 才打招呼
 
 
 @app.post("/api/today/welcome")
-def today_welcome(db: Session = Depends(get_db)):
+def today_welcome(prefer: int | None = None, db: Session = Depends(get_db)):
     """隔了一阵回到 app：Iris 用一两句话欢迎回来、提一下上次聊到哪。存成一条 AI 消息（之后的对话接得上）。
     今天还没聊过、刚离开没多久、上一句已经是招呼，都不打。"""
-    conv = daily.today(db)
+    conv = daily.today(db, prefer=prefer)
     talk = [m for m in conv.messages if m.role in ("user", "assistant")]
     if not talk or talk[-1].kind == "welcome" or datetime.now() - talk[-1].created_at < WELCOME_AFTER:
         return {"message": None}

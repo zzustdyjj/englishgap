@@ -101,6 +101,8 @@ function setTopbar() {
   const sub = subLevel(); // 页面里的下一层：左上角变成返回，标题是这一层的名字
   $("#top-title").textContent = sub ? sub.title : currentPage === "chat" ? (state.title || "今天")
     : currentPage === "history" && state.dayTitle ? state.dayTitle : PAGES[currentPage]?.title || "Iris";
+  $("#top-title").classList.toggle("renamable", currentPage === "chat" && !sub);
+  $("#top-title").title = currentPage === "chat" && !sub ? "点一下改名" : "";
   $("#menu-btn").textContent = sub ? "‹" : "☰";
   $("#menu-btn").setAttribute("aria-label", sub ? "返回" : "菜单");
   $("#menu-btn").classList.toggle("back", !!sub);
@@ -112,6 +114,10 @@ function setTopbar() {
   }
   $("#top-actions").replaceChildren(...actions.filter(Boolean));
 }
+
+$("#top-title").addEventListener("click", () => {
+  if (currentPage === "chat" && !subLevel() && state.convId != null) renameSession(state.convId, state.title);
+});
 
 const isWide = () => matchMedia("(min-width: 900px)").matches;
 function toggleDrawer() {
@@ -157,14 +163,26 @@ function chooseDialog(message, buttons, { title } = {}) {
 
 // ---------- 今天的会话 ----------
 
-// 打开 app 就接上今天的会话；过了凌晨 4 点自动换成新的一天
+// 打开 app 就接上现在的会话：今天自己点开 / 新建的那个，或今天最近说过话的那个；过了凌晨 4 点回到新的一天
 const PREVIEW_NEW_DAY = new URLSearchParams(location.search).has("newday");
+const sessionKey = () => `saturn-session:${state.status?.account_id || "local"}`;
+function chosenSession() {
+  try {
+    const v = JSON.parse(localStorage.getItem(sessionKey()) || "null");
+    return v && v.day === todayKey() ? v.id : null;
+  } catch { return null; }
+}
+function chooseSession(id) {
+  try { localStorage.setItem(sessionKey(), JSON.stringify({ id, day: todayKey() })); } catch {}
+}
 async function loadToday() {
-  const conv = await api("/api/today");
+  const prefer = chosenSession();
+  const conv = await api(`/api/today${prefer != null ? `?prefer=${prefer}` : ""}`);
   if (PREVIEW_NEW_DAY) conv.messages = [];
   state.convId = conv.id;
   state.title = conv.title;
   state.day = conv.day;
+  state.loadedDay = todayKey();
   setLatestMaterial(conv.materials.at(-1)?.id ?? null);
   seedIris(conv.messages);
   renderStream(conv.messages);
@@ -202,8 +220,44 @@ function showGreeting(on) {
 }
 
 async function ensureConversation() {
-  if (state.convId == null || (state.day && state.day !== todayKey())) await loadToday();
+  if (state.convId == null || (state.loadedDay && state.loadedDay !== todayKey())) await loadToday();
   return state.convId;
+}
+
+// 切到某个会话接着聊（历史里点开的、新建的）
+async function switchSession(id, page = "home") {
+  if (state.sending) return toast("等 Iris 回答完再切换");
+  if (state.awake) sleepIris();
+  chooseSession(id);
+  $("#vs-captions")?.replaceChildren();
+  await loadToday();
+  drawerHist.rendered = null;
+  loadDrawerHistory();
+  showPage(page);
+}
+
+async function newSession() {
+  const conv = await api("/api/sessions", jsonBody("POST", {})).catch((err) => toast(err.message, 4000));
+  if (!conv) return;
+  document.body.classList.remove("drawer-open");
+  await switchSession(conv.id);
+  toast("新的对话");
+}
+
+// 改名：弹一个输入框
+async function renameSession(id, current) {
+  const input = h("input", { type: "text", class: "rename-input", value: current || "", maxlength: "60", placeholder: "给这段对话起个名字" });
+  setTimeout(() => { input.focus(); input.select(); }, 30);
+  input.addEventListener("keydown", (e) => e.key === "Enter" && input.closest(".dialog")?.querySelector("button.primary")?.click());
+  const ok = await chooseDialog(input, [{ label: "保存", value: true, class: "primary" }, { label: "取消", value: null }], { title: "改名" });
+  const title = input.value.trim();
+  if (!ok || !title || title === current) return;
+  const res = await api(`/api/conversations/${id}`, jsonBody("PATCH", { title })).catch((err) => toast(err.message, 4000));
+  if (!res) return;
+  if (id === state.convId) { state.title = res.title; setTopbar(); }
+  drawerHist.rendered = null;
+  loadDrawerHistory();
+  if (currentPage === "history") loadHistory();
 }
 
 // 沉睡时漂在雾里的：最近三天整理的 GAP 摘要；点一下，Iris 醒来寒暄一句就问它
@@ -235,7 +289,7 @@ async function renderToday(messageId) {
   const messages = $("#messages");
   messages.replaceChildren(...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url })));
   if (!conv.messages.some((m) => m.role !== "material")) {
-    messages.append(h("div", { class: "empty" }, "今天还没聊。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
+    messages.append(h("div", { class: "empty" }, "这段对话还没开始。打字、发截图、引用资料都行；点右上角「◉ Iris」回去直接说。"));
   }
   watchMaterialChips();
   updateActionBtn();
@@ -1714,9 +1768,14 @@ $("#drawer-history").append(drawerHistList);
 try { drawerHist.open = localStorage.getItem("drawerHistory") === "1"; } catch {}
 async function loadDrawerHistory() {
   if (!drawerHist.open) return;
-  const days = await api("/api/days").catch(() => null);
+  const days = await api("/api/sessions").catch(() => null);
   if (days) drawerHist.days = days;
   renderDrawerHistory();
+}
+// 列表里一条会话叫什么：起了名字的用名字；没起的用日期，今天的写「今天」
+function sessionLabel(d) {
+  const day = d.day === todayKey() ? "今天" : d.date;
+  return d.named ? `${d.title}${d.active_day === todayKey() ? "" : ` · ${d.date}`}` : d.title.replace(d.date, day);
 }
 function renderDrawerHistory() {
   const box = $("#drawer-history");
@@ -1728,7 +1787,7 @@ function renderDrawerHistory() {
   if (!open && !toggled) return;
   const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
   const days = drawerHist.days.slice(0, drawerHist.shown);
-  const key = JSON.stringify([days.map(d=>[d.conversation_id,d.day,d.title,d.topic]),drawerHist.days.length,viewing,state.day]);
+  const key = JSON.stringify([days.map(d=>[d.conversation_id,d.day,d.title,d.topic]),drawerHist.days.length,viewing,todayKey()]);
   // 相同数据的后台刷新不重建命中节点，也不让正在展开的条目从头播放。
   if (open && !toggled && key === drawerHist.rendered) return;
   const height = box.hidden ? 0 : box.getBoundingClientRect().height;
@@ -1746,12 +1805,14 @@ function renderDrawerHistory() {
         document.body.classList.remove("drawer-open");
         openDay(d.conversation_id);
       },
-    }, h("span", { class: "dh-date" }, d.day === state.day ? "今天" : d.title), d.topic && h("span", { class: "dh-topic" }, d.topic)));
-    drawerHistList.replaceChildren(...[...rows,
+      oncontextmenu: (e) => { e.preventDefault(); renameSession(d.conversation_id, d.title); },
+    }, h("span", { class: "dh-date" }, sessionLabel(d)), d.topic && h("span", { class: "dh-topic" }, d.topic)));
+    const fresh = h("button", { type: "button", class: "dh-new", "data-history-key": "new", onclick: newSession }, "＋ 新对话");
+    drawerHistList.replaceChildren(...[fresh, ...rows,
       !drawerHist.days.length && h("div", { class: "dh-empty", "data-history-key": "empty" }, "还没有对话"),
       drawerHist.days.length > 0 && h("div", { class: "dh-actions", "data-history-key": "actions" },
         drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
-          onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 天）`),
+          onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 个）`),
         h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
     ].filter(Boolean));
     drawerHist.rendered = key;
@@ -1935,7 +1996,7 @@ async function firstRunIntro() {
 // 今天还没聊过、刚离开没多久，服务器就不打招呼
 async function welcomeBack() {
   if (state.awake || state.sending || PREVIEW_NEW_DAY) return;
-  const res = await api("/api/today/welcome", { method: "POST" }).catch(() => null);
+  const res = await api(`/api/today/welcome${state.convId != null ? `?prefer=${state.convId}` : ""}`, { method: "POST" }).catch(() => null);
   if (!res?.message || state.awake || state.sending) return;
   newTurn();
   captionAi(res.message.text);
@@ -4693,19 +4754,26 @@ async function loadHistory() {
   state.dayTitle = null;
   $("#day-view").classList.add("hidden");
   $("#day-list").classList.remove("hidden");
-  const days = await api("/api/days").catch((err) => toast(err.message, 4000));
+  const days = await api("/api/sessions").catch((err) => toast(err.message, 4000));
   if (!days || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
-  $("#day-list").replaceChildren(...days.map((d) => h("li", { onclick: () => openDay(d.conversation_id) },
-    h("div", {}, h("span", { class: `cal-dot ${DAY_DOT[d.status]}` }), ` ${d.title}${d.day === state.day ? "（今天）" : ""}`),
-    h("div", { class: "sub" }, describeDay(d)))));
+  $("#day-list").replaceChildren(
+    h("li", { class: "day-new", onclick: newSession }, h("div", {}, "＋ 新对话")),
+    ...days.map((d) => h("li", { onclick: () => openDay(d.conversation_id),
+      oncontextmenu: (e) => { e.preventDefault(); renameSession(d.conversation_id, d.title); } },
+    h("div", {}, sessionLabel(d)),
+    h("div", { class: "sub" }, d.topic || ""))));
   if (!days.length) $("#day-list").append(h("div", { class: "empty" }, "还没聊过。回到 Iris，点一下她就能开始。"));
 }
 
-// 往天的会话只能查看；今天的回到打字页
+// 点开一个会话：切过去接着聊（打字页）。从 GAP 跳到原话（带 messageId）只打开查看，不切换现在的会话
 async function openDay(convId, messageId = null) {
-  if (convId === state.convId && (!state.day || state.day === todayKey())) {
+  if (convId === state.convId) {
     historyRequest++;
     return showPage("chat", { messageId });
+  }
+  if (messageId == null) {
+    historyRequest++;
+    return switchSession(convId, "chat");
   }
   if (currentPage !== "history") showPage("history");
   const request = ++historyRequest, epoch = navigationEpoch;
@@ -4719,7 +4787,8 @@ async function openDay(convId, messageId = null) {
   state.dayTitle = conv.title; // 顶栏标题就是这一天；它和功能栏里的其他页面同级，返回拉出功能栏
   setTopbar();
   view.replaceChildren(
-    h("p", { class: "muted day-note" }, "往天的对话只能查看"),
+    h("p", { class: "muted day-note" }, h("span", {}, "这是以前的对话。"),
+      h("button", { type: "button", class: "ghost", onclick: () => switchSession(convId, "chat") }, "接着聊")),
     h("div", { class: "day-messages" },
       ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
   findConversationSource(view, messageId)?.scrollIntoView({ block: "center", behavior: "instant" });

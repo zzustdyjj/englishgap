@@ -48,6 +48,8 @@ def _fresh_today() -> int:
     with SessionLocal() as db:
         for c in db.query(Conversation).filter(Conversation.day == daily.day_key()):
             c.day = "2000-01-01"
+        for m in db.query(Message).filter(Message.created_at >= daily.day_start()):  # 今天说过的话也挪走，不然会接上那段
+            m.created_at = datetime(2000, 1, 1, 12)
         for c in db.query(Conversation).filter(Conversation.day.is_(None)):  # 别的测试留下的旧版对话
             c.created_at = datetime(2000, 1, 1, 12)
         db.commit()
@@ -63,10 +65,45 @@ def test_day_starts_at_4am():
 
 
 def test_today_is_one_session_per_day():
+    _fresh_today()
     a = client.get("/api/today").json()
     b = client.get("/api/today").json()
     assert a["id"] == b["id"] and a["today"] and a["day"] == daily.day_key()
     assert a["title"] == daily.day_title(daily.day_key())
+
+
+def test_sessions_new_rename_and_continue():
+    """可以新建会话、改名；接上的是今天最近说过话的那个，或今天自己点开的那个。"""
+    first = _fresh_today()
+    assert client.get("/api/today").json()["id"] == first
+    _say(first, "hello there")
+    second = client.post("/api/sessions", json={}).json()
+    assert second["id"] != first and second["title"] == f"{daily.day_title(daily.day_key())} (2)"
+    assert client.post("/api/sessions", json={}).json()["id"] == second["id"]  # 还没说话的空会话不重复建
+    assert client.get("/api/today").json()["id"] == first  # 新会话还没说话：没指定就还是原来那个
+    assert client.get("/api/today", params={"prefer": second["id"]}).json()["id"] == second["id"]
+    _say(second["id"], "let's talk about interviews")
+    assert client.get("/api/today").json()["id"] == second["id"]  # 最近说过话的那个
+    client.patch(f"/api/conversations/{second['id']}", json={"title": "面试准备"})
+    rows = {r["conversation_id"]: r for r in client.get("/api/sessions").json()}
+    assert rows[second["id"]]["named"] and rows[second["id"]]["title"] == "面试准备"
+    assert not rows[first]["named"]
+    assert list(rows)[0] == second["id"]  # 最近说过话的在前
+    _say(first, "back to the first one")  # 以前的会话接着聊
+    assert client.get("/api/sessions").json()[0]["conversation_id"] == first
+
+
+def test_nightly_counts_the_day_of_the_messages():
+    """以前的会话今天又接着聊：按消息那天算，今天的等今晚再整理。"""
+    old = _fresh_today()
+    _say(old, "ghost 是什么意思")
+    with SessionLocal() as db:
+        db.get(Conversation, old).day = "2000-01-02"
+        db.commit()
+    now = datetime.now()
+    assert old not in organize.nightly(now)
+    tomorrow = datetime.fromisoformat(daily.day_key(now)) + timedelta(days=1, hours=config.DAY_START_HOUR, minutes=5)
+    assert old in organize.nightly(tomorrow)
 
 
 def test_end_organizes_into_new_categories_then_only_new_part():

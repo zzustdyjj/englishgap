@@ -1494,3 +1494,12 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .rv-week-bars .now i { background: var(--iris-c2); }
 .rv-week-bars .now span { color: var(--iris-c2); }
 .rv-home { margin-top: auto; height: 48px; padding: 0 28px; border-radius: 999px; border: 1px solid var(--iris-line); background: transparent; color: var(--iris-fg); font-size: 14.5px; }
+
+/* 会话：新建、改名 */
+.dh-new { align-self: flex-start; border: 0; background: transparent; padding: 8px 10px; font: 600 13px/1.3 var(--serif);
+          letter-spacing: .04em; color: var(--iris-c2); border-radius: 12px; }
+.dh-new:active { background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }
+#top-title.renamable { cursor: pointer; }
+.rename-input { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px 12px; margin: 0 0 14px; }
+#day-list .day-new { color: var(--iris-c2); font-weight: 600; }
+.day-note { display: flex; align-items: center; justify-content: center; gap: 8px; }
