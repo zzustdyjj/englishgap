@@ -238,6 +238,7 @@ button.btn-danger { background: var(--danger); border-color: var(--danger); colo
 .dialog-title { font-size: 18px; line-height: 1.4; margin: 0 0 14px; }
 .dialog p { margin: 0 0 14px; white-space: pre-line; }
 .dialog-actions { display: flex; flex-direction: column; gap: 8px; }
+.dialog-actions button.danger { color: var(--danger, #c65a52); }
 
 /* ===== 布局：左侧栏 + 顶栏 + 主区域（参考 ChatGPT / Gemini / Claude） ===== */
 :root { --drawer-w: 272px; --top-h: 52px; }
@@ -574,7 +575,7 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 .gap-chips:empty { display: none; }
 .vs-reply .gap-chips { margin: 0 0 10px; }
 .gap-chip { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;
-  cursor: pointer; text-align: left; color: var(--iris-fg); font: 15px/1.4 system-ui, sans-serif; }
+  cursor: inherit; text-align: left; color: var(--iris-fg); font: 15px/1.4 system-ui, sans-serif; }
 .gap-chip { align-items: center; }
 /* 类型：一颗小胶囊（不再用分隔线把标题和回答切开） */
 .gap-chip .gc-cat { font-size: 11px; line-height: 1; letter-spacing: .08em; color: var(--iris-c2); flex: none; padding: 4px 8px; border-radius: 999px;
@@ -602,9 +603,7 @@ details.extra[open] > :not(summary) + :not(summary) { padding-top: 6px; }
 @keyframes extra-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { details.extra > :not(summary) { animation: none; } }
 #vs-captions details.extra summary { color: var(--iris-muted); }
-/* 点了一下的那条消息：描一圈淡淡的主色边，下面是那排按钮 */
-.vs-reply.picked, .vs-line.you.picked, .msg.picked { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--iris-c2) 55%, transparent); }
-.vs-reply, .vs-line.you, .msg { transition: box-shadow .2s; }
+
 
 
 /* ---------- 首页：＋ 菜单、输入框、回答卡片 ---------- */

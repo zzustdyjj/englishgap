@@ -1900,6 +1900,7 @@ function newTurn() {
   state.turnGap = false;
   state.lastReply = "";
   state.lastMarkers = [];
+  captionReader.release();
   captionReader.follow();
 }
 function caption(who, ...nodes) {
@@ -2050,6 +2051,8 @@ const toolIcons={
   check:'<path d="m5 12 4 4L19 6"/>',
   practice:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   slow:'<path d="M3 12a9 9 0 1 0 9-9"/><path d="M12 7v5l3 2"/><path d="M3 4v4h4"/>',
+  trash:'<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  card:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   clip:'<path d="M7 4.5v15l12-7.5z"/>'
 };
 function toolIcon(button,key,label){
@@ -2059,7 +2062,8 @@ function toolIcon(button,key,label){
 }
 function closeMessageTools(){
   if(!messageTools)return false;
-  messageTools.bubble?.classList.remove('picked');
+  const bubble=messageTools.bubble;
+  if(bubble?.isConnected)(bubble.closest('#vs-captions')?captionReader:messageReader).hold(bubble);
   messageTools.remove();messageTools=null;return true;
 }
 function refreshMessageReadButton(){
@@ -2088,6 +2092,8 @@ function showMessageTools(bubble){
     catch{toast('复制失败，请重试');}
   });
   if(!mine)for(const mk of clipsOf(line.markers))button('clip',clipLabel(mk),()=>playClip(mk));
+  const gaps=[...bubble.querySelectorAll('.gap-chip')].map(el=>el.mk).filter(Boolean);
+  if(!mine)for(const mk of gaps.slice(0,2))button('card',gaps.length>1?mk.text:'看卡片',()=>{closeMessageTools();openGapChip(mk);});
   if(!mine){
     const btn=button('speak','播放',async()=>{
       if(messagePlayback?.key===key){messagePlayback=null;stopReading();stopPlayback();++speech.turn;refreshMessageReadButton();return;}
@@ -2123,17 +2129,28 @@ function showMessageTools(bubble){
       Practice.open(target);
     });
   }
-  const more=button('more','更多',()=>window.MessageActions.open(more,[{
-    label:'移入垃圾箱',danger:true,disabled:!id,
-    run:()=>{closeMessageTools();trashMessage(id);}
-  }]));
-  bubble.classList.add('picked');
+  const trash=button('trash','删除',async()=>{
+    const ok=await chooseDialog('这条消息会移入垃圾箱，七天内可以在设置里恢复。',
+      [{label:'取消',value:false},{label:'移入垃圾箱',value:true,class:'danger'}],{title:'删除这条消息？'});
+    if(!ok)return;
+    closeMessageTools();trashMessage(id);
+  });
+  trash.disabled=!id;
+  // 消息停在原来的位置不动，按钮往下长出来；按钮被底下挡住时，才往上挪刚好露出它
+  const reader=bubble.closest('#vs-captions')?captionReader:messageReader;
+  reader.hold(bubble);
   bubble.after(bar);
-  requestAnimationFrame(()=>bar.isConnected&&bar.scrollIntoView({block:'nearest',behavior:'smooth'}));
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(!bar.isConnected)return;
+    const box=bubble.closest('#vs-captions'),limit=box?box.getBoundingClientRect().bottom:innerHeight-($('#composer')?.offsetHeight||0);
+    const r=bar.getBoundingClientRect();
+    if(r.bottom>limit-14){(box||document.scrollingElement).scrollTop+=r.bottom-limit+14;reader.hold(bubble);}
+  }));
 }
 document.addEventListener('pointerdown',e=>{
   messageTap={x:e.clientX,y:e.clientY,at:performance.now(),moved:false};
-  if(e.target.closest(messageSelector))closeMessageTools();
+  const pressed=e.target.closest(messageSelector);
+  if(pressed&&pressed!==messageTools?.bubble)closeMessageTools(); // 按的是同一条：留给 click 收起
 },{passive:true});
 document.addEventListener('pointermove',e=>{if(messageTap&&Math.hypot(e.clientX-messageTap.x,e.clientY-messageTap.y)>8)messageTap.moved=true;},{passive:true});
 document.addEventListener('pointercancel',()=>{if(messageTap)messageTap.moved=true;});
@@ -2151,11 +2168,18 @@ document.addEventListener('selectionchange',()=>{
   if(!window.getSelection()?.isCollapsed){closeMessageTools();if(nav.drag){nav.drag=null;navGo();}}
 });
 document.addEventListener('selectstart',e=>{
-  if(e.target.parentElement?.closest(messageSelector)||e.target.closest?.(messageSelector)){
+  const msg=e.target.parentElement?.closest(messageSelector)||e.target.closest?.(messageSelector);
+  if(msg){
     if(nav.drag){nav.drag=null;navGo();}
-    closeMessageTools();
+    if(msg!==messageTools?.bubble)closeMessageTools(); // 同一条：真选中了文字时由 selectionchange 收起
   }
 });
+document.addEventListener('click',e=>{
+  const summary=e.target.closest('details.extra > summary');
+  if(!summary)return;
+  const msg=summary.closest('.vs-reply, .msg');
+  if(msg)(msg.closest('#vs-captions')?captionReader:messageReader).hold(msg);
+},true);
 // 按钮排在消息下面、跟着一起滚，滚动和键盘弹起都不用收起
 addEventListener('blur',closeMessageTools);
 window.visualViewport?.addEventListener('resize',closeMessageTools);
@@ -2248,6 +2272,7 @@ async function trashMessage(id) {
 // Installed only by the authenticated developer app.js, not the frozen bundle.
 function readingPosition(box, selector, home) {
   let following=true, anchor=null, offset=0, top=0, height=0, viewport=0, frame=0, unread=false;
+  let held=false, frozen=null;
   let userUntil=0, pointer=null;
   const surface=home ? box : document.scrollingElement;
   const button=h('button',{type:'button',class:'chat-latest hidden'},'有新回复 ↓');
@@ -2303,14 +2328,40 @@ function readingPosition(box, selector, home) {
     for(const child of children)if(!observed.has(child))resize.observe(child);
     observed=children;
   }
-  new MutationObserver(()=>{watchChildren();if(!following)unread=true;schedule();}).observe(box,{childList:true,subtree:true,characterData:true});
+  new MutationObserver(()=>{watchChildren();if(!following&&!held)unread=true;schedule();}).observe(box,{childList:true,subtree:true,characterData:true});
   box.addEventListener('load',schedule,true);
   window.addEventListener('resize',schedule);
   button.onclick=()=>{following=true;unread=false;update();};
   watchChildren();remember();
   return {
     follow() { schedule(); },
+    // 展开拓展、滑出按钮时：这条消息停在原地，新长出来的内容往下排（不跟着跳到最底下）
+    hold(el) {
+      if (!el?.isConnected || !visible()) return;
+      following = false; unread = false; held = true;
+      // 首页内容还不满一屏时是贴着底排的（第一轮 margin-top: auto），往下长会把上面顶上去：先把那段空白定住
+      if (home && !frozen && surface.scrollHeight <= surface.clientHeight + 1) {
+        const first = box.querySelector('.vs-turn');
+        if (first) {
+          const pad = parseFloat(getComputedStyle(box).paddingTop) || 0;
+          first.style.marginTop = `${Math.max(0, first.getBoundingClientRect().top - box.getBoundingClientRect().top - pad)}px`;
+          frozen = first;
+        }
+      }
+      anchor = el; offset = el.getBoundingClientRect().top - edge();
+      top = surface.scrollTop; height = surface.scrollHeight; viewport = size();
+      show();
+    },
+    // 新的一轮开始了：刚才因为看某条消息而停住的，回到跟着最新的走
+    release() {
+      if (frozen) { frozen.style.marginTop = ''; frozen = null; }
+      if (!held) return;
+      held = false; following = true; unread = false; anchor = null;
+      schedule();
+    },
     reset(target = null) {
+      if (frozen) { frozen.style.marginTop = ''; frozen = null; }
+      held = false;
       following = !target;
       unread = false;
       anchor = null;
@@ -2426,8 +2477,9 @@ function handleMarker(ev, turn) {
 
 // Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
 function gapChip(mk) {
-  return h("button", { class: "gap-chip", type: "button", title: "打开这条 GAP", onclick: () => openGapChip(mk) },
-    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text));
+  const el = h("div", { class: "gap-chip" }, h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text));
+  el.mk = mk;
+  return el;
 }
 function addGapChip(mk) {
   if (!$("#gap-chips")) newTurn();
