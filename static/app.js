@@ -4828,13 +4828,10 @@ async function loadHistory() {
 
 // 点开一个会话：切过去接着聊（打字页）。从 GAP 跳到原话（带 messageId）只打开查看，不切换现在的会话
 async function openDay(convId, messageId = null) {
-  if (convId === state.convId) {
-    historyRequest++;
-    return showPage("chat", { messageId });
-  }
+  // 历史里点一个会话：回到首页的对话界面接着聊（和打开 App 看到的是同一个界面）
   if (messageId == null) {
     historyRequest++;
-    return switchSession(convId, "chat");
+    return convId === state.convId ? showPage("home") : switchSession(convId, "home");
   }
   if (currentPage !== "history") showPage("history");
   const request = ++historyRequest, epoch = navigationEpoch;
@@ -4849,7 +4846,7 @@ async function openDay(convId, messageId = null) {
   setTopbar();
   view.replaceChildren(
     h("p", { class: "muted day-note" }, h("span", {}, "这是以前的对话。"),
-      h("button", { type: "button", class: "ghost", onclick: () => switchSession(convId, "chat") }, "接着聊")),
+      h("button", { type: "button", class: "ghost", onclick: () => switchSession(convId, "home") }, "接着聊")),
     h("div", { class: "day-messages" },
       ...conv.messages.map((m) => buildMessage(m, { spoken: m.role === "assistant" && !!m.audio_url }))));
   findConversationSource(view, messageId)?.scrollIntoView({ block: "center", behavior: "instant" });
