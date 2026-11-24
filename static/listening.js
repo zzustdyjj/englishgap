@@ -1,5 +1,6 @@
 // 精听：首页上贴一个视频链接 → 服务器下载音频、识别出每句话 → 首页上方浮出视频窗和按句分段的进度条。
-// 开始听 Iris 就醒着陪你：听到卡住直接开口（素材自动停在这一句），或点「卡住了」；她回答里直接放原声片段，
+// 播放只放音频，不接通通话（通话按时长计费，外放的声音也会被麦克风当成你在说话）。
+// 卡住了点「卡住了」：停在这一句、接通 Iris，直接说哪里没听出来；她回答里直接放原声片段，
 // 说"继续"接着放，说"听完了"她回顾一下你卡住的地方再收起。
 // 视频窗是 B 站自己的播放器：我们读不到它播到哪，进度条是另一个播放器（我们下载的音频），两者不同步。
 // 依赖 app.js 里的全局函数：h、api、jsonBody、toast、useMaterial、currentPage、state、hf、wakeIris、unmuteMic、
@@ -170,12 +171,11 @@ const Listen = (() => {
     tick();
     if (play) start();
   }
-  // 开始放：Iris 一直醒着陪你听（听的时候开口要更响一点才算插话，见 app.js 的 hfFrame）
+  // 开始放：只放音频。已经在和 Iris 通话就不断，开口照样能问（听的时候开口要更响一点才算插话，见 app.js 的 hfFrame）
   function start(interrupt = true) {
     unlockAudio();
     if (interrupt) stopPlayback();  // 自己点播放：Iris 正在说就先停下
-    if (!state.awake) wakeIris();
-    else if (hf.on && hf.muted) unmuteMic();
+    if (state.awake && hf.on && hf.muted) unmuteMic();
     audio.playbackRate = st.rate;
     audio.play().catch(() => toast("点一下播放键开始"));
   }
