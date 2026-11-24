@@ -580,33 +580,31 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 .gap-chip .gc-cat { font-size: 11px; line-height: 1; letter-spacing: .08em; color: var(--iris-c2); flex: none; padding: 4px 8px; border-radius: 999px;
   background: color-mix(in srgb, var(--iris-c2) 13%, transparent); }
 .gap-chip .gc-text { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gap-chip .gc-saved { margin-left: auto; font-size: 11px; color: var(--iris-muted); flex: none; }
 .gap-chip:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; border-radius: 4px; }
 .gap-chip:active { background: transparent; }
 .msg .gap-chip { color: var(--text); }
-.msg .gap-chip .gc-saved { color: var(--muted); }
-/* 回答最后的拓展：默认折叠成一颗小胶囊按钮；展开后内容放在一块浅底里，淡入 */
-details.extra { margin-top: 10px; }
-details.extra summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; user-select: none;
-  padding: 5px 10px 5px 12px; border-radius: 999px; font-size: 12.5px; letter-spacing: .06em; color: var(--muted);
-  background: color-mix(in srgb, var(--text) 6%, transparent); transition: background-color .2s, color .2s; -webkit-tap-highlight-color: transparent; }
+/* 回答最后的拓展：默认折叠，底下只有一行很小的灰字「⌄ 拓展」；展开后内容在答案下面（左边一条细线），字变成「⌃ 收起」。
+   设置里可以改成默认展开 */
+details.extra { margin-top: 6px; }
+details.extra summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; user-select: none;
+  padding: 4px 8px 2px 0; font-size: 12.5px; letter-spacing: .04em; color: var(--muted); opacity: .8; -webkit-tap-highlight-color: transparent; }
 details.extra summary::-webkit-details-marker { display: none; }
-details.extra summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+details.extra summary::before { content: ""; width: 5px; height: 5px; border-right: 1.4px solid currentColor; border-bottom: 1.4px solid currentColor;
   transform: translateY(-2px) rotate(45deg); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
-details.extra[open] summary::after { transform: translateY(1px) rotate(-135deg); }
-details.extra summary:active { background: color-mix(in srgb, var(--text) 11%, transparent); }
-details.extra[open] summary { color: var(--text); }
+details.extra[open] summary::before { transform: translateY(1px) rotate(-135deg); }
+details.extra .x-hide, details.extra[open] .x-show { display: none; }
+details.extra[open] .x-hide { display: inline; }
 details.extra > :not(summary) { animation: extra-in .28s cubic-bezier(.2,.8,.2,1) both; }
-details.extra[open] { padding-bottom: 2px; }
-details.extra[open] > summary + * { margin-top: 10px; }
+details.extra[open] > summary + * { margin-top: 4px; }
 details.extra[open] > :not(summary) { padding-left: 14px; border-left: 2px solid color-mix(in srgb, var(--iris-c2) 45%, transparent);
   font-size: .94em; color: color-mix(in srgb, currentColor 86%, transparent); }
-.vs-line.ai details.extra ul, .vs-line.ai details.extra ol, details.extra ul, details.extra ol { padding-left: 1.5em; margin: 0; }
-details.extra[open] > :not(summary) + :not(summary) { margin-top: 0; padding-top: 6px; }
+details.extra[open] > :not(summary) + :not(summary) { padding-top: 6px; }
 @keyframes extra-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { details.extra > :not(summary) { animation: none; } }
-#vs-captions details.extra summary { color: var(--iris-muted); background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }
-#vs-captions details.extra[open] summary { color: var(--iris-fg); }
+#vs-captions details.extra summary { color: var(--iris-muted); }
+/* 点了一下的那条消息：描一圈淡淡的主色边，下面是那排按钮 */
+.vs-reply.picked, .vs-line.you.picked, .msg.picked { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--iris-c2) 55%, transparent); }
+.vs-reply, .vs-line.you, .msg { transition: box-shadow .2s; }
 
 
 /* ---------- 首页：＋ 菜单、输入框、回答卡片 ---------- */

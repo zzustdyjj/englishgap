@@ -473,7 +473,8 @@ function buildMessage(m, { spoken = false } = {}) {
   } else if (m.text) {
     el.append(h("span", { class: "user-text" }, ...renderCorrected(m.text, m.correction)));
   }
-  el.append(clipRow(m.markers), gapChipRow(m.markers));
+  el.markers = m.markers || [];
+  el.append(gapChipRow(m.markers));
   return el;
 }
 
@@ -482,19 +483,19 @@ function replyDisplayText(text, markers = []) {
   return text?.trim() ? text : markers.some((mk) => mk.kind === "play") ? "听完后，说说你听到了什么。" : "";
 }
 
-// 放过的原声留一个重播入口；资料片段需要打开进度条，GAP 原声独立播放。
-function clipRow(markers) {
+// 放过的原声留一个重播入口（点一下回答，在下面那排按钮里）；资料片段需要打开进度条，GAP 原声独立播放。
+function clipsOf(markers) {
   const seen = new Set();
-  const clips = (markers || []).filter((mk) => {
+  return (markers || []).filter((mk) => {
     if (mk.kind === "clip") return true;
     if (mk.kind !== "play" || seen.has(mk.gap_id)) return false;
     seen.add(mk.gap_id);
     return true;
   });
-  if (!clips.length) return "";
-  return h("div", { class: "clip-row" }, ...clips.map((mk) => h("button", {
-    class: "speak-btn", type: "button",
-    onclick: async () => {
+}
+const clipTime = (mk) => `${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`;
+const clipLabel = (mk) => mk.kind === "play" ? "原声" : `${mk.rate < 1 ? "慢放" : "原声"} ${clipTime(mk)}`;
+async function playClip(mk) {
       if (mk.kind === "play") {
         unlockAudio();
         stopPlayback();
@@ -508,8 +509,6 @@ function clipRow(markers) {
       unlockAudio();
       stopPlayback();
       enqueueSpeech({ url: Listen.audioUrl(), start: mk.start, end: mk.end, rate: mk.rate }, ++speech.turn);
-    },
-  }, mk.kind === "play" ? "▶ 重播原声" : `${mk.rate < 1 ? "🐢 慢放" : "▶ 原声"} ${Math.floor(mk.start / 60)}:${String(Math.floor(mk.start % 60)).padStart(2, "0")}`)));
 }
 
 // ---------- 对话：标在用户原句上的改正 ----------
@@ -1919,11 +1918,11 @@ function captionAi(reply, markers = [], { pending = state.sending, target = null
     || markers.some((mk) => mk.kind === "gap" || mk.kind === "clip" || mk.kind === "play"));
   (target ? target.closest('.vs-reply') : $("#vs-card"))?.classList.toggle("card", card);
   const nodes = [...(display ? [h("div", { class: "md" }, ...renderReply(display))]
-    : pending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : []),
-    ...(card ? [clipRow(markers)] : [])];
+    : pending ? [h("span", { class: "typing", "aria-label": "Iris 在想" }, h("i"), h("i"), h("i"))] : [])];
   if (target) target.replaceChildren(...nodes);
   else caption("ai", ...nodes);
   const line = target || $("#vs-ai");
+  if (line) line.markers = markers;
   if (line) line.dataset.raw = reply || "";
 }
 // 完成事件总是更新它自己的气泡；打断只停止播放，不能让保存好的回复永远转圈。
@@ -2049,20 +2048,24 @@ const toolIcons={
   more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
-  practice:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'
+  practice:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  slow:'<path d="M3 12a9 9 0 1 0 9-9"/><path d="M12 7v5l3 2"/><path d="M3 4v4h4"/>',
+  clip:'<path d="M7 4.5v15l12-7.5z"/>'
 };
 function toolIcon(button,key,label){
   button.innerHTML=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toolIcons[key]}</svg>`;
+  button.append(h('span',{},label));
   button.setAttribute('aria-label',label);button.title=label;
 }
 function closeMessageTools(){
   if(!messageTools)return false;
+  messageTools.bubble?.classList.remove('picked');
   messageTools.remove();messageTools=null;return true;
 }
 function refreshMessageReadButton(){
   if(messageTools?.readButton)toolIcon(messageTools.readButton,
     messagePlayback?.key===messageTools.readKey?'stop':'speak',
-    messagePlayback?.key===messageTools.readKey?'停止朗读':'朗读');
+    messagePlayback?.key===messageTools.readKey?'停止':'播放');
 }
 function showMessageTools(bubble){
   const line=bubble.matches('.vs-reply')?bubble.querySelector('.vs-line.ai'):bubble;
@@ -2072,9 +2075,10 @@ function showMessageTools(bubble){
   const mine=line.dataset.role==='user'||line.classList.contains('you');
   if(!raw&&!id)return;
   closeMessageTools();
-  const bar=h('div',{class:'message-tools',role:'toolbar','aria-label':'消息操作'});
+  // 点一下消息：下面滑出一排按钮（跟着消息走，不盖住别的内容）；再点一下或点别处收回
+  const bar=h('div',{class:`message-tools${mine?' mine':''}`,role:'toolbar','aria-label':'消息操作'});
   messageTools=bar;
-  bar.messageLine=line;
+  bar.messageLine=line;bar.bubble=bubble;
   const button=(icon,label,run)=>{
     const btn=h('button',{type:'button',onclick:run});toolIcon(btn,icon,label);bar.append(btn);return btn;
   };
@@ -2083,8 +2087,9 @@ function showMessageTools(bubble){
     try{const latest=line.dataset.raw||raw;await navigator.clipboard.writeText(mine?latest:stripMarkdown(latest));toolIcon(btn,'check','已复制');setTimeout(()=>{if(btn.isConnected)toolIcon(btn,'copy','复制');},1200);}
     catch{toast('复制失败，请重试');}
   });
+  if(!mine)for(const mk of clipsOf(line.markers))button('clip',clipLabel(mk),()=>playClip(mk));
   if(!mine){
-    const btn=button('speak','朗读',async()=>{
+    const btn=button('speak','播放',async()=>{
       if(messagePlayback?.key===key){messagePlayback=null;stopReading();stopPlayback();++speech.turn;refreshMessageReadButton();return;}
       const playback={id,key};messagePlayback=playback;refreshMessageReadButton();
       try{
@@ -2096,10 +2101,16 @@ function showMessageTools(bubble){
       finally{if(messagePlayback===playback){messagePlayback=null;refreshMessageReadButton();}}
     });
     bar.readButton=btn;bar.readKey=key;refreshMessageReadButton();
-    btn.disabled=!raw;copy();
+    btn.disabled=!raw;
+    const slow=button('slow','慢速',async()=>{
+      try{await replayMessage({audio_url:state.status.unified_audio?line.dataset.audioUrl||null:null,text:line.dataset.raw||raw},.75);}
+      catch{toast('播放失败，请重试');}
+    });
+    slow.disabled=!raw;
+    copy();
   }else{
     copy();
-    const btn=button('edit','编辑消息',()=>{closeMessageTools();rewriteMessage(id,line);});
+    const btn=button('edit','编辑',()=>{closeMessageTools();rewriteMessage(id,line);});
     btn.disabled=!id||state.sending;
   }
   if(state.status.practice&&window.Practice){
@@ -2116,13 +2127,9 @@ function showMessageTools(bubble){
     label:'移入垃圾箱',danger:true,disabled:!id,
     run:()=>{closeMessageTools();trashMessage(id);}
   }]));
-  document.body.append(bar);
-  const r=bubble.getBoundingClientRect(),view=window.visualViewport;
-  const left=(view?.offsetLeft||0)+8,right=left+(view?.width||innerWidth)-16;
-  const home=bubble.closest('#vs-captions');
-  const bottom=Math.min((view?.offsetTop||0)+(view?.height||innerHeight)-8,home?home.getBoundingClientRect().bottom:innerHeight-90);
-  bar.style.left=`${Math.max(left,Math.min(mine?r.right-bar.offsetWidth:r.left,right-bar.offsetWidth))}px`;
-  bar.style.top=`${Math.max((view?.offsetTop||0)+8,Math.min(r.bottom+2,bottom-bar.offsetHeight))}px`;
+  bubble.classList.add('picked');
+  bubble.after(bar);
+  requestAnimationFrame(()=>bar.isConnected&&bar.scrollIntoView({block:'nearest',behavior:'smooth'}));
 }
 document.addEventListener('pointerdown',e=>{
   messageTap={x:e.clientX,y:e.clientY,at:performance.now(),moved:false};
@@ -2133,7 +2140,9 @@ document.addEventListener('pointercancel',()=>{if(messageTap)messageTap.moved=tr
 document.addEventListener('click',e=>{
   if(e.target.closest('.message-tools,.message-menu-layer'))return;
   const bubble=e.target.closest(messageSelector);
+  const again=bubble&&messageTools?.bubble===bubble;
   closeMessageTools();
+  if(again)return;
   if(!bubble||e.target.closest('button,a,audio,video,img,input,textarea,summary,.editing-message')||!window.getSelection()?.isCollapsed)return;
   if(e.detail!==0&&messageTap&&(messageTap.moved||performance.now()-messageTap.at>450))return;
   showMessageTools(bubble);
@@ -2147,8 +2156,8 @@ document.addEventListener('selectstart',e=>{
     closeMessageTools();
   }
 });
-document.addEventListener('scroll',closeMessageTools,true);
-addEventListener('blur',closeMessageTools);addEventListener('resize',closeMessageTools);
+// 按钮排在消息下面、跟着一起滚，滚动和键盘弹起都不用收起
+addEventListener('blur',closeMessageTools);
 window.visualViewport?.addEventListener('resize',closeMessageTools);
 
 let activeRewrite=null, rewriteOpenSequence=0;
@@ -2357,9 +2366,15 @@ function boundaryBounce(box, home, pageName=home?'home':'chat') {
 }
 readingStyle.textContent+=`#vs-captions .vs-line.you,#vs-captions .vs-line.you *,#vs-captions .vs-reply,#vs-captions .vs-reply *,#messages .msg,#messages .msg *,#day-view .msg,#day-view .msg *{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
 #vs-captions{gap:42px;padding-bottom:52px}.vs-turn{gap:42px}#messages .msg,#day-view .msg{margin-bottom:32px}
-.message-tools{position:fixed;display:flex;gap:2px;z-index:48;color:var(--muted);animation:message-tools-in 100ms ease-out}
-.message-tools button{display:grid;place-items:center;width:38px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
-.message-tools button:active{background:var(--border)}.message-tools button:disabled{opacity:.35}.message-tools button:focus-visible{outline:1px solid currentColor}@keyframes message-tools-in{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){.message-tools{animation:none}}
+.message-tools{align-self:flex-start;width:fit-content;display:flex;gap:0;padding:4px;margin-top:-2px;border-radius:18px;pointer-events:auto;color:var(--iris-muted,var(--muted));
+  background:var(--iris-card,var(--card));border:1px solid var(--iris-line,var(--border));
+  animation:message-tools-in 180ms cubic-bezier(.2,.8,.2,1);max-width:100%;overflow-x:auto;scrollbar-width:none}
+.message-tools.mine{align-self:flex-end;margin-left:auto}
+.vs-turn>.message-tools{margin-top:-32px}
+.message-tools button{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:48px;padding:6px 8px;border:0;border-radius:12px;background:transparent;color:inherit;cursor:pointer;flex:none}
+.message-tools button span{font-size:10.5px;line-height:1;white-space:nowrap}
+.message-tools button svg{width:19px;height:19px}
+.message-tools button:active{background:var(--border)}.message-tools button:disabled{opacity:.35}.message-tools button:focus-visible{outline:1px solid currentColor}@keyframes message-tools-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.message-tools{animation:none}}
 .vs-line.you.editing-message,.msg.user.editing-message{box-sizing:border-box;width:100%;max-width:100%;text-align:left;border-radius:20px;white-space:normal;padding:14px 16px}
 #vs-captions:has(.editing-message){mask-image:none;-webkit-mask-image:none}
 #vs-captions .vs-line.editing-message textarea,#messages .msg.editing-message textarea,#day-view .msg.editing-message textarea{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;touch-action:auto}
@@ -2412,7 +2427,7 @@ function handleMarker(ev, turn) {
 // Iris 当场标出的学习点：首页出个“已记”小标签（只是候选，每晚 4 点整理时以对话为准）
 function gapChip(mk) {
   return h("button", { class: "gap-chip", type: "button", title: "打开这条 GAP", onclick: () => openGapChip(mk) },
-    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text), mk.candidate ? "" : h("span", { class: "gc-saved" }, "✓ 已记"));
+    h("span", { class: "gc-cat" }, mk.category), h("span", { class: "gc-text" }, mk.text));
 }
 function addGapChip(mk) {
   if (!$("#gap-chips")) newTurn();
@@ -4324,7 +4339,12 @@ function splitExtra(text) {
 function renderReply(text) {
   const [main, extra] = splitExtra(text);
   return [...renderMarkdown(main),
-    extra && h("details", { class: "extra" }, h("summary", {}, "拓展"), ...renderMarkdown(extra))].filter(Boolean);
+    extra && h("details", { class: "extra", ...(extraOpenByDefault() ? { open: "" } : {}) },
+      h("summary", {}, h("span", { class: "x-show" }, "拓展"), h("span", { class: "x-hide" }, "收起")), ...renderMarkdown(extra))].filter(Boolean);
+}
+// 设置里的「拓展默认展开」（存在这台设备上）
+function extraOpenByDefault() {
+  try { return localStorage.getItem("extraOpen") === "1"; } catch { return false; }
 }
 
 function renderMarkdown(text) {
@@ -4849,6 +4869,11 @@ function renderSettingsList() {
     setGroup("Iris",
       setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
       setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
+    setGroup("回答",
+      setSwitch("拓展默认展开", "关着时，回答下面的拓展点一下才展开", extraOpenByDefault(), (on) => {
+        try { localStorage.setItem("extraOpen", on ? "1" : "0"); } catch {}
+        document.querySelectorAll("details.extra").forEach((d) => { d.open = on; });
+      })),
     setGroup("通话",
       setSwitch("显示字幕和回答卡片", "关掉时只听不看，练听力", state.captions, (on) => {
         state.captions = on;
