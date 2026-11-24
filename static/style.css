@@ -572,23 +572,41 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 /* Iris 当场标出的学习点：“已记”小标签 */
 .gap-chips { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .gap-chips:empty { display: none; }
-.vs-reply .gap-chips { margin: 0 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--iris-line); }
+.vs-reply .gap-chips { margin: 0 0 10px; }
 .gap-chip { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 2px 0; border: 0; background: none;
   cursor: pointer; text-align: left; color: var(--iris-fg); font: 15px/1.4 system-ui, sans-serif; }
-.gap-chip .gc-cat { font-size: 11px; letter-spacing: .12em; color: var(--iris-c2); flex: none; }
+.gap-chip { align-items: center; }
+/* 类型：一颗小胶囊（不再用分隔线把标题和回答切开） */
+.gap-chip .gc-cat { font-size: 11px; line-height: 1; letter-spacing: .08em; color: var(--iris-c2); flex: none; padding: 4px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--iris-c2) 13%, transparent); }
 .gap-chip .gc-text { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gap-chip .gc-saved { margin-left: auto; font-size: 11px; color: var(--iris-muted); flex: none; }
 .gap-chip:focus-visible { outline: 2px solid var(--iris-c2); outline-offset: 2px; border-radius: 4px; }
 .gap-chip:active { background: transparent; }
 .msg .gap-chip { color: var(--text); }
 .msg .gap-chip .gc-saved { color: var(--muted); }
-/* 回答最后的拓展：默认折叠 */
-details.extra { margin-top: 4px; }
-details.extra summary { cursor: pointer; font-size: 13px; color: var(--muted); list-style: none; }
-details.extra summary::before { content: "▸ "; }
-details.extra[open] summary::before { content: "▾ "; }
+/* 回答最后的拓展：默认折叠成一颗小胶囊按钮；展开后内容放在一块浅底里，淡入 */
+details.extra { margin-top: 10px; }
+details.extra summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; user-select: none;
+  padding: 5px 10px 5px 12px; border-radius: 999px; font-size: 12.5px; letter-spacing: .06em; color: var(--muted);
+  background: color-mix(in srgb, var(--text) 6%, transparent); transition: background-color .2s, color .2s; -webkit-tap-highlight-color: transparent; }
 details.extra summary::-webkit-details-marker { display: none; }
-#vs-captions details.extra summary { color: var(--iris-muted); }
+details.extra summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+details.extra[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+details.extra summary:active { background: color-mix(in srgb, var(--text) 11%, transparent); }
+details.extra[open] summary { color: var(--text); }
+details.extra > :not(summary) { animation: extra-in .28s cubic-bezier(.2,.8,.2,1) both; }
+details.extra[open] { padding-bottom: 2px; }
+details.extra[open] > summary + * { margin-top: 10px; }
+details.extra[open] > :not(summary) { padding-left: 14px; border-left: 2px solid color-mix(in srgb, var(--iris-c2) 45%, transparent);
+  font-size: .94em; color: color-mix(in srgb, currentColor 86%, transparent); }
+.vs-line.ai details.extra ul, .vs-line.ai details.extra ol, details.extra ul, details.extra ol { padding-left: 1.5em; margin: 0; }
+details.extra[open] > :not(summary) + :not(summary) { margin-top: 0; padding-top: 6px; }
+@keyframes extra-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { details.extra > :not(summary) { animation: none; } }
+#vs-captions details.extra summary { color: var(--iris-muted); background: color-mix(in srgb, var(--iris-fg) 7%, transparent); }
+#vs-captions details.extra[open] summary { color: var(--iris-fg); }
 
 
 /* ---------- 首页：＋ 菜单、输入框、回答卡片 ---------- */
@@ -795,15 +813,15 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .dh-new svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .dh-new:active { background: color-mix(in srgb, var(--primary) 10%, transparent); }
 .dh-list { display: flex; flex-direction: column; padding: 0 0 12px; }
-.dh-group { padding: 10px 14px 2px; font-size: 11px; color: var(--muted); opacity: .8; letter-spacing: .04em; }
+.dh-group { padding: 14px 14px 3px; font-size: 11px; font-weight: 600; color: var(--muted); opacity: .6; letter-spacing: .12em; }
 .dh-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; border-radius: 999px;
-           padding: 7px 14px; background: transparent; color: var(--muted); font-size: 14px; line-height: 1.35;
+           padding: 7px 14px; background: transparent; color: color-mix(in srgb, var(--text) 80%, transparent); font-size: 14px; line-height: 1.35;
            transition: background-color .22s; -webkit-tap-highlight-color: transparent; }
 .dh-item.pressed, .dh-item:active { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .dh-item.active { color: var(--text); }
 .dh-item.active .dh-title { font-weight: 600; }
 .dh-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dh-time { flex: none; font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
+.dh-time { flex: none; font-size: 11px; color: var(--muted); opacity: .75; font-variant-numeric: tabular-nums; }
 .dh-empty { padding: 8px 14px; font-size: 12px; color: var(--muted); }
 /* 左下角的齿轮：设置 */
 .drawer-foot { padding: 8px 10px calc(12px + var(--sab)) 16px; display: flex; flex-direction: row; align-items: center; gap: 2px;

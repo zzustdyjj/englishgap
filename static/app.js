@@ -1791,14 +1791,14 @@ function sessionGroup(d) {
   const today = todayKey(), day = d.active_day || d.day;
   if (day >= today) return "今天";
   if (day === dayShift(today, -1)) return "昨天";
-  if (day > dayShift(today, -7)) return "前 7 天";
+  if (day > dayShift(today, -7)) return "前7天";
   return "更早";
 }
 function sessionTime(d, group) {
   const t = new Date(d.last_active);
   if (isNaN(t)) return "";
   if (group === "今天" || group === "昨天") return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
-  if (group === "前 7 天") return "周" + "日一二三四五六"[t.getDay()];
+  if (group === "前7天") return "周" + "日一二三四五六"[t.getDay()];
   return `${t.getMonth() + 1}/${t.getDate()}`;
 }
 function renderDrawerHistory() {
