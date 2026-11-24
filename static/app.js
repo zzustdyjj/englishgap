@@ -2092,8 +2092,6 @@ function showMessageTools(bubble){
     catch{toast('复制失败，请重试');}
   });
   if(!mine)for(const mk of clipsOf(line.markers))button('clip',clipLabel(mk),()=>playClip(mk));
-  const gaps=[...bubble.querySelectorAll('.gap-chip')].map(el=>el.mk).filter(Boolean);
-  if(!mine)for(const mk of gaps.slice(0,2))button('card',gaps.length>1?mk.text:'看卡片',()=>{closeMessageTools();openGapChip(mk);});
   if(!mine){
     const btn=button('speak','播放',async()=>{
       if(messagePlayback?.key===key){messagePlayback=null;stopReading();stopPlayback();++speech.turn;refreshMessageReadButton();return;}
