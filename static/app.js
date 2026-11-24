@@ -1652,7 +1652,7 @@ function dragEnd() {
 }
 // 功能栏：左上角的 ☰ 点开（首页也有一个），或者从屏幕左边缘往右划拉出来。
 // 只认左边缘起手（EDGE_PX 以内），屏幕中间的横划留给页面自己（翻卡、滑动条……）；图谱、土星的边缘一样宽
-const EDGE_PX = 32;
+const EDGE_PX = 48;
 $("#home-menu").addEventListener("click", () => toggleDrawer());
 $("#home").addEventListener("pointerdown", (e) => {
   if (currentPage !== "home" || e.clientX > EDGE_PX || e.target.closest(".home-controls, .sheet, #home-menu")) return;
@@ -1685,7 +1685,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261123-edge", title: "GAP：土星近景" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261124-edge48", title: "GAP：土星近景" });
   $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
