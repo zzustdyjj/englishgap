@@ -27,6 +27,9 @@ class Conversation(Base):
     day: Mapped[str | None] = mapped_column(String(10), index=True)
     # 从 GAP 库「继续聊」开的会话：围绕哪个 GAP（整段对话 Iris 都知道）
     gap_id: Mapped[int | None] = mapped_column()
+    # 功能栏历史里显示的短名（不超过 10 个字）：AI 按内容概括；用户改过名就是那个名字，short_title_n 记成很大不再改
+    short_title: Mapped[str | None] = mapped_column(String(40))
+    short_title_n: Mapped[int] = mapped_column(default=0, server_default="0")  # 起名时有几句用户的话
     # 结束后的整理：""（没在整理）| running | failed；失败原因放 organize_error
     organize_status: Mapped[str] = mapped_column(String(20), default="", server_default="")
     organize_error: Mapped[str | None] = mapped_column(Text)

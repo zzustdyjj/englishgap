@@ -91,6 +91,30 @@ def test_sessions_new_rename_and_continue():
     assert list(rows)[0] == second["id"]  # 最近说过话的在前
     _say(first, "back to the first one")  # 以前的会话接着聊
     assert client.get("/api/sessions").json()[0]["conversation_id"] == first
+    assert rows[second["id"]]["short"] == "面试准备"  # 自己起的名字就是列表里的短名
+
+
+def test_short_names_for_the_history_list(monkeypatch):
+    """历史列表里的短名：说了第一句起一次，聊到第 8 句再起一次；自己改过名的不动。"""
+    from app import llm, main as m
+    conv = _fresh_today()
+    _say(conv, "how do I say 周末去爬山")
+    names = iter(["“周末爬山计划”。", "周末爬山和露营"])
+    real = llm.complete
+    monkeypatch.setattr(llm, "complete", lambda messages, *a, **k: next(names) if "起一个短名" in messages[0]["content"] else real(messages, *a, **k))
+    m._generate_short(conv)
+    rows = {r["conversation_id"]: r for r in client.get("/api/sessions").json()}
+    assert rows[conv]["short"] == "周末爬山计划"
+    m._generate_short(conv)  # 还没聊到第 8 句：不重起
+    assert client.get("/api/sessions").json()[0]["short"] == "周末爬山计划"
+    for i in range(7):
+        _say(conv, f"line {i}")
+    m._generate_short(conv)
+    assert {r["conversation_id"]: r for r in client.get("/api/sessions").json()}[conv]["short"] == "周末爬山和露营"
+    client.patch(f"/api/conversations/{conv}", json={"title": "爬山"})
+    m._generate_short(conv)
+    assert {r["conversation_id"]: r for r in client.get("/api/sessions").json()}[conv]["short"] == "爬山"
+    assert m._short_title("How to introduce your own project in a job interview today") == "How to introduce your own project in a"
 
 
 def test_nightly_counts_the_day_of_the_messages():

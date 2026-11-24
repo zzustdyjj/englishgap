@@ -40,6 +40,8 @@ _ADDED_COLUMNS = [
     ("units", "ignored", "BOOLEAN NOT NULL DEFAULT 0"),
     ("conversations", "auto_titled", "BOOLEAN NOT NULL DEFAULT 0"),
     ("conversations", "gap_id", "INTEGER"),
+    ("conversations", "short_title", "VARCHAR(40)"),
+    ("conversations", "short_title_n", "INTEGER NOT NULL DEFAULT 0"),
     ("record_batches", "results", "JSON"),
     ("record_batches", "before", "JSON"),
     ("messages", "misheard", "BOOLEAN NOT NULL DEFAULT 0"),

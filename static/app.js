@@ -1755,111 +1755,96 @@ const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "s
 
 // 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
 
-// ---------- 功能栏里的“历史对话”：点开在这里列出每天的对话（ChatGPT 那样），点一条进去看 ----------
-const drawerHist = { open: false, shown: 6, days: [], visible: false, rendered: null, motion: null };
+// ---------- 功能栏里的“历史对话”：常驻在功能菜单下面，按今天 / 昨天 / 前 7 天 / 更早分组，点一条切过去 ----------
+const drawerHist = { days: [], rendered: null, viewing: null };
 const drawerHistList = h("div", { class: "dh-list" });
-$("#drawer-history").append(drawerHistList);
-try { drawerHist.open = localStorage.getItem("drawerHistory") === "1"; } catch {}
+$("#drawer-history").append(
+  h("div", { class: "dh-head" }, h("span", {}, "历史对话"),
+    h("button", { type: "button", class: "dh-new", onclick: newSession }, svgIcon('<path d="M12 5v14M5 12h14"/>'), "新对话")),
+  drawerHistList);
+function svgIcon(paths) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = paths;
+  return svg;
+}
+let drawerHistRetry = 0;
 async function loadDrawerHistory() {
-  if (!drawerHist.open) return;
   const days = await api("/api/sessions").catch(() => null);
   if (days) drawerHist.days = days;
   renderDrawerHistory();
+  // 以前的会话还没有短名：服务器在后台起，过一会儿再拉一次
+  clearTimeout(drawerHistRetry);
+  if (days?.some((d) => !d.short)) drawerHistRetry = setTimeout(() => {
+    if (document.body.classList.contains("drawer-open") || isWide()) api("/api/sessions").then((x) => { drawerHist.days = x; renderDrawerHistory(); }).catch(() => {});
+  }, 6000);
 }
-// 列表里一条会话叫什么：起了名字的用名字；没起的用日期，今天的写「今天」
+// 列表里一条会话叫什么：AI 起的短名（改过名就是你起的名字）；还没起好先用话题，再没有就是「新对话」
 function sessionLabel(d) {
-  const day = d.day === todayKey() ? "今天" : d.date;
-  return d.named ? `${d.title}${d.active_day === todayKey() ? "" : ` · ${d.date}`}` : d.title.replace(d.date, day);
+  if (d.short) return d.short;
+  if (d.named) return d.title;
+  const topic = (d.topic || "").split(" · ")[0].trim();
+  return topic ? (topic.length > 12 ? topic.slice(0, 12) + "…" : topic) : "新对话";
+}
+const dayShift = (key, n) => { const t = new Date(key + "T12:00:00"); t.setDate(t.getDate() + n); return ymd(t); };
+function sessionGroup(d) {
+  const today = todayKey(), day = d.active_day || d.day;
+  if (day >= today) return "今天";
+  if (day === dayShift(today, -1)) return "昨天";
+  if (day > dayShift(today, -7)) return "前 7 天";
+  return "更早";
+}
+function sessionTime(d, group) {
+  const t = new Date(d.last_active);
+  if (isNaN(t)) return "";
+  if (group === "今天" || group === "昨天") return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  if (group === "前 7 天") return "周" + "日一二三四五六"[t.getDay()];
+  return `${t.getMonth() + 1}/${t.getDate()}`;
 }
 function renderDrawerHistory() {
   const box = $("#drawer-history");
-  if (window.TapControl?.deferRender(box,renderDrawerHistory)) return;
-  const open = drawerHist.open, toggled = open !== drawerHist.visible;
-  $("#nav-history").setAttribute("aria-expanded", String(open));
-  $("#nav-history").classList.toggle("open", open);
-  box.setAttribute("aria-hidden", String(!open));
-  if (!open && !toggled) return;
-  const viewing = currentPage === "chat" ? state.convId : currentPage === "history" ? drawerHist.viewing : null;
-  const days = drawerHist.days.slice(0, drawerHist.shown);
-  const key = JSON.stringify([days.map(d=>[d.conversation_id,d.day,d.title,d.topic]),drawerHist.days.length,viewing,todayKey()]);
-  // 相同数据的后台刷新不重建命中节点，也不让正在展开的条目从头播放。
-  if (open && !toggled && key === drawerHist.rendered) return;
-  const height = box.hidden ? 0 : box.getBoundingClientRect().height;
-  const starts = new Map(box.hidden ? [] : [...drawerHistList.children].map(el=>{
-    const style=getComputedStyle(el);
-    return [el.dataset.historyKey,{opacity:style.opacity,transform:style.transform}];
-  }));
-  box.getAnimations({subtree:true}).forEach(a=>a.cancel());
-  drawerHist.motion = null;
-  if (open && key !== drawerHist.rendered) {
-    const rows = days.map((d) => h("button", {
-      type: "button", "data-history-key": `day:${d.conversation_id}`, class: `dh-item${d.conversation_id === viewing ? " active" : ""}`,
+  if (window.TapControl?.deferRender(box, renderDrawerHistory)) return;
+  const current = currentPage === "history" ? drawerHist.viewing : state.convId;
+  const key = JSON.stringify([drawerHist.days.map((d) => [d.conversation_id, d.short, d.title, d.topic, d.last_active]), current, todayKey()]);
+  renderDrawerFoot();
+  if (key === drawerHist.rendered) return; // 相同数据的后台刷新不重建节点（正在按的那一条不会被换掉）
+  drawerHist.rendered = key;
+  const rows = [];
+  let last = null;
+  for (const d of drawerHist.days) {
+    const group = sessionGroup(d);
+    if (group !== last) { rows.push(h("div", { class: "dh-group" }, group)); last = group; }
+    rows.push(h("button", {
+      type: "button", class: `dh-item${d.conversation_id === current ? " active" : ""}`, title: d.named ? d.title : "",
       onclick: () => {
         drawerHist.viewing = d.conversation_id;
         document.body.classList.remove("drawer-open");
         openDay(d.conversation_id);
       },
-      oncontextmenu: (e) => { e.preventDefault(); renameSession(d.conversation_id, d.title); },
-    }, h("span", { class: "dh-date" }, sessionLabel(d)), d.topic && h("span", { class: "dh-topic" }, d.topic)));
-    const fresh = h("button", { type: "button", class: "dh-new", "data-history-key": "new", onclick: newSession }, "＋ 新对话");
-    drawerHistList.replaceChildren(...[fresh, ...rows,
-      !drawerHist.days.length && h("div", { class: "dh-empty", "data-history-key": "empty" }, "还没有对话"),
-      drawerHist.days.length > 0 && h("div", { class: "dh-actions", "data-history-key": "actions" },
-        drawerHist.days.length > drawerHist.shown && h("button", { type: "button", class: "dh-more",
-          onclick: () => { drawerHist.shown += 10; renderDrawerHistory(); } }, `展开更多（还有 ${drawerHist.days.length - drawerHist.shown} 个）`),
-        h("button", { type: "button", class: "dh-more", onclick: () => toggleDrawerHistory(false) }, "收起")),
-    ].filter(Boolean));
-    drawerHist.rendered = key;
+      oncontextmenu: (e) => { e.preventDefault(); renameSession(d.conversation_id, d.short || d.title); },
+    }, h("span", { class: "dh-title" }, sessionLabel(d)), h("span", { class: "dh-time" }, sessionTime(d, group))));
   }
-  drawerHist.visible = open;
-  box.hidden = false;
-  for (const button of drawerHistList.querySelectorAll('button')) button.tabIndex = open ? 0 : -1;
-  if (!open && box.contains(document.activeElement)) $("#nav-history").focus({preventScroll:true});
-  if (reduceMotion || (!isWide() && nav.x <= 0)) {
-    box.style.height = "";box.hidden = !open;return;
-  }
-  animateDrawerHistory(height, starts);
+  if (!rows.length) rows.push(h("div", { class: "dh-empty" }, "还没有对话"));
+  drawerHistList.replaceChildren(...rows);
 }
-function animateDrawerHistory(height, starts) {
-  const box = $("#drawer-history"), open = drawerHist.open;
-  const target = open ? drawerHistList.getBoundingClientRect().height : 0;
-  box.style.height = `${target}px`;
-  const motion = box.animate([{height:`${height}px`},{height:`${target}px`}],
-    {duration:open ? 520 : 320,easing:open ? "cubic-bezier(.22,1,.36,1)" : "cubic-bezier(.4,0,.2,1)",fill:"both"});
-  drawerHist.motion = motion;
-  let entering = 0;
-  const rows = [...drawerHistList.children];
-  rows.forEach((el,i)=>{
-    const start = starts.get(el.dataset.historyKey) || {opacity:0,transform:"translateY(-7px)"};
-    if (open && +start.opacity >= .999) return;
-    const delay = open ? (+start.opacity>0 ? 0 : Math.min(entering++*35,175)) : Math.min((rows.length-1-i)*18,100);
-    const a = el.animate([start,{opacity:open ? 1 : 0,transform:open ? "translateY(0)" : "translateY(-5px)"}],
-      {duration:open ? 300 : 160,delay,easing:"cubic-bezier(.22,1,.36,1)",fill:"both"});
-    if (open) a.onfinish=()=>a.cancel();
-  });
-  motion.onfinish=()=>{
-    if (drawerHist.motion !== motion) return;
-    drawerHist.motion = null;
-    box.hidden = !drawerHist.open;
-    box.style.height = "";
-    motion.cancel();
-    if (box.hidden) box.getAnimations({subtree:true}).forEach(a=>a.cancel());
-  };
+// 左下角：头像（账号名的第一个字）和账号名
+function renderDrawerFoot() {
+  const name = state.status?.username || "";
+  const who = $("#drawer-who");
+  if (!who || who.dataset.name === name) return;
+  who.dataset.name = name;
+  who.hidden = !name;
+  who.replaceChildren(h("span", { class: "df-avatar" }, name.slice(0, 1).toUpperCase()), h("span", { class: "df-name" }, name));
 }
-$(".drawer-nav").addEventListener("pointerdown",e=>{
-  if (!e.isPrimary || e.button !== 0 || !drawerHist.open || !drawerHist.motion) return;
-  // 开始使用列表时先交还完整的滚动范围，避免浏览器把尚未铺开的列表判成不可滚动。
-  // 标题在列表上方，连续点标题仍从当前高度反向；条目的淡入继续自然完成。
-  if (e.clientY >= $("#drawer-history").getBoundingClientRect().top) drawerHist.motion.finish();
-},true);
-function toggleDrawerHistory(open = !drawerHist.open) {
-  drawerHist.open = open;
-  try { localStorage.setItem("drawerHistory", open ? "1" : ""); } catch {}
-  if (open) { drawerHist.shown = 6; loadDrawerHistory(); }
-  renderDrawerHistory();
-}
-$("#nav-history").addEventListener("click", () => toggleDrawerHistory());
-// 每次拉出功能栏：列表刷新一下（今天的主题、新的一天）
+// 功能菜单不标“当前在哪一页”；只有按下去的那一下，浮出一条很淡的胶囊底色
+$(".drawer-nav").addEventListener("pointerdown", (e) => {
+  const item = e.target.closest(".nav-item, .dh-item");
+  if (!item || !e.isPrimary) return;
+  item.classList.add("pressed");
+  const off = () => { setTimeout(() => item.classList.remove("pressed"), 220); removeEventListener("pointerup", off); removeEventListener("pointercancel", off); };
+  addEventListener("pointerup", off); addEventListener("pointercancel", off);
+});
+// 每次拉出功能栏：列表刷新一下（新起好的短名、新的一天）
 // 只在“刚拉开”那一下刷新，并且等滑动落定：动画中途拉数据、重绘会顿一下
 let drawerWasOpen = false;
 new MutationObserver(() => {
@@ -1867,7 +1852,7 @@ new MutationObserver(() => {
   if (open && !drawerWasOpen) afterNav(loadDrawerHistory);
   drawerWasOpen = open;
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-renderDrawerHistory();
+loadDrawerHistory();
 
 // 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
 function pageBack() {
@@ -2013,29 +1998,12 @@ document.addEventListener("visibilitychange", async () => {
   if (away > 60 * 60 * 1000) loadToday().catch(() => {}); // 过了凌晨 4 点就换成新的一天；不再插“欢迎回来”
 });
 
-// 看大图：对话流和“今天”页里的截图点一下全屏看
-function openLightbox(src) {
-  closeLightbox();
-  const img = h("img", { src, alt: "截图" });
-  const box = h("div", { id: "lightbox", role: "dialog", "aria-label": "查看图片" }, img,
-    h("button", { id: "lightbox-close", type: "button", "aria-label": "关闭", onclick: closeLightbox }, "✕"));
-  box.addEventListener("click", (e) => {
-    if (e.target === img) box.classList.toggle("full"); // 适合屏幕 ↔ 放大拖着看
-    else closeLightbox();
-  });
-  document.body.append(box);
-}
-function closeLightbox() {
-  const box = $("#lightbox");
-  if (!box) return false;
-  box.remove();
-  return true;
-}
+// 看大图（static/lightbox.js）：对话里的截图、输入框上方待发的截图，点一下从原处放大
 document.addEventListener("click", (e) => {
-  const img = e.target.closest(".vs-thumb, .msg > img");
+  const img = e.target.closest(".vs-thumb, .msg > img, .hc-ref img");
   if (!img) return;
   e.stopPropagation();
-  openLightbox(img.src);
+  openLightbox(img.currentSrc || img.src, img);
 }, true);
 
 // 打开 app：把今天的对话铺回首页
@@ -3121,6 +3089,12 @@ function addRefs(files) {
   if(state.status.unified_audio){stopPlayback();openComposer({focus:false});}
   renderRefs();
 }
+function xIcon() { // 叉号用图形画：字符 × / ✕ 在不同字体里不居中
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = '<path d="M7 7l10 10M17 7L7 17"/>';
+  return svg;
+}
 function renderRefs() {
   if(!hc.refs.length)clearEdgeFeedback();
   $("#hc-refs").replaceChildren(...hc.refs.map((f, i) => h("div", { class: "hc-ref" },
@@ -3128,7 +3102,7 @@ function renderRefs() {
     h("button", { type: "button", "aria-label": "去掉这张", onclick: () => {
       hc.refs.splice(i, 1); renderRefs();
       if(state.status.unified_audio&&!hc.refs.length&&!hc.rec&&!$("#hc-input").value.trim())closeComposer();
-    } }, "×"))));
+    } }, xIcon()))));
   $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
   if(typeof resumeLiveAfterImage==='function')void resumeLiveAfterImage();
   updateBar();
@@ -3959,7 +3933,7 @@ function renderLibraryGap(g) {
     episode.fix && h("p", { class: "gl-fix" }, "更正：" + episode.fix),
     episode.intent && h("p", { class: "gl-intent" }, `${gapDay(g).slice(5).replace("-", "/")} · ${episode.intent}`),
     imageUrls.length > 0 && h("div", { class: "gap-library-images" }, ...imageUrls.map((url, index) =>
-      h("button", { type: "button", "aria-label": `查看图片 ${index + 1}`, onclick: () => openLightbox(url) },
+      h("button", { type: "button", "aria-label": `查看图片 ${index + 1}`, onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")) },
         h("img", { src: url, alt: "", loading: "lazy" })))),
     h("div", { class: "gap-library-actions" }, context,
       h("button", { type: "button", class: "gap-discuss", onclick: () => discussGap(g) }, "继续聊"), more), tools);

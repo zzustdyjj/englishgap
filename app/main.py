@@ -34,7 +34,7 @@ from .template_store import resolve_spec as _resolve_spec
 from .uploads import save_audio_chunks, save_images
 from .models import Conversation, Encounter, Gap, Material, Message, RecordBatch, ReviewAttempt, Unit
 from .prompts import (VIDEOS_RULES, WELCOME_SYSTEM, CHAT_SYSTEM, DISCUSS_OPENER, RECALL_OPENER, MATERIAL_CHAT_RULES, MATERIAL_DISCUSS_RULES,
-                      TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
+                      TITLE_SYSTEM, SHORT_TITLE_SYSTEM, TRANSCRIBE_SYSTEM, VOICE_MODE_RULES,
                       LISTEN_MATERIAL_RULES)
 
 
@@ -236,6 +236,7 @@ def update_conversation(conv_id: int, body: ConversationPatch, db: Session = Dep
         conv.source = body.source
     if body.title is not None and body.title.strip():
         conv.title, conv.auto_titled = body.title.strip()[:200], True
+        conv.short_title, conv.short_title_n = conv.title[:40], USER_NAMED  # 用户自己起的名字，AI 不再改
     db.commit()
     return {"id": conv.id, "title": conv.title, "source": conv.source}
 
@@ -322,9 +323,13 @@ def list_sessions(db: Session = Depends(get_db)):
     active = daily.last_active(db, [c.id for c in convs])
     convs.sort(key=lambda c: active.get(c.id) or c.created_at, reverse=True)
     out = []
+    backfill = 0
     for c in convs[:100]:
         day = daily.day_of(c)
-        out.append({"conversation_id": c.id, "day": day, "title": c.title, "date": daily.day_title(day),
+        if not c.short_title and backfill < 10 and not llm.is_mock():  # 以前的会话还没有短名：后台补起，下次打开就有
+            backfill += 1
+            _schedule_short(c.id)
+        out.append({"conversation_id": c.id, "day": day, "title": c.title, "date": daily.day_title(day), "short": c.short_title,
                     "named": c.title != daily.day_title(day) and not c.title.startswith(daily.day_title(day) + " ("),
                     "last_active": (active.get(c.id) or c.created_at).isoformat(),
                     "active_day": daily.day_key(active.get(c.id) or c.created_at),
@@ -687,11 +692,67 @@ def _generate_title(conv_id: int):
             s.commit()
 
 
+SHORT_TITLE_AGAIN = 8  # 聊到第几句时按更完整的内容再起一次短名（开头几句常常只是寒暄）
+USER_NAMED = 1_000_000
+
+
+def _short_due(user_count: int, conv: Conversation) -> bool:
+    if user_count < 1:
+        return False
+    if not conv.short_title:
+        return True
+    return conv.short_title_n < SHORT_TITLE_AGAIN <= user_count
+
+
+def _short_title(text: str) -> str:
+    """模型回的短名：去掉引号标点，取第一行；还是太长就截到 10 个“字”（英文按单词算）。"""
+    line = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    line = re.sub(r"^[\"“”「」《》'‘’]+|[\"“”「」《》'‘’。.!！?？]+$", "", line.strip()).strip()
+    tokens = re.findall(r"[A-Za-z0-9'’-]+|\S", line)
+    if len(tokens) > 10:
+        line = "".join(t if not re.match(r"[A-Za-z0-9]", t) else f" {t} " for t in tokens[:10])
+        line = re.sub(r"\s+", " ", line).strip()
+    if len(line) > 40:  # 存得下的长度：英文在词边界截
+        cut = line[:41].rsplit(" ", 1)[0] if " " in line[:41] else line[:40]
+        line = cut.strip()
+    return line
+
+
+def _generate_short(conv_id: int):
+    """给一段会话起历史列表里的短名。失败就算了，列表会先用话题顶上。"""
+    with SessionLocal() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv is None:
+            return
+        talk = [m for m in conv.messages if m.role in ("user", "assistant") and m.deleted_at is None and (m.text or "").strip()]
+        users = sum(m.role == "user" for m in talk)
+        if not _short_due(users, conv):
+            return
+        picked = talk[:12] + (talk[-6:] if len(talk) > 18 else talk[12:18])
+        lines = "\n".join(f"{'学习者' if m.role == 'user' else 'AI'}：{markers.strip(m.text).strip()[:160]}" for m in picked)
+        try:
+            name = _short_title(llm.complete([{"role": "system", "content": SHORT_TITLE_SYSTEM}, {"role": "user", "content": lines}]))
+        except llm.LLMError:
+            return
+        s.refresh(conv)
+        if name and conv.short_title_n < USER_NAMED:
+            conv.short_title, conv.short_title_n = name, users
+            s.commit()
+
+
+def _schedule_short(conv_id: int):
+    _pool.submit(_generate_short, conv_id)
+
+
 def _schedule_title(conv: Conversation):
-    """每轮对话保存后：起标题；聊得太长时在后台把较早的部分压成摘要。"""
+    """每轮对话保存后：起标题、历史列表里的短名；聊得太长时在后台把较早的部分压成摘要。"""
     # 演示模式不起标题（假数据没有意义，也让测试结果稳定）
     if not conv.auto_titled and not llm.is_mock():
         _pool.submit(_generate_title, conv.id)
+    if conv.short_title_n < USER_NAMED and not llm.is_mock():
+        users = sum(m.role == "user" and m.deleted_at is None for m in conv.messages)
+        if _short_due(users, conv):
+            _schedule_short(conv.id)
     if memory.needs_compact(conv):
         _pool.submit(memory.compact, conv.id)
 

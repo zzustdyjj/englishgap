@@ -127,7 +127,7 @@
       const extra = [
         card.episode?.fix && h("p", {}, "更正：" + card.episode.fix),
         card.images?.length > 0 && h("div", { class: "rv-images" }, ...card.images.slice(0, 3).map(url =>
-          h("button", { type: "button", onclick: () => openLightbox(url), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" })))),
+          h("button", { type: "button", onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" })))),
         ...siblings(card).map(o => h("details", { class: "rv-sib" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
       ].filter(Boolean);
       if (extra.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "拓展"), ...extra));

@@ -105,6 +105,9 @@ def _mock_complete(messages: list[dict]) -> str:
     system = _text_of(messages[0]["content"]) if messages[0]["role"] == "system" else ""
     last_user = _text_of(messages[-1]["content"])
 
+    if "起一个短名" in system:
+        return "演示短名"
+
     if "起标题" in system:
         return "演示对话"
 

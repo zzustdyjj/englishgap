@@ -10,26 +10,27 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261124-edge48">
+<link rel="stylesheet" href="/static/style.css?v=20261124-ui1">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
 
-<!-- 左侧栏：Iris、GAP 库、资料、历史对话（点开在这里列出每天的对话）；左下角齿轮是设置。库状态日历在土星页右上角 -->
+<!-- 左侧栏：对话、GAP 库、图谱、复习、资料，下面常驻历史对话；左下角是账号、设置、深浅主题。库状态日历在土星页右上角 -->
 <aside id="drawer">
   <div class="drawer-head">
-    <span class="brand">Saturn English</span>
+    <span class="brand">English Tutor Omni</span>
   </div>
   <nav class="drawer-nav">
-    <button data-page="home" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11.2C10.4 8.6 10.6 5.2 12 2.6c1.4 2.6 1.6 6 0 8.6z"/><path d="M11.4 10.6C9.2 9.4 7.9 7.2 8.1 4.6c2 .9 3.3 3 3.3 6z"/><path d="M12.6 10.6c2.2-1.2 3.5-3.4 3.3-6-2 .9-3.3 3-3.3 6z"/><path d="M12 11.2c-2.6-.9-5.6-.2-7.6 2.2 1.1 1.6 2.8 2.1 4.3 1.6 1.5-.6 2.5-2 3.3-3.8z"/><path d="M12 11.2c2.6-.9 5.6-.2 7.6 2.2-1.1 1.6-2.8 2.1-4.3 1.6-1.5-.6-2.5-2-3.3-3.8z"/><path d="M12 12.5v9"/><path d="M12 20.2c1.3-1.8 2.9-2.8 4.6-3.1"/></svg><span class="nav-label">Iris</span></button>
+    <button data-page="home" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg><span class="nav-label">对话</span></button>
     <button data-page="gaps" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-18 12 12)"><ellipse cx="12" cy="12" rx="10.4" ry="3.2"/></g><circle class="occlude" cx="12" cy="12" r="5"/><g transform="rotate(-18 12 12)"><path d="M22.4 12A10.4 3.2 0 0 1 1.6 12"/></g></svg><span class="nav-label">GAP 库</span></button>
     <button data-page="graph" class="nav-item" type="button" id="nav-graph"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2.4"/><path d="M7.8 7.6l2.9 7.3M16.6 7.4l-3.4 7.5M8 7h8"/></svg><span class="nav-label">图谱</span></button>
-    <button data-page="grouped-review" class="nav-item" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2.2 6.5M4 6v5h5"/><path d="m9.5 12 1.7 1.7 3.6-3.6"/></svg><span class="nav-label">复习</span></button>
-    <button data-page="materials" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.6c3-1.2 6-1 9 1 3-2 6-2.2 9-1v12.8c-3-1.2-6-1-9 1-3-2-6-2.2-9-1z"/><path d="M12 6.6v12.8"/></svg><span class="nav-label">资料</span></button>
-    <button id="nav-history" class="nav-item" type="button" aria-expanded="false" aria-controls="drawer-history"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span class="nav-label">历史对话</span><svg class="nav-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
-    <div id="drawer-history" class="drawer-history" hidden></div>
+    <button data-page="grouped-review" class="nav-item" type="button"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span class="nav-label">复习</span></button>
+    <button data-page="materials" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span class="nav-label">资料</span></button>
+    <div class="dh-sep" aria-hidden="true"></div>
+    <div id="drawer-history" class="drawer-history"></div>
   </nav>
   <div class="drawer-foot">
+    <div id="drawer-who" class="drawer-who" hidden></div>
     <button class="nav-gear" data-page="settings" type="button" aria-label="设置"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button id="theme-toggle" class="nav-gear theme-toggle" type="button" aria-label="切换到浅色"><svg class="tt-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.55 1.55M17.15 17.15l1.55 1.55M5.3 18.7l1.55-1.55M17.15 6.85l1.55-1.55"/></svg><svg class="tt-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1z"/></svg></button>
   </div>
@@ -227,7 +228,8 @@
   <script src="/static/tutor-player.js"></script>
 <script src="/static/core/review-engine.js?v=1"></script>
 <script src="/static/practice.js?v=2"></script>
-<script src="/static/app.js?v=20261124-edge48"></script>
+<script src="/static/lightbox.js?v=1"></script>
+<script src="/static/app.js?v=20261124-ui1"></script>
 <script src="/static/core/review-v3.js?v=1"></script>
 <script src="/static/grouped-review.js?v=9"></script>
 <script src="/static/listening.js?v=20261124-nowake"></script>
