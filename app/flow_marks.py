@@ -1,6 +1,15 @@
-"""语流标注（美式）：用 CMU 发音词典加规则，找出一句话里的连读、弱读、闪音、失爆、同化、省音、s 后不送气。
+"""语流标注（美式）：只用代码——CMU 发音词典 + 规则，找出一句话里用到的发音技巧，并落到具体字母上，方便画在句子上。
 
-只按规则标「自然语速下通常会怎样」，不是唯一读法。词典查不到的词不标。
+画法（前端照着画）：
+- 连读：两个词并在一起（join.tight），连起来的那几个字母加下划线（"u"），比如 look at → loo[kat]
+- 不发音：字母划掉（"x"），比如 nex[t] day、an[d] then、tell [h]im、twen[t]y
+- 不爆破：字母变浅（"hold"），嘴形做到、不出声，比如 goo(d) book
+- 实际的音：字母上方写小字（ruby），比如 闪音 ge[t→d] it、同化 didn'[t→ch] you
+- 加音：两个元音之间插一个小 y / w（join.glide）
+- 弱读：整个词变小变淡（word.weak）
+
+一个词缝可以同时有好几种技巧（at it：闪音 + 连读；tell him：h 脱落 + 连读）。只标自然语速下通常会这样读的地方。
+词典查不到的词（人名、生词、数字）不标，它前后的词缝也不标。示范音（Google）是标准，这里只负责找和画。
 """
 import re
 from functools import lru_cache
@@ -13,30 +22,42 @@ IPA = {"AA": "ɑ", "AE": "æ", "AO": "ɔ", "AW": "aʊ", "AY": "aɪ", "B": "b", "
        "F": "f", "G": "ɡ", "HH": "h", "IH": "ɪ", "IY": "i", "JH": "dʒ", "K": "k", "L": "l", "M": "m", "N": "n", "NG": "ŋ", "OW": "oʊ",
        "OY": "ɔɪ", "P": "p", "R": "r", "S": "s", "SH": "ʃ", "T": "t", "TH": "θ", "UH": "ʊ", "UW": "u", "V": "v", "W": "w", "Y": "j",
        "Z": "z", "ZH": "ʒ"}
-# 虚词的弱读（句末、停顿前不弱读）；值是弱读后的音素
-WEAK = {"a": "AH0", "an": "AH0 N", "the": "DH AH0", "to": "T AH0", "of": "AH0 V", "and": "AH0 N", "for": "F ER0", "from": "F R AH0 M",
+# 虚词的弱读（句首、句末、停顿前不弱读）；值是弱读后的音素。只收几乎总是弱读的词（that、some 这类要看语境的不收）
+WEAK = {"a": "AH0", "an": "AH0 N", "the": "DH AH0", "to": "T AH0", "of": "AH0 V", "and": "AH0 N D", "for": "F ER0", "from": "F R AH0 M",
         "at": "AH0 T", "can": "K AH0 N", "are": "ER0", "was": "W AH0 Z", "were": "W ER0", "has": "HH AH0 Z", "have": "HH AH0 V",
-        "had": "HH AH0 D", "them": "DH AH0 M", "him": "IH0 M", "her": "ER0", "you": "Y AH0", "your": "Y ER0", "than": "DH AH0 N",
-        "but": "B AH0 T", "as": "AH0 Z", "or": "ER0", "would": "W AH0 D", "could": "K AH0 D", "should": "SH AH0 D"}
+        "had": "HH AH0 D", "them": "DH AH0 M", "him": "HH IH0 M", "her": "HH ER0", "his": "HH IH0 Z", "you": "Y AH0", "your": "Y ER0",
+        "than": "DH AH0 N", "but": "B AH0 T", "as": "AH0 Z", "or": "ER0", "would": "W AH0 D", "could": "K AH0 D", "should": "SH AH0 D"}
 AUX_DO = {"do": "D AH0", "does": "D AH0 Z"}  # 只在后面跟代词时（do you / does he）
-YS = {"you", "your", "yet", "year", "yesterday"}
-FUSE = {"T": "tʃ", "D": "dʒ", "S": "ʃ", "Z": "ʒ"}
+H_WEAK = {"him", "her", "his", "have", "has", "had"}  # 句中弱读时 h 常不读
+HAVE = {"have", "has", "had"}  # 只有作助动词（后面跟过去分词）才弱读；「有」的意思要重读：Do you have any idea
+PARTICIPLES = {"been", "got", "gotten", "done", "gone", "seen", "made", "said", "told", "had", "known", "taken", "given", "heard",
+               "left", "lost", "found", "thought", "brought", "bought", "come", "become", "run", "put", "read", "written", "eaten",
+               "forgotten", "kept", "met", "sent", "spent", "felt", "built", "won", "paid", "sold", "taught", "caught", "let", "set",
+               "cut", "hit", "hurt", "shut", "quit", "begun", "drunk", "sung", "swum", "flown", "grown", "thrown", "worn", "torn",
+               "chosen", "spoken", "broken", "woken", "driven", "ridden", "fallen", "forgiven", "hidden", "bitten", "stolen", "frozen"}
+# 字母落点：这个音通常写成哪些字母
+PH_LETTERS = {"P": "p", "B": "b", "T": "t", "D": "d", "K": "kc", "G": "g", "M": "m", "N": "n", "S": "sc", "Z": "zs", "F": "f",
+              "V": "v", "L": "l", "R": "r"}
+YS = {"you", "your", "you're", "you've", "you'll", "you'd", "yet", "year", "years", "yesterday", "yourself"}
+FUSE = {"T": "ch", "D": "j", "S": "sh", "Z": "zh"}  # 同化后的音，用学生熟悉的拼法写
+VOWEL_LETTERS = set("aeiou")
 EXPLAIN = {
-    "link": "辅音接元音：前一个词的尾音直接滑到后一个词的开头，中间不停顿。",
-    "glide_j": "元音接元音：中间自然带出一个轻轻的 /j/，像 see‿(j)it。",
-    "glide_w": "元音接元音：中间自然带出一个轻轻的 /w/，像 do‿(w)it。",
-    "glide_r": "r 结尾接元音：r 和后面的元音连在一起。",
-    "flap": "闪音（美式）：t/d 夹在元音之间，舌尖轻轻一弹，听起来像很轻的 d。",
-    "merge": "同音合并：前一个词的尾音和后一个词的开头相同，只发一次，稍微拖长。",
-    "plosion": "失爆：爆破音后面紧跟辅音，前面那个只做口型、憋住气不爆出来。",
-    "nasal": "不完全爆破：爆破音后面跟 m/n/l，不单独爆开，直接从鼻腔或舌侧出气。",
-    "assim": "同化：t/d/s/z 碰上 you 这类 /j/ 开头的词，合成 /tʃ/ /dʒ/ /ʃ/ /ʒ/。",
-    "elide": "省音：辅音夹在辅音中间时，t/d 常常直接省掉。",
-    "weak": "弱读：虚词在句中不重读，元音弱化成 /ə/，读得又轻又快。",
-    "unasp": "s 后不送气（课本叫浊化）：s 后面的 p/t/k 不送气，听起来像 b/d/g。",
+    "link": "辅元连读：前一个词的辅音挪到后一个词上，和它的元音拼成一个音节。",
+    "glide": "元元加音：前一个词元音结尾、后一个也是元音开头，中间自然滑出一个很轻的 y 或 w。",
+    "flap": "闪音（美式）：t 夹在两个元音之间，舌尖轻轻一弹，听起来像很轻的 d。",
+    "assim": "同化：t、d、s、z 碰上 you 这类 y 开头的词，合成 ch、j、sh、zh。",
+    "merge": "同音合并：前一个词的尾音和后一个词的开头是同一个音，只读一次。",
+    "elide": "省音：t 或 d 夹在两个辅音中间，直接不读。",
+    "hdrop": "h 脱落：him、her、his、have 在句中不重读时，h 常常不读，前面的音直接连上。",
+    "nt": "n 后的 t 不读：t 夹在 n 和不重读的元音之间，美式里常常不读（twenty → twen-ny）。",
+    "hold": "不爆破：爆破音（p b t d k g）后面紧跟辅音，嘴形做到位、不送气，直接接下一个音。",
+    "nasal": "鼻腔爆破：t、d 后面紧跟 n（button、didn't），舌尖不放开，气从鼻子出去。",
+    "weak": "弱读：虚词在句中不重读，元音弱成 ə，读得又小又快。",
+    "unasp": "s 后不送气：s 后面的 p、t、k 不送气，听起来像 b、d、g。",
 }
-LABEL = {"link": "连读", "glide_j": "连读", "glide_w": "连读", "glide_r": "连读", "flap": "闪音", "merge": "合并", "plosion": "失爆",
-         "nasal": "失爆", "assim": "同化", "elide": "省音", "weak": "弱读", "unasp": "不送气"}
+LABEL = {"link": "连读", "glide": "加音", "flap": "闪音", "assim": "同化", "merge": "同音合并", "elide": "省音", "hdrop": "h 脱落",
+         "nt": "n 后 t 不读", "hold": "不爆破", "nasal": "鼻腔爆破", "weak": "弱读", "unasp": "s 后不送气"}
+ORDER = list(EXPLAIN)
 
 
 @lru_cache(maxsize=1)
@@ -49,12 +70,12 @@ def lexicon() -> dict[str, list[str]]:
     return out
 
 
-def base(p: str) -> str:
-    return re.sub(r"\d", "", p)
+def base(p: str | None) -> str:
+    return re.sub(r"\d", "", p or "")
 
 
 def is_vowel(p: str | None) -> bool:
-    return bool(p) and base(p) in VOWELS
+    return base(p) in VOWELS
 
 
 def ipa(phones: list[str]) -> str:
@@ -68,10 +89,10 @@ def ipa(phones: list[str]) -> str:
 def tokens(text: str) -> list[dict]:
     """词和它后面有没有停顿（标点）。"""
     out = []
-    for m in re.finditer(r"[A-Za-z]+(?:'[A-Za-z]+)?|[,.;:!?—–]", text):
+    for m in re.finditer(r"[A-Za-z]+(?:['’][A-Za-z]+)?|[,.;:!?—–()\"]", text):
         t = m.group()
         if t[0].isalpha():
-            out.append({"text": t, "pause": False})
+            out.append({"text": t.replace("’", "'"), "pause": False})
         elif out:
             out[-1]["pause"] = True
     if out:
@@ -79,74 +100,219 @@ def tokens(text: str) -> list[dict]:
     return out
 
 
+# ---------- 字母定位：把音落到要画的字母上 ----------
+def _vowel_letter(word: str, i: int) -> bool:
+    c = word[i].lower()
+    return c in VOWEL_LETTERS or (c == "y" and i > 0)
+
+
+def tail(word: str) -> tuple[int, int]:
+    """词尾的辅音字母（连同不发音的结尾 e、撇号）：look→k，make→ke，some→me，don't→n't。"""
+    end = i = len(word)
+    if i > 1 and word[i - 1].lower() == "e" and not _vowel_letter(word, i - 2):
+        i -= 1  # 结尾不发音的 e
+    while i > 0 and (word[i - 1] == "'" or not _vowel_letter(word, i - 1)):
+        i -= 1
+    return (i, end) if i < end else (end - 1, end)
+
+
+def last_of(word: str, letters: str) -> tuple[int, int] | None:
+    """词里最后一个属于 letters 的字母（双写算一个：better 的 tt）。"""
+    lw = word.lower()
+    for i in range(len(lw) - 1, -1, -1):
+        if lw[i] in letters:
+            j = i
+            while j > 0 and lw[j - 1] == lw[i]:
+                j -= 1
+            return (j, i + 1)
+    return None
+
+
+def head(word: str, start: int = 0) -> tuple[int, int]:
+    """连读时后一个词要画下划线的部分：短词（at、it、up、him）整个画，长词只画开头的元音字母。"""
+    if len(word) - start <= 3:
+        return (start, len(word))
+    i = start
+    while i < len(word) and word[i].lower() in VOWEL_LETTERS:
+        i += 1
+    return (start, max(i, start + 1))
+
+
+# ---------- 主流程 ----------
 def annotate(text: str) -> dict:
     lex = lexicon()
     words = tokens(text)
     for i, w in enumerate(words):
         key = w["text"].lower()
         phones = list(lex.get(key, []))
-        w.update(phones=phones, known=bool(phones), weak=False, marks=[], drop=None, flap=[])
+        w.update(phones=phones, known=bool(phones), weak=False, marks=[], kinds=[])
         nxt = words[i + 1]["text"].lower() if i + 1 < len(words) else ""
-        if not w["pause"] and i > 0 and key in WEAK:
+        aux = key not in HAVE or nxt in PARTICIPLES or nxt.endswith("ed")
+        if phones and not w["pause"] and i > 0 and key in WEAK and aux:
             w["phones"], w["weak"] = WEAK[key].split(), True
-        elif not w["pause"] and key in AUX_DO and nxt in {"you", "we", "they", "i", "he", "she"}:
+        elif phones and not w["pause"] and key in AUX_DO and nxt in {"you", "we", "they", "i", "he", "she"}:
             w["phones"], w["weak"] = AUX_DO[key].split(), True
-        elif i == 0 and not w["pause"] and key in {"to", "of", "for", "from", "at", "and", "a", "an", "the"}:
+        elif phones and i == 0 and not w["pause"] and key in {"to", "of", "for", "from", "at", "and", "a", "an", "the"}:
             w["phones"], w["weak"] = WEAK[key].split(), True
         if key == "the" and w["weak"] and is_vowel((lex.get(nxt) or [None])[0]):
             w["phones"] = ["DH", "IY0"]  # 元音前读 /ði/
-        # 词内：闪音（元音或 r 之后、非重读元音之前的 t/d），s 后不送气
-        ph = w["phones"]
-        for j in range(1, len(ph) - 1):
-            b = base(ph[j])
-            if b in {"T", "D"} and (is_vowel(ph[j - 1]) or base(ph[j - 1]) == "R") and is_vowel(ph[j + 1]) and ph[j + 1][-1] == "0":
-                w["flap"].append(j); w["marks"].append("flap")
-            if b in {"P", "T", "K"} and base(ph[j - 1]) == "S" and (is_vowel(ph[j + 1]) or base(ph[j + 1]) in {"R", "L"}):
-                w["marks"].append("unasp")
         if w["weak"]:
-            w["marks"].append("weak")
+            w["kinds"].append("weak")
+        _inside(w)
 
-    joins = []
-    for i in range(len(words) - 1):
-        a, b = words[i], words[i + 1]
-        kind = None
-        if not a["pause"] and a["phones"] and b["phones"]:
-            last, prev, first = base(a["phones"][-1]), (base(a["phones"][-2]) if len(a["phones"]) > 1 else None), base(b["phones"][0])
-            if last in FUSE and b["text"].lower() in YS:
-                kind = "assim"
-            elif last == first and last not in VOWELS:
-                kind = "merge"
-            elif last in {"T", "D"} and prev and prev not in VOWELS and prev not in {"R", "L"} and not is_vowel(b["phones"][0]) and first not in {"Y", "HH"}:
-                kind = "elide"; a["drop"] = len(a["phones"]) - 1
-            elif last in {"T", "D"} and prev and (prev in VOWELS or prev == "R") and is_vowel(b["phones"][0]):
-                kind = "flap"; a["flap"].append(len(a["phones"]) - 1)
-            elif last in STOPS and (first in STOPS or first in {"CH", "JH"}):
-                kind = "plosion"
-            elif last in STOPS and first in {"M", "N", "L"}:
-                kind = "nasal"
-            elif is_vowel(b["phones"][0]):
-                kind = ("glide_j" if last in {"IY", "EY", "AY", "OY"} else "glide_w" if last in {"UW", "OW", "AW"}
-                        else "glide_r" if last in {"ER", "R"} else None if last in VOWELS else "link")
-        joins.append({"i": i, "kind": kind, "label": LABEL.get(kind), "linked": kind in {"link", "glide_j", "glide_w", "glide_r", "flap", "assim", "merge"}})
+    joins = [_join(words, i) for i in range(len(words) - 1)]
 
-    out_words = []
+    where: dict[str, list[str]] = {}
     for w in words:
-        ph = list(w["phones"])
-        sounds = [("ɾ" if k in w["flap"] else None) for k in range(len(ph))]
-        shown = "".join(f"({ipa([p])})" if k == w["drop"] else sounds[k] or ipa([p]) for k, p in enumerate(ph))
-        out_words.append({"text": w["text"], "ipa": shown if ph else "", "known": w["known"], "weak": w["weak"], "pause": w["pause"],
-                          "marks": sorted(set(w["marks"]))})
-    for j in joins:  # 同化：把两边合成的音写在第二个词前面
-        if j["kind"] == "assim":
-            a, b = out_words[j["i"]], out_words[j["i"] + 1]
-            fused = FUSE[base(words[j["i"]]["phones"][-1])]
-            a["ipa"] = a["ipa"][: -len(ipa([words[j["i"]]["phones"][-1]]))] or a["ipa"]
-            b["ipa"] = fused + b["ipa"][1:]
-    kinds = sorted({j["kind"] for j in joins if j["kind"]} | {m for w in out_words for m in w["marks"]},
-                   key=lambda k: list(EXPLAIN).index(k))
-    rules = []
-    for k in kinds:
-        where = [f"{out_words[j['i']]['text']} {out_words[j['i'] + 1]['text']}" for j in joins if j["kind"] == k] + \
-                [w["text"] for w in out_words if k in w["marks"]]
-        rules.append({"kind": k, "label": LABEL[k], "explain": EXPLAIN[k], "where": where})
+        for k in w["kinds"]:
+            where.setdefault(k, []).append(w["text"])
+    for j in joins:
+        for k in j["kinds"]:
+            if k not in ("hdrop", "assim", "merge", "elide", "hold", "flap"):  # 这些已经记在词上
+                where.setdefault(k, []).append(f"{words[j['i']]['text']} {words[j['i'] + 1]['text']}")
+            elif k in ("assim", "merge", "elide", "hold", "flap"):
+                pair = f"{words[j['i']]['text']} {words[j['i'] + 1]['text']}"
+                lst = where.setdefault(k, [])
+                if words[j["i"]]["text"] in lst:
+                    lst[lst.index(words[j["i"]]["text"])] = pair
+                else:
+                    lst.append(pair)
+    rules = [{"kind": k, "label": LABEL[k], "explain": EXPLAIN[k], "where": list(dict.fromkeys(where[k]))}
+             for k in sorted(where, key=ORDER.index)]
+    out_words = [{"text": w["text"], "ipa": ipa(w["phones"]) if w["phones"] else "", "known": w["known"], "weak": w["weak"],
+                  "pause": w["pause"], "kinds": w["kinds"], "segs": _segs(w)} for w in words]
     return {"words": out_words, "joins": joins, "rules": rules}
+
+
+def _mark(w: dict, span: tuple[int, int] | None, cls: str, ruby: str | None = None, kind: str | None = None):
+    if span and span[0] < span[1]:
+        w["marks"].append((span[0], span[1], cls, ruby))
+        if kind and kind not in w["kinds"]:
+            w["kinds"].append(kind)
+
+
+def _segs(w: dict) -> list[dict]:
+    """把标记落到字母上，再把样子相同的相邻字母合成一段：[{t, cls, ruby, rid}]。同一个 rid 的几段，上方共用一个小字。"""
+    text = w["text"]
+    n = len(text)
+    cls: list[set] = [set() for _ in range(n)]
+    rid: list[int | None] = [None] * n
+    rubies: list[str] = []
+    for s, e, c, r in w["marks"]:
+        for k in range(s, e):
+            cls[k].add(c)
+        if r and all(rid[k] is None for k in range(s, e)):
+            rubies.append(r)
+            for k in range(s, e):
+                rid[k] = len(rubies) - 1
+    for k in range(n):
+        if "x" in cls[k]:
+            cls[k].discard("hold")  # 划掉的就不再变浅
+    out: list[dict] = []
+    for k in range(n):
+        key = (sorted(cls[k]), rid[k])
+        if out and (out[-1]["cls"], out[-1]["rid"]) == key:
+            out[-1]["t"] += text[k]
+        else:
+            out.append({"t": text[k], "cls": key[0], "rid": key[1], "ruby": rubies[key[1]] if key[1] is not None else None})
+    return out
+
+
+def _inside(w: dict):
+    """词内：闪音（water）、n 后 t 不读（twenty）、鼻腔爆破（button、didn't）、s 后不送气（stop）。"""
+    ph, lw = w["phones"], w["text"].lower()
+    if not ph or w["weak"]:
+        return
+    nasal_end = len(ph) >= 3 and base(ph[-1]) == "N" and base(ph[-2]) == "AH" and ph[-2][-1] == "0" and base(ph[-3]) in {"T", "D"}
+    for j in range(1, len(ph) - 1):
+        b, prev, nxt = base(ph[j]), base(ph[j - 1]), ph[j + 1]
+        unstressed_after = is_vowel(nxt) and nxt[-1] == "0"
+        if b == "T" and (is_vowel(ph[j - 1]) or prev == "R") and unstressed_after and not (nasal_end and j == len(ph) - 3):
+            m = re.search(r"(?<=[aeiouyr])t+(?=[aeiouy])", lw)
+            if m:
+                _mark(w, m.span(), "flap", "d", "flap")
+        if b == "T" and prev == "N" and unstressed_after and j > 1:
+            m = re.search(r"(?<=n)t(?=[aeiouy])", lw)
+            if m:
+                _mark(w, m.span(), "x", None, "nt")
+        if b in {"P", "T", "K"} and prev == "S" and (is_vowel(nxt) or base(nxt) in {"R", "L"}):
+            m = re.search(r"(?<=s)[ptc]", lw)
+            if m:
+                _mark(w, m.span(), "unasp", {"p": "b", "t": "d", "c": "g"}[m.group()], "unasp")
+    if nasal_end:  # button、certain、written
+        m = re.search(r"(t+|d+)(?=[aeiou]n$|ain$|en$|on$)", lw)
+        if m:
+            _mark(w, m.span(), "hold", None, "nasal")
+    if lw.endswith("dn't") or lw.endswith("tn't"):  # didn't、couldn't、wouldn't
+        _mark(w, (len(lw) - 4, len(lw) - 3), "hold", None, "nasal")
+
+
+def _join(words: list[dict], i: int) -> dict:
+    a, b = words[i], words[i + 1]
+    j = {"i": i, "kinds": [], "tight": False, "glide": None}
+    if a["pause"] or not a["phones"] or not b["phones"]:
+        return j
+    at, bt = a["text"], b["text"]
+    last, first = base(a["phones"][-1]), base(b["phones"][0])
+    prev = base(a["phones"][-2]) if len(a["phones"]) > 1 else ""
+    b_phones, b_start = b["phones"], 0
+    # h 脱落：him / her / his / have 句中弱读时 h 不读，后面当元音开头处理
+    if b["weak"] and bt.lower() in H_WEAK and first == "HH" and len(b_phones) > 1:
+        _mark(b, (0, 1), "x", None, "hdrop")
+        j["kinds"].append("hdrop")
+        b_phones, b_start = b_phones[1:], 1
+        first = base(b_phones[0])
+    b_vowel = is_vowel(b_phones[0])
+
+    # 同化：t/d/s/z + you → ch/j/sh/zh
+    if last in FUSE and bt.lower() in YS:
+        span = last_of(at, {"T": "t", "D": "d", "S": "sxc", "Z": "zs"}[last])
+        if span:
+            _mark(a, span, "u", FUSE[last], "assim")
+            _mark(b, (0, 1), "u")
+            j["kinds"].append("assim"); j["tight"] = True
+            return j
+    # 同音合并：尾音和开头是同一个辅音（some more、bad dog、black coffee）
+    if last == first and last not in VOWELS:
+        letters = PH_LETTERS.get(last)
+        _mark(a, (last_of(at, letters) if letters else None) or tail(at), "x", None, "merge")
+        j["kinds"].append("merge"); j["tight"] = True
+        return j
+    # 省音：辅音 + t/d + 辅音（next day、and then、don't know、slipped my）
+    if last in {"T", "D"} and prev and prev not in VOWELS and not b_vowel and first not in {"Y", "HH", "W", "R"}:
+        span = last_of(at, "td")
+        if span:
+            _mark(a, (span[1] - 1, span[1]), "x", None, "elide")
+            j["kinds"].append("elide")
+            return j
+    # 不爆破：爆破音 + 辅音（good book、got some、stop talking）
+    if last in STOPS and not b_vowel and first not in {"Y", "W", "HH", "R"}:
+        span = last_of(at, {"P": "p", "B": "b", "T": "t", "D": "d", "K": "kc", "G": "g"}[last])
+        if span:
+            _mark(a, span, "hold", None, "hold")
+            j["kinds"].append("hold")
+        return j
+    if not b_vowel:
+        return j
+    # ---- 后一个词元音开头 ----
+    if last == "ER":  # r 结尾的元音（figure、her）：r 连到后面，和辅元连读一样
+        _mark(a, tail(at), "u")
+        _mark(b, head(bt, b_start), "u")
+        j["kinds"].append("link"); j["tight"] = True
+        return j
+    if last in VOWELS:  # 元元：中间滑出 y / w（go out、I am、see it）
+        g = "y" if last in {"IY", "EY", "AY", "OY"} else "w" if last in {"UW", "OW", "AW"} else None
+        if g:
+            j["kinds"].append("glide"); j["glide"] = g; j["tight"] = True
+        return j
+    # 辅元连读（美式 r 也算辅音：after all）；t 夹在元音之间还会闪成 d（get it、a lot of）
+    span = tail(at)
+    if last == "T" and (prev in VOWELS or prev == "R"):
+        t_span = last_of(at, "t")
+        if t_span:
+            _mark(a, t_span, "u", "d", "flap")
+            j["kinds"].append("flap")
+    _mark(a, span, "u")
+    _mark(b, head(bt, b_start), "u")
+    j["kinds"].append("link"); j["tight"] = True
+    return j

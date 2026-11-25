@@ -50,21 +50,37 @@
 
   const status = (t) => { if (ui) ui.$(".pr-status").textContent = t || ""; };
 
-  // ---------- 语流标注 ----------
+  // ---------- 读法标注：直接画在句子上 ----------
+  // 后端（flow_marks.py，纯代码）给每个词分好段：segs [{t, cls, ruby, rid}]；词缝 joins [{tight, glide}]
+  function word(w) {
+    const parts = [];
+    let k = 0;
+    while (k < w.segs.length) {
+      const s = w.segs[k];
+      const span = (g) => `<span class="${g.cls.map((c) => "fm-" + c).join(" ")}">${esc(g.t)}</span>`;
+      if (s.rid == null) { parts.push(span(s)); k++; continue; }
+      let inner = "";
+      while (k < w.segs.length && w.segs[k].rid === s.rid) inner += span(w.segs[k++]);
+      parts.push(`<ruby>${inner}<rt>${esc(s.ruby)}</rt></ruby>`);
+    }
+    return `<span class="fm-w${w.weak ? " fm-weak" : ""}" title="${esc(w.ipa ? "/" + w.ipa + "/" : "")}">${parts.join("")}</span>`;
+  }
   async function loadFlow(u) {
     const r = await fetch("/api/practice/flow?text=" + encodeURIComponent(u.text)).then((x) => x.ok ? x.json() : null).catch(() => null);
     if (!r || ui !== u || !r.words.length) return;
     u.flow = r;
-    const parts = [];
+    let html = "";
     r.words.forEach((w, i) => {
-      parts.push(`<span class="pr-fw${w.weak ? " weak" : ""}"><b>${esc(w.text)}</b><i>${w.known ? "/" + esc(w.ipa) + "/" : ""}</i></span>`);
+      html += word(w);
       const j = r.joins[i];
-      if (j?.kind) parts.push(`<span class="pr-fj" title="${esc(j.label)}"><b>${j.linked ? "‿" : "·"}</b><small>${esc(j.label)}</small></span>`);
-      else if (j) parts.push(`<span class="pr-fj${w.pause ? " pause" : ""}">${w.pause ? "<b>|</b>" : ""}</span>`);
+      if (!j) return;
+      html += j.tight ? (j.glide ? `<span class="fm-g">${j.glide}</span>` : "") : " ";
     });
-    const rules = r.rules.map((x) => `<li><b>${esc(x.label)}</b> ${esc(x.where.join("、"))}<br><span>${esc(x.explain)}</span></li>`).join("");
-    u.$(".pr-flow").innerHTML = `<details><summary>连读、弱读标注</summary><div class="pr-fl">${parts.join("")}</div>
-      <ul class="pr-rules">${rules || "<li>这句没有明显的连读、弱读。</li>"}</ul></details>`;
+    const rules = r.rules.map((x) => `<li><b>${esc(x.label)}</b><span class="where">${esc(x.where.join("、"))}</span><span class="why">${esc(x.explain)}</span></li>`).join("");
+    u.$(".pr-flow").innerHTML = `<p class="fm-sent">${html}</p>
+      <div class="fm-legend"><span><b class="fm-u">kat</b>连读</span><span><b><span class="fm-x">t</span></b>不发音</span>
+        <span><b><span class="fm-hold">d</span></b>不爆破</span><span><b><ruby>t<rt>d</rt></ruby></b>实际的音</span><span><b style="font-size:11px">the</b>弱读</span></div>
+      <ul class="pr-rules">${rules || "<li>这句没有明显的连读、弱读。</li>"}</ul>`;
   }
 
   // ---------- 示范：正常和慢速各合成一次，之后直接放 ----------
