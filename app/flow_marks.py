@@ -53,11 +53,20 @@ EXPLAIN = {
     "hold": "不爆破：爆破音（p b t d k g）后面紧跟辅音，嘴形做到位、不送气，直接接下一个音。",
     "nasal": "鼻腔爆破：t、d 后面紧跟 n（button、didn't），舌尖不放开，气从鼻子出去。",
     "weak": "弱读：虚词在句中不重读，元音弱成 ə，读得又小又快。",
-    "unasp": "s 后不送气：s 后面的 p、t、k 不送气，听起来像 b、d、g。",
+    "reduce": "口语缩读：几个高频搭配在口语里粘成一个词（gonna、wanna、kinda）。",
 }
-LABEL = {"link": "连读", "glide": "加音", "flap": "闪音", "assim": "同化", "merge": "同音合并", "elide": "省音", "hdrop": "h 脱落",
-         "nt": "n 后 t 不读", "hold": "不爆破", "nasal": "鼻腔爆破", "weak": "弱读", "unasp": "s 后不送气"}
+LABEL = {"link": "连读", "glide": "加音", "flap": "闪音", "assim": "合音", "merge": "同音合并", "elide": "省音", "hdrop": "h 脱落",
+         "nt": "t 不发音", "hold": "不爆破", "nasal": "鼻腔爆破", "weak": "弱读", "reduce": "口语缩读"}
 ORDER = list(EXPLAIN)
+# 口语缩读：(词, 词, 读法, 条件)。条件看前后的词，避免把「去某地」的 going to 当成 gonna
+NOT_VERB_AFTER = {"the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "this", "that", "these", "those", "school",
+                  "work", "bed", "church", "town"}
+REDUCE = [("going", "to", "gonna", "verb"), ("want", "to", "wanna", None), ("got", "to", "gotta", "have"),
+          ("have", "to", "hafta", "verb"), ("has", "to", "hasta", "verb"),
+          ("kind", "of", "kinda", None), ("sort", "of", "sorta", None), ("out", "of", "outta", None), ("lot", "of", "lotta", None),
+          ("let", "me", "lemme", None), ("give", "me", "gimme", None), ("don't", "know", "dunno", "i"),
+          ("should", "have", "shoulda", None), ("could", "have", "coulda", None), ("would", "have", "woulda", None),
+          ("must", "have", "musta", None), ("used", "to", "useta", "verb")]
 
 
 @lru_cache(maxsize=1)
@@ -158,9 +167,11 @@ def annotate(text: str) -> dict:
             w["phones"] = ["DH", "IY0"]  # 元音前读 /ði/
         if w["weak"]:
             w["kinds"].append("weak")
+        w["notes"] = []
         _inside(w)
 
     joins = [_join(words, i) for i in range(len(words) - 1)]
+    reduced = _reduce(words)
 
     where: dict[str, list[str]] = {}
     for w in words:
@@ -179,9 +190,73 @@ def annotate(text: str) -> dict:
                     lst.append(pair)
     rules = [{"kind": k, "label": LABEL[k], "explain": EXPLAIN[k], "where": list(dict.fromkeys(where[k]))}
              for k in sorted(where, key=ORDER.index)]
+    # 每一处一条：上面是原文那几个词，下面一句说重点（按句子里的先后）
+    places = []
+    for i, w in enumerate(words):
+        for kind, note in w["notes"]:
+            places.append({"text": w["text"], "kinds": [kind], "note": note})
+        if i < len(joins) and joins[i]["notes"]:
+            j = joins[i]
+            places.append({"text": f"{w['text']} {words[i + 1]['text']}", "kinds": list(j["kinds"]), "note": "，".join(j["notes"])})
+    for r in reduced:
+        at = next((k for k, p in enumerate(places) if p["text"] == r["text"]), None)
+        if at is None:
+            places.append(r)
+        else:
+            places[at]["kinds"].append("reduce")
+            places[at]["note"] += "，" + r["note"]
+    weak = [w["text"].lower() for w in words if w["weak"]]
+    if weak:
+        places.append({"text": " · ".join(dict.fromkeys(weak)), "kinds": ["weak"], "note": "读轻、读短，元音弱成 ə"})
     out_words = [{"text": w["text"], "ipa": ipa(w["phones"]) if w["phones"] else "", "known": w["known"], "weak": w["weak"],
                   "pause": w["pause"], "kinds": w["kinds"], "segs": _segs(w)} for w in words]
-    return {"words": out_words, "joins": joins, "rules": rules}
+    return {"words": out_words, "joins": joins, "rules": rules, "places": places}
+
+
+def _letter(span_text: str) -> str:
+    """说明里怎么称呼这几个字母：ll→l，ck→k，me→m，'s→s。"""
+    t = span_text.replace("'", "").lower()
+    if len(t) > 1 and t.endswith("e"):
+        t = t[:-1]
+    if len(t) == 2 and t[0] == t[1]:
+        t = t[0]
+    return {"ck": "k"}.get(t, t) or span_text
+
+
+def _moved(span_text: str) -> str:
+    """连读时真正挪过去的那个辅音：told→d，and→d，think→k；ng、th、sh 这类两个字母一个音的照写。"""
+    t = _letter(span_text)
+    if len(t) > 1 and t[-2:] in {"ng", "th", "sh", "ch", "ph", "gh"}:
+        return t[-2:]
+    return t[-1:] if t else span_text
+
+
+def _reduce(words: list[dict]) -> list[dict]:
+    """口语缩读（gonna、wanna、kinda…）：在第一个词上方写口语读法。"""
+    out = []
+    for i in range(len(words) - 1):
+        if words[i]["pause"]:
+            continue
+        a, b = words[i]["text"].lower(), words[i + 1]["text"].lower()
+        nxt = words[i + 2]["text"].lower() if i + 2 < len(words) else ""
+        prev = words[i - 1]["text"].lower() if i > 0 else ""
+        for x, y, form, cond in REDUCE:
+            if (a, b) != (x, y):
+                continue
+            if cond == "verb" and (not nxt or nxt in NOT_VERB_AFTER or words[i + 1]["pause"]):
+                continue
+            if cond == "have" and prev not in {"have", "has", "'ve"} and not prev.endswith("'ve") and not prev.endswith("'s"):
+                continue
+            if cond == "i" and prev != "i":
+                continue
+            w = words[i]
+            w["marks"].append((0, len(w["text"]), "red", form))
+            words[i + 1]["marks"].append((0, len(words[i + 1]["text"]), "red", None))
+            if "reduce" not in w["kinds"]:
+                w["kinds"].append("reduce")
+            out.append({"text": f"{words[i]['text']} {words[i + 1]['text']}", "kinds": ["reduce"], "note": f"口语常读 {form}"})
+            break
+    return out
 
 
 def _mark(w: dict, span: tuple[int, int] | None, cls: str, ruby: str | None = None, kind: str | None = None):
@@ -229,27 +304,27 @@ def _inside(w: dict):
         unstressed_after = is_vowel(nxt) and nxt[-1] == "0"
         if b == "T" and (is_vowel(ph[j - 1]) or prev == "R") and unstressed_after and not (nasal_end and j == len(ph) - 3):
             m = re.search(r"(?<=[aeiouyr])t+(?=[aeiouy])", lw)
-            if m:
+            if m and "flap" not in w["kinds"]:
                 _mark(w, m.span(), "flap", "d", "flap")
+                w["notes"].append(("flap", "t 读成轻的 d"))
         if b == "T" and prev == "N" and unstressed_after and j > 1:
             m = re.search(r"(?<=n)t(?=[aeiouy])", lw)
-            if m:
+            if m and "nt" not in w["kinds"]:
                 _mark(w, m.span(), "x", None, "nt")
-        if b in {"P", "T", "K"} and prev == "S" and (is_vowel(nxt) or base(nxt) in {"R", "L"}):
-            m = re.search(r"(?<=s)[ptc]", lw)
-            if m:
-                _mark(w, m.span(), "unasp", {"p": "b", "t": "d", "c": "g"}[m.group()], "unasp")
+                w["notes"].append(("nt", "n 后面的 t 不发音"))
     if nasal_end:  # button、certain、written
         m = re.search(r"(t+|d+)(?=[aeiou]n$|ain$|en$|on$)", lw)
         if m:
             _mark(w, m.span(), "hold", None, "nasal")
+            w["notes"].append(("nasal", f"{m.group()[0]} 憋住不爆开，直接从鼻子出 n"))
     if lw.endswith("dn't") or lw.endswith("tn't"):  # didn't、couldn't、wouldn't
         _mark(w, (len(lw) - 4, len(lw) - 3), "hold", None, "nasal")
+        w["notes"].append(("nasal", f"{lw[-4]} 憋住不爆开，直接从鼻子出 n"))
 
 
 def _join(words: list[dict], i: int) -> dict:
     a, b = words[i], words[i + 1]
-    j = {"i": i, "kinds": [], "tight": False, "glide": None}
+    j = {"i": i, "kinds": [], "tight": False, "glide": None, "notes": []}
     if a["pause"] or not a["phones"] or not b["phones"]:
         return j
     at, bt = a["text"], b["text"]
@@ -260,6 +335,7 @@ def _join(words: list[dict], i: int) -> dict:
     if b["weak"] and bt.lower() in H_WEAK and first == "HH" and len(b_phones) > 1:
         _mark(b, (0, 1), "x", None, "hdrop")
         j["kinds"].append("hdrop")
+        j["notes"].append(f"{bt.lower()} 的 h 不发音")
         b_phones, b_start = b_phones[1:], 1
         first = base(b_phones[0])
     b_vowel = is_vowel(b_phones[0])
@@ -271,12 +347,15 @@ def _join(words: list[dict], i: int) -> dict:
             _mark(a, span, "u", FUSE[last], "assim")
             _mark(b, (0, 1), "u")
             j["kinds"].append("assim"); j["tight"] = True
+            j["notes"].append(f"{_letter(at[span[0]:span[1]])} 和 y 合成 {FUSE[last]}")
             return j
     # 同音合并：尾音和开头是同一个辅音（some more、bad dog、black coffee）
     if last == first and last not in VOWELS:
         letters = PH_LETTERS.get(last)
-        _mark(a, (last_of(at, letters) if letters else None) or tail(at), "x", None, "merge")
+        span = (last_of(at, letters) if letters else None) or tail(at)
+        _mark(a, span, "x", None, "merge")
         j["kinds"].append("merge"); j["tight"] = True
+        j["notes"].append(f"两个 {_letter(at[span[0]:span[1]])} 只读一次")
         return j
     # 省音：辅音 + t/d + 辅音（next day、and then、don't know、slipped my）
     if last in {"T", "D"} and prev and prev not in VOWELS and not b_vowel and first not in {"Y", "HH", "W", "R"}:
@@ -284,6 +363,7 @@ def _join(words: list[dict], i: int) -> dict:
         if span:
             _mark(a, (span[1] - 1, span[1]), "x", None, "elide")
             j["kinds"].append("elide")
+            j["notes"].append(f"{at[span[1] - 1].lower()} 不发音")
             return j
     # 不爆破：爆破音 + 辅音（good book、got some、stop talking）
     if last in STOPS and not b_vowel and first not in {"Y", "W", "HH", "R"}:
@@ -291,6 +371,7 @@ def _join(words: list[dict], i: int) -> dict:
         if span:
             _mark(a, span, "hold", None, "hold")
             j["kinds"].append("hold")
+            j["notes"].append(f"{_letter(at[span[0]:span[1]])} 几乎不发音（不爆破）")
         return j
     if not b_vowel:
         return j
@@ -299,19 +380,25 @@ def _join(words: list[dict], i: int) -> dict:
         _mark(a, tail(at), "u")
         _mark(b, head(bt, b_start), "u")
         j["kinds"].append("link"); j["tight"] = True
+        j["notes"].append(f"r 连到 {bt[b_start:].lower()} 上")
         return j
     if last in VOWELS:  # 元元：中间滑出 y / w（go out、I am、see it）
         g = "y" if last in {"IY", "EY", "AY", "OY"} else "w" if last in {"UW", "OW", "AW"} else None
         if g:
             j["kinds"].append("glide"); j["glide"] = g; j["tight"] = True
+            j["notes"].append(f"中间带出一个很轻的 {g}")
         return j
     # 辅元连读（美式 r 也算辅音：after all）；t 夹在元音之间还会闪成 d（get it、a lot of）
     span = tail(at)
+    rest = bt[b_start:] if bt[b_start:b_start + 1] == "I" else bt[b_start:].lower()
     if last == "T" and (prev in VOWELS or prev == "R"):
         t_span = last_of(at, "t")
         if t_span:
             _mark(a, t_span, "u", "d", "flap")
             j["kinds"].append("flap")
+            j["notes"].append(f"t 读成轻的 d，连到 {rest} 上")
+    if "flap" not in j["kinds"]:
+        j["notes"].append(f"{_moved(at[span[0]:span[1]])} 连到 {rest} 上")
     _mark(a, span, "u")
     _mark(b, head(bt, b_start), "u")
     j["kinds"].append("link"); j["tight"] = True

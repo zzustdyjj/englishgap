@@ -10,7 +10,8 @@ def draw(text: str) -> str:
     out = []
     for i, w in enumerate(r["words"]):
         s = ""
-        for g in w["segs"]:
+        segs = w["segs"]
+        for k, g in enumerate(segs):
             t = g["t"]
             if "x" in g["cls"]:
                 t = f"~{t}~"
@@ -18,7 +19,8 @@ def draw(text: str) -> str:
                 t = f"({t})"
             if "u" in g["cls"]:
                 t = f"[{t}]"
-            if g["ruby"]:
+            last_of_group = k + 1 == len(segs) or segs[k + 1]["rid"] != g["rid"]
+            if g["ruby"] and last_of_group:  # 同一个小字跨几段时，只在最后写一次（前端也只画一个）
                 t = f"{t}{{{g['ruby']}}}"
             s += t
         out.append(s + ("ᵂ" if w["weak"] else ""))
@@ -46,7 +48,7 @@ def test_several_techniques_in_one_gap():
 
 def test_dropped_letters_are_struck_out():
     assert draw("next day") == "nex~t~ day"
-    assert draw("I don't know.").startswith("I don'~t~ know")
+    assert draw("I don't know.").startswith("I don'~t~{dunno} know")
     assert draw("Twenty people") == "Twen~t~y people"
     assert "cas~t~together" in draw("cast together")  # 同音合并：只划 t
     assert draw("some more") == "so~m~emore"
@@ -77,3 +79,22 @@ def test_r_links_like_a_consonant():
 def test_pauses_and_unknown_words_stop_linking():
     assert draw("anything else, and I") .startswith("anythi[ng][e]lse a")
     assert draw("Xyzzyq at home") == "Xyzzyq atᵂ home"  # 查不到的词：它和 at 之间不连
+
+
+def notes(text: str) -> dict[str, str]:
+    return {p["text"]: p["note"] for p in annotate(text)["places"]}
+
+
+def test_each_place_gets_one_short_note():
+    assert notes("Can you help me?")["help me"] == "p 几乎不发音（不爆破）"
+    n = notes("I should have told him about it.")
+    assert n["told him"] == "him 的 h 不发音，d 连到 im 上"
+    assert n["about it"] == "t 读成轻的 d，连到 it 上"
+    assert notes("Why didn't you finish college?")["didn't you"] == "t 和 y 合成 ch"
+
+
+def test_colloquial_reductions_only_where_they_happen():
+    assert notes("I am going to call her later.")["going to"] == "口语常读 gonna"
+    assert "going to" not in notes("I am going to the store.")
+    assert notes("I don't know.")["don't know"].endswith("口语常读 dunno")
+    assert "口语常读 kinda" in notes("It's kind of cold.")["kind of"]

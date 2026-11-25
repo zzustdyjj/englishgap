@@ -1529,29 +1529,27 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .pr-overlay { position: fixed; inset: 0; z-index: 400; background: var(--scrim); display: flex; align-items: flex-end; justify-content: center; }
 .pr-sheet { width: 100%; max-width: 560px; max-height: 92vh; display: flex; flex-direction: column; background: var(--card); color: var(--text);
             border-radius: 18px 18px 0 0; border: 1px solid var(--border); border-bottom: 0; padding-bottom: var(--sab); }
-.pr-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 4px; }
-.pr-head b { font-size: 15px; letter-spacing: .06em; }
-.pr-x { border: 0; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; padding: 4px 8px; }
-.pr-body { overflow-y: auto; padding: 4px 16px 18px; }
+.pr-sheet { position: relative; }
+.pr-x { position: absolute; top: 8px; right: 8px; z-index: 1; border: 0; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; padding: 6px 10px; }
+.pr-body { overflow-y: auto; padding: 22px 18px 18px; }
 /* 读法标注：画在句子上。连读＝两个词并在一起、连起来的字母下划线；不发音＝划掉；不爆破＝变浅；上方小字＝实际的音 */
-.pr-text { font-size: 13px; color: var(--muted); margin: 6px 0 2px; }
-.fm-sent { font-family: Georgia, "Times New Roman", serif; font-size: 23px; line-height: 2.3; margin: 0 0 6px; overflow-wrap: anywhere; }
+.fm-sent { font-family: Georgia, "Times New Roman", serif; font-size: 23px; line-height: 2.3; margin: 0 28px 2px 0; overflow-wrap: anywhere; }
 .fm-w { white-space: nowrap; }
 .fm-w.fm-weak { font-size: .74em; color: var(--muted); }
 .fm-u { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 60%, transparent); text-decoration-thickness: 2px; text-underline-offset: .22em; }
 .fm-x { text-decoration: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 2px; color: var(--danger); opacity: .8; }
 .fm-x.fm-u { text-decoration-line: line-through underline; }
 .fm-hold { opacity: .38; }
+.fm-red { text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--text) 45%, transparent); text-underline-offset: .3em; }
 .fm-sent ruby { ruby-position: over; }
 .fm-sent rt { font-family: system-ui, sans-serif; font-size: .45em; font-weight: 600; color: var(--primary); letter-spacing: .02em; }
 .fm-g { font-size: .5em; color: var(--primary); vertical-align: .6em; margin: 0 .03em; }
-.fm-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); margin: 0 0 8px; }
-.fm-legend b { font-family: Georgia, serif; font-weight: 400; font-size: 15px; color: var(--text); margin-right: 3px; }
-.pr-rules { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13.5px; }
-.pr-rules li { margin: 0; padding: 7px 0; border-top: 1px dashed var(--border); }
-.pr-rules li b { margin-right: 6px; }
-.pr-rules .where { font-family: Georgia, serif; }
-.pr-rules .why { display: block; color: var(--muted); font-size: 12.5px; margin-top: 1px; }
+/* 每一处：上面原文，下面一行小字说重点 */
+.fm-places { list-style: none; margin: 8px 0 0; padding: 0; }
+.fm-places li { display: grid; gap: 1px; padding: 9px 0; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.fm-ph { font-family: Georgia, "Times New Roman", serif; font-size: 16px; }
+.fm-note { font-size: 12.5px; color: var(--muted); }
+.fm-none { color: var(--muted); font-size: 13px; }
 .pr-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
 .pr-row button, .pr-word-play { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 14px; }
 .pr-rec { width: 100%; border: 0; border-radius: 999px; padding: 14px; font-size: 16px; font-weight: 600; background: var(--primary); color: var(--primary-text); }

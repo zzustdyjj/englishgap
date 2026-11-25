@@ -16,15 +16,15 @@
     root.className = "pr-overlay";
     root.innerHTML = `
       <div class="pr-sheet" role="dialog" aria-modal="true" aria-label="练这句">
-        <div class="pr-head"><b>练这句</b><button type="button" class="pr-x" aria-label="关闭">×</button></div>
+        <button type="button" class="pr-x" aria-label="关闭">×</button>
         <div class="pr-body">
-          <p class="pr-text">${esc(text)}</p>
-          <div class="pr-flow"></div>
+          <p class="fm-sent">${esc(text)}</p>
           <div class="pr-row">
             <button type="button" class="pr-demo">▶ 听示范</button>
             <button type="button" class="pr-slow">慢一点</button>
           </div>
           <p class="pr-status" role="status"></p>
+          <ul class="fm-places"></ul>
         </div>
       </div>`;
     document.body.append(root);
@@ -76,11 +76,11 @@
       if (!j) return;
       html += j.tight ? (j.glide ? `<span class="fm-g">${j.glide}</span>` : "") : " ";
     });
-    const rules = r.rules.map((x) => `<li><b>${esc(x.label)}</b><span class="where">${esc(x.where.join("、"))}</span><span class="why">${esc(x.explain)}</span></li>`).join("");
-    u.$(".pr-flow").innerHTML = `<p class="fm-sent">${html}</p>
-      <div class="fm-legend"><span><b class="fm-u">kat</b>连读</span><span><b><span class="fm-x">t</span></b>不发音</span>
-        <span><b><span class="fm-hold">d</span></b>不爆破</span><span><b><ruby>t<rt>d</rt></ruby></b>实际的音</span><span><b style="font-size:11px">the</b>弱读</span></div>
-      <ul class="pr-rules">${rules || "<li>这句没有明显的连读、弱读。</li>"}</ul>`;
+    u.$(".fm-sent").innerHTML = html;
+    // 每一处：上面是原文那几个词，下面一行小字说重点
+    u.$(".fm-places").innerHTML = (r.places || []).map((p) =>
+      `<li><span class="fm-ph">${esc(p.text)}</span><span class="fm-note">${esc(p.note)}</span></li>`).join("")
+      || `<li class="fm-none">这句没有明显的连读</li>`;
   }
 
   // ---------- 示范：正常和慢速各合成一次，之后直接放 ----------
