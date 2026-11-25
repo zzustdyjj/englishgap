@@ -1372,7 +1372,7 @@ def test_locate_edits_on_word_boundaries():
         ("style", "dog"), ("error", "a apple"), ("style", "I’m very busy recently")]
     only_a = correct.locate("I have a apple", [{"type": "error", "original": "a", "replacement": "an"}])
     assert only_a[0]["start"] == 7  # 不会匹配到 have 里的 a
-    assert not correct.needs_check("lowball 是什么意思") and correct.needs_check("I go school")
+    assert correct.needs_check("lowball 是什么意思") and correct.needs_check("I go school") and not correct.needs_check("？")
 
 
 def test_text_message_gets_correction_and_follow_up_context():
@@ -1383,9 +1383,9 @@ def test_text_message_gets_correction_and_follow_up_context():
     assert [x["type"] for x in fix["correction"]["edits"]] == ["error", "style"]
     user = client.get(f"/api/conversations/{cid}").json()["messages"][0]
     assert user["correction"] == fix["correction"]
-    # 纯中文不检查
+    # 中文提问：不标错（mock 模型给空改动），但也查一遍，好给出英文版
     ask(cid, "那 lowball 是什么意思")
-    assert client.get(f"/api/conversations/{cid}").json()["messages"][2]["correction"] is None
+    assert client.get(f"/api/conversations/{cid}").json()["messages"][2]["correction"]["edits"] == []
     # 模型的上下文和提炼都知道标过哪些改正（用户追问时才知道在问哪处）
     with SessionLocal() as db:
         c = db.get(Conversation, cid)

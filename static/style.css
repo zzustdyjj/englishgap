@@ -586,6 +586,8 @@ body[data-iris="thinking"] .call.live .mic-ring { opacity: .8; animation: ring-s
 .msg .gap-chip { color: var(--text); }
 /* 回答最后的拓展：默认折叠，底下只有一行很小的灰字「⌄ 拓展」；展开后内容在答案下面（左边一条细线），字变成「⌃ 收起」。
    设置里可以改成默认展开 */
+/* 用户消息下面常驻的英文版 */
+.user-en { display: block; margin-top: 4px; font-size: .9em; line-height: 1.45; opacity: .62; font-style: italic; }
 details.extra { margin-top: 6px; }
 details.extra summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; user-select: none;
   padding: 4px 8px 2px 0; font-size: 12.5px; letter-spacing: .04em; color: var(--muted); opacity: .8; -webkit-tap-highlight-color: transparent; }

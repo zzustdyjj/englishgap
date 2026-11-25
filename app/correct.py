@@ -20,11 +20,9 @@ _CJK = re.compile(r"[㐀-鿿]")
 
 
 def needs_check(text: str | None, spoken: bool = False) -> bool:
-    """打字：至少有两个英文词才检查（纯中文、只问一个单词的不检查）。
-    语音：说了中文也要查，要把整句变成英文。"""
-    if spoken and _CJK.search(text or ""):
-        return True
-    return len(_WORD.findall(text or "")) >= 2
+    """每条有字的消息都查：英文部分挑错，整条给出一句英文（english），
+    消息下面常驻显示这句英文，能播放、能「练这句」。纯中文的问题也一样翻成英文。"""
+    return bool(re.search(r"[A-Za-z㐀-鿿]", text or ""))
 
 
 def check(text: str | None, context: str | None = None, spoken: bool = False) -> dict | None:

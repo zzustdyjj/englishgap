@@ -516,8 +516,7 @@ async function playClip(mk) {
 // 错误：红线划掉、补上正确的；不地道：蓝色波浪线，后面给出地道说法；语音里说的中文：划掉，换成英文
 function renderCorrected(text, correction) {
   const edits = correction?.edits || [];
-  // 改好后的完整英文：不显示，「练这句」用它
-  const en = correction?.english ? [h("span", { class: "practice-en", hidden: "", "data-en": correction.english })] : [];
+  const en = englishOf(text, correction);
   if (!edits.length) return [text, ...en];
   const out = [];
   let pos = 0;
@@ -529,6 +528,62 @@ function renderCorrected(text, correction) {
   out.push(text.slice(pos));
   return [...out.filter((x) => x !== ""), ...en];
 }
+
+// 这条消息的英文版：常驻显示在消息下面（和消息本身已经一样就不重复显示），「练这句」和播放都用它
+function englishOf(text, correction) {
+  const english = correction?.english;
+  if (!english) return [];
+  let fixed = "", pos = 0;
+  for (const e of correction.edits || []) {
+    if (e.start < pos) continue;
+    fixed += text.slice(pos, e.start) + (e.type === "style" ? e.original : e.replacement);
+    pos = e.end;
+  }
+  fixed += text.slice(pos);
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const same = !/[㐀-鿿]/.test(fixed) && norm(fixed) === norm(english);
+  return [h("span", { class: "practice-en", hidden: "", "data-en": english }),
+    ...(same ? [] : [h("span", { class: "user-en", lang: "en" }, english)])];
+}
+// 以前的消息还没有英文版：滑到眼前时补一次
+const englishFill = { tried: new Set(), queue: [], busy: 0, io: null, timer: 0 };
+function fillEnglishLater() {
+  clearTimeout(englishFill.timer);
+  englishFill.timer = setTimeout(() => {
+    englishFill.io ||= new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      englishFill.io.unobserve(e.target);
+      englishFill.queue.push(e.target);
+      pumpEnglishFill();
+    }));
+    for (const line of document.querySelectorAll('[data-role="user"][data-message-id], .vs-line.you[data-message-id]')) {
+      const id = +line.dataset.messageId;
+      if (!id || englishFill.tried.has(id) || line.querySelector(".practice-en") || !/[A-Za-z㐀-鿿]/.test(line.dataset.raw || "")) continue;
+      englishFill.tried.add(id);
+      englishFill.io.observe(line);
+    }
+  }, 400);
+}
+async function pumpEnglishFill() {
+  while (englishFill.busy < 2 && englishFill.queue.length) {
+    const line = englishFill.queue.shift();
+    englishFill.busy++;
+    try {
+      const id = line.dataset.messageId, raw = line.dataset.raw || "";
+      const res = await fetch(`/api/messages/${id}/english`, jsonBody("POST", {}));
+      const correction = res.ok ? (await res.json()).correction : null;
+      if (correction?.english) {
+        for (const el of document.querySelectorAll(`[data-message-id="${id}"]`)) {
+          if (el.dataset.raw !== raw || el.querySelector(".practice-en")) continue;
+          const span = el.querySelector(".user-text") || [...el.children].reverse().find((c) => c.tagName === "SPAN");
+          span?.append(...englishOf(raw, correction));
+        }
+      }
+    } catch {}
+    englishFill.busy--;
+  }
+}
+new MutationObserver(fillEnglishLater).observe(document.documentElement, { childList: true, subtree: true });
 
 function renderFix(e) {
   if (e.type === "style") {
@@ -1069,6 +1124,14 @@ function replayMessage(m, rate = 1) {
   stopPlayback();
   const turn = ++speech.turn;
   enqueueSpeech(m.audio_url ? {url:m.audio_url,rate} : {text:stripMarkdown(splitExtra(m.text)[0]),rate}, turn);
+  return playbackIdle().then(() => resumeAfterReplay(turn));
+}
+// 读用户消息的英文版（没有原声，现合成）
+function speakEnglish(text, rate = 1) {
+  unlockAudio();
+  stopPlayback();
+  const turn = ++speech.turn;
+  enqueueSpeech({ text, rate }, turn);
   return playbackIdle().then(() => resumeAfterReplay(turn));
 }
 function resumeAfterReplay(turn) {
@@ -2113,6 +2176,11 @@ function showMessageTools(bubble){
     slow.disabled=!raw;
     copy();
   }else{
+    const en=window.Practice?.fromUser(line)?.text;
+    if(en){
+      button('speak','播放',()=>speakEnglish(en,1));
+      button('slow','慢速',()=>speakEnglish(en,.75));
+    }
     copy();
     const btn=button('edit','编辑',()=>{closeMessageTools();rewriteMessage(id,line);});
     btn.disabled=!id||state.sending;

@@ -42,8 +42,30 @@ def test_typed_keeps_chinese_and_pure_chinese_voice_is_checked(monkeypatch):
     seen = _model(monkeypatch, REPLY)
     out = correct.check("我昨天 go to the park", None)
     assert [e["type"] for e in out["edits"]] == ["error"] and "zh 中文" not in seen[0][0]["content"]
-    assert not correct.needs_check("这个周末我打算去爬山")
+    assert correct.needs_check("这个周末我打算去爬山")  # 打字的纯中文也要有英文版（不标 zh，只给 english）
     assert correct.needs_check("这个周末我打算去爬山", spoken=True)
+    assert not correct.needs_check("😀 ？")
+
+
+def test_old_message_gets_english_once(monkeypatch):
+    from datetime import datetime, timedelta
+    from app.db import SessionLocal
+    from app.models import Conversation, Message
+    with SessionLocal() as db:
+        conv = Conversation(title="t")
+        db.add(conv); db.flush()
+        old = Message(conversation_id=conv.id, role="user", text="项目进度怎么样了 英语怎么说",
+                      created_at=datetime.now() - timedelta(days=1))
+        new = Message(conversation_id=conv.id, role="user", text="你好")
+        db.add_all([old, new]); db.commit()
+        old_id, new_id = old.id, new.id
+    EN = 'How do I say "How is the project going?" in English?'
+    seen = _model(monkeypatch, {"edits": [], "english": EN})
+    out = client.post(f"/api/messages/{old_id}/english").json()["correction"]
+    assert out == {"edits": [], "english": EN}
+    client.post(f"/api/messages/{old_id}/english")  # 已经有了：不再调模型
+    assert client.post(f"/api/messages/{new_id}/english").json()["correction"] is None  # 刚发的：纠错还在路上
+    assert len(seen) == 1
 
 
 def test_english_with_chinese_is_dropped(monkeypatch):

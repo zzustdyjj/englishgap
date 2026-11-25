@@ -1478,6 +1478,26 @@ def stream_opener(conv_id: int, body: OpenerIn | None = None, db: Session = Depe
                              headers={"Cache-Control": "no-cache"})
 
 
+@app.post("/api/messages/{message_id}/english")
+def message_english(message_id: int, db: Session = Depends(get_db)):
+    """以前的消息没有英文版：显示时补一次（只补 english，已有的纠错标记不动）。"""
+    msg = db.get(Message, message_id)
+    if msg is None or msg.deleted_at is not None or msg.role != "user":
+        raise HTTPException(404, "消息不存在")
+    fresh = msg.created_at and datetime.now() - msg.created_at < timedelta(minutes=2)  # 刚发的：纠错还在路上，不重复查
+    if fresh or (msg.correction or {}).get("english") or msg.kind == "incomplete" or not correct.needs_check(msg.text):
+        return {"correction": msg.correction}
+    conv_id, text, spoken = msg.conversation_id, msg.text, bool(msg.audio_path)
+    context = next((m.text for m in reversed(msg.conversation.messages) if m.role == "assistant" and m.id < message_id), None)
+    db.rollback()  # 调模型时不占着数据库
+    fix = correct.check(text, context, spoken)
+    msg = db.get(Message, message_id)
+    if fix and fix.get("english") and msg is not None and msg.text == text and msg.conversation_id == conv_id:
+        msg.correction = {**(msg.correction or {"edits": fix["edits"]}), "english": fix["english"]}
+        db.commit()
+    return {"correction": msg.correction if msg is not None else None}
+
+
 @app.post("/api/messages/{message_id}/misheard")
 def mark_misheard(message_id: int, body: MisheardIn, db: Session = Depends(get_db)):
     """在 AI 的语音回复上标记“没听懂”，下次点“记录”时作为听不出的强证据。"""
