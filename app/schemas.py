@@ -42,6 +42,7 @@ class DeleteConversationsIn(BaseModel):
 
 class TTSIn(BaseModel):
     text: str
+    always: bool = False  # 用户消息的英文版：没有原声，一定要合成（统一语音输出的账号也要）
 
 
 class GapPatch(BaseModel):

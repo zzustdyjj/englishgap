@@ -1126,12 +1126,15 @@ function replayMessage(m, rate = 1) {
   enqueueSpeech(m.audio_url ? {url:m.audio_url,rate} : {text:stripMarkdown(splitExtra(m.text)[0]),rate}, turn);
   return playbackIdle().then(() => resumeAfterReplay(turn));
 }
-// 读用户消息的英文版（没有原声，现合成）
-function speakEnglish(text, rate = 1) {
+// 读用户消息的英文版：没有原声，服务器现合成（同一句合成过就直接放）；合成不了才用设备朗读
+async function speakEnglish(text, rate = 1) {
   unlockAudio();
   stopPlayback();
   const turn = ++speech.turn;
-  enqueueSpeech({ text, rate }, turn);
+  let url = null;
+  try { url = (await api("/api/tts", jsonBody("POST", { text, always: true }))).audio_url; } catch {}
+  if (turn !== speech.turn) return;
+  enqueueSpeech(url ? { url, rate } : { text, rate }, turn);
   return playbackIdle().then(() => resumeAfterReplay(turn));
 }
 function resumeAfterReplay(turn) {

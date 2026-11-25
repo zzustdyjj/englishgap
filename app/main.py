@@ -1608,8 +1608,8 @@ def dictate(audio: UploadFile = File(...)):
 @app.post("/api/tts")
 def text_to_speech(body: TTSIn):
     from . import omni_output
-    if omni_output.enabled():return {'audio_url':None}
     """把一段文字合成语音（整段合成完才返回）。服务端不能合成时返回空，前端用设备朗读。"""
+    if omni_output.enabled() and not body.always:return {'audio_url':None}
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text or not tts.enabled():
         return {"audio_url": None}
