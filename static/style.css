@@ -1540,7 +1540,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .fm-x { text-decoration: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 2px; color: var(--danger); opacity: .8; }
 .fm-x.fm-u { text-decoration-line: line-through underline; }
 .fm-hold { opacity: .38; }
-.fm-red { text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--text) 45%, transparent); text-underline-offset: .3em; }
+.fm-red { border-bottom: 1.5px dotted color-mix(in srgb, var(--text) 40%, transparent); padding-bottom: .32em; }
 .fm-sent ruby { ruby-position: over; }
 .fm-sent rt { font-family: system-ui, sans-serif; font-size: .45em; font-weight: 600; color: var(--primary); letter-spacing: .02em; }
 .fm-g { font-size: .5em; color: var(--primary); vertical-align: .6em; margin: 0 .03em; }
