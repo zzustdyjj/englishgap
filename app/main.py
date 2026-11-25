@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import queue
 import re
 import threading
@@ -73,9 +74,7 @@ app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
-from .api.soe_lab import available as soe_lab_available, router as soe_lab_router  # 发音评测试验台，只给 first001
-app.include_router(soe_lab_router)
-from .api.practice import available as practice_available, router as practice_router  # 练这句：示范、跟读、评测
+from .api.practice import available as practice_available, router as practice_router  # 练这句：标准示范（Google Chirp 3 HD）
 app.include_router(practice_router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
@@ -191,7 +190,6 @@ def status(request: Request, db: Session = Depends(get_db)):
         "accounts": config.ACCOUNTS_ENABLED,
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
-        "soe_lab": soe_lab_available(),
         "practice": practice_available(),
     }
 
@@ -1609,6 +1607,13 @@ def dictate(audio: UploadFile = File(...)):
 def text_to_speech(body: TTSIn):
     from . import omni_output
     """把一段文字合成语音（整段合成完才返回）。服务端不能合成时返回空，前端用设备朗读。"""
+    if body.always:  # 用户消息的英文版：优先 Google（标准美音，慢速是重新合成的），失败再用平常的 TTS
+        from . import google_tts
+        if google_tts.enabled():
+            try:
+                return {"audio_url": _image_url(google_tts.synthesize(body.text, body.rate)), "rate_applied": True}
+            except google_tts.GoogleTTSError as e:
+                logging.getLogger(__name__).warning("google tts failed: %s", e)
     if omni_output.enabled() and not body.always:return {'audio_url':None}
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text or not tts.enabled():

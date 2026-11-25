@@ -12,7 +12,7 @@ os.environ["TTS_PROVIDER"] = "browser"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import correct  # noqa: E402
-from app.api import soe_lab  # noqa: E402
+from app import google_tts  # noqa: E402
 from app.main import app  # noqa: E402
 
 client = TestClient(app)
@@ -73,19 +73,35 @@ def test_english_with_chinese_is_dropped(monkeypatch):
     assert "english" not in correct.check("I go there", None, spoken=True)
 
 
-def test_practice_needs_keys(monkeypatch):
-    monkeypatch.setattr(soe_lab, "_creds", lambda: None)
+def test_practice_is_listening_only(monkeypatch):
+    """不打分了：没有评测接口；有语音合成就能用练这句，连读标注照常。"""
+    monkeypatch.setattr(google_tts, "enabled", lambda: False)
+    monkeypatch.setattr("app.api.practice.tts.enabled", lambda: False)
     assert client.get("/api/status").json()["practice"] is False
-    assert client.post("/api/practice/session", json={"text": "Hello there."}).status_code == 404
-
-
-def test_practice_session_picks_mode(monkeypatch):
-    monkeypatch.setattr(soe_lab, "_creds", lambda: {"SOE_APPID": "1", "SOE_SECRET_ID": "id", "SOE_SECRET_KEY": "key"})
+    monkeypatch.setattr(google_tts, "enabled", lambda: True)
     assert client.get("/api/status").json()["practice"] is True
-    short = client.post("/api/practice/session", json={"text": "Did you see it?"}).json()
-    assert short["mode"] == "sentence" and short["url"].startswith("wss://soe.cloud.tencent.com/soe/api/1?")
-    long = client.post("/api/practice/session", json={"text": " ".join(["word"] * 40)}).json()
-    assert long["mode"] == "paragraph"
-    assert client.post("/api/practice/session", json={"text": "你好"}).status_code == 400
+    assert client.post("/api/practice/session", json={"text": "Hello there."}).status_code in (404, 405)
     flow = client.get("/api/practice/flow", params={"text": "A lot of people"}).json()
     assert [w["text"] for w in flow["words"]] == ["A", "lot", "of", "people"]
+
+
+def test_demo_and_user_english_use_google_with_real_slow_speed(monkeypatch):
+    calls = []
+    monkeypatch.setattr(google_tts, "enabled", lambda: True)
+    monkeypatch.setattr(google_tts, "synthesize", lambda text, rate=1.0: calls.append((text, rate)) or google_tts.cache_name(text, rate))
+    demo = client.post("/api/practice/tts", json={"text": "Did you get a chance to look at it?", "rate": 0.75}).json()
+    assert demo["rate_applied"] is True and demo["audio_url"].endswith(".mp3")
+    mine = client.post("/api/tts", json={"text": "How do I say it?", "always": True, "rate": 0.75}).json()
+    assert mine["rate_applied"] is True
+    assert calls == [("Did you get a chance to look at it?", 0.75), ("How do I say it?", 0.75)]
+    # 同一句、同一语速：文件名一样（只合成一次）；换语速是另一份
+    assert google_tts.cache_name("Hi.", 1.0) == google_tts.cache_name("Hi.", 1.0) != google_tts.cache_name("Hi.", 0.75)
+
+
+def test_google_failure_falls_back(monkeypatch):
+    monkeypatch.setattr(google_tts, "enabled", lambda: True)
+    def boom(text, rate=1.0):
+        raise google_tts.GoogleTTSError("down")
+    monkeypatch.setattr(google_tts, "synthesize", boom)
+    out = client.post("/api/tts", json={"text": "Hello.", "always": True}).json()
+    assert out.get("rate_applied") is not True  # 退回平常的 TTS（演示模式下没有服务端合成，返回空）

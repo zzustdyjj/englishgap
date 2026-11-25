@@ -43,6 +43,7 @@ class DeleteConversationsIn(BaseModel):
 class TTSIn(BaseModel):
     text: str
     always: bool = False  # 用户消息的英文版：没有原声，一定要合成（统一语音输出的账号也要）
+    rate: float = 1.0  # 用户英文版的慢速：Google 按这个语速重新合成
 
 
 class GapPatch(BaseModel):

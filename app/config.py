@@ -39,6 +39,10 @@ TTS_MODEL = os.getenv("TTS_MODEL") or "qwen3-tts-flash"
 TTS_VOICE = os.getenv("TTS_VOICE") or "Cherry"
 TTS_API_URL = os.getenv("TTS_API_URL") or ""  # 为空时按模型自动选择接口
 TTS_API_KEY = os.getenv("TTS_API_KEY") or LLM_API_KEY
+# 用户消息的英文版、练这句示范：Google Chirp 3 HD。密钥是私密文件的路径；国内服务器要走代理
+GOOGLE_TTS_KEY_FILE = os.getenv("GOOGLE_TTS_KEY_FILE") or ""
+GOOGLE_TTS_PROXY = os.getenv("GOOGLE_TTS_PROXY") or ""
+GOOGLE_TTS_VOICE = os.getenv("GOOGLE_TTS_VOICE") or "en-US-Chirp3-HD-Achernar"
 
 # 从音频资料里截原声片段：用带词级时间戳的实时识别模型（通义 fun-asr-realtime）定位原句。
 # 设成 off 则不截原声，听力卡改用合成音
