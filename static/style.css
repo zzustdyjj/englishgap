@@ -1543,6 +1543,17 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .fm-ul.fm-h { text-decoration-color: var(--k-h); }
 .fm-ul.fm-red { text-decoration-color: var(--k-red); }
 .fm-ul.fm-weak { text-decoration-color: color-mix(in srgb, var(--muted) 80%, transparent); text-decoration-style: dotted; text-decoration-thickness: 2px; }
+/* 播放：一个圆形播放键（播放时变暂停），旁边一个小的「慢速」开关，整句和短语都按它的速度读 */
+.pr-ctl { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
+.pr-play { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; padding: 0 0 0 2px;
+  background: var(--text); color: var(--card); cursor: pointer; transition: transform .15s ease; }
+.pr-play.playing { padding: 0; }
+.pr-play:active { transform: scale(.94); }
+.pr-play.busy { opacity: .55; }
+.pr-speed { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.pr-speed[aria-pressed="true"] { color: var(--text); border-color: color-mix(in srgb, var(--text) 50%, transparent); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.pr-speed[aria-pressed="true"]::before { content: "✓ "; }
+button.fm-ph.playing i { opacity: 1; animation: fm-busy 1s ease-in-out infinite; }
 .fm-places { list-style: none; margin: 8px 0 0; padding: 0; }
 .fm-places li { display: grid; justify-items: start; gap: 2px; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 10px; }
 .fm-places li:first-child { border-top: 0; }

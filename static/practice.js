@@ -5,6 +5,11 @@
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Saturn-Request": "1" }, body: JSON.stringify(body) })
     .then(async (r) => r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({}))).detail || `出错了（${r.status}）`)));
   const SLOW = 0.75;
+  const ICON = {
+    play: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>',
+  };
+  const slowSaved = () => { try { return localStorage.getItem("practiceSlow") === "1"; } catch { return false; } };
 
   let ui = null; // 现在打开的面板
 
@@ -19,9 +24,9 @@
         <button type="button" class="pr-x" aria-label="关闭">×</button>
         <div class="pr-body">
           <p class="fm-sent">${esc(text)}</p>
-          <div class="pr-row">
-            <button type="button" class="pr-demo">▶ 听示范</button>
-            <button type="button" class="pr-slow">慢一点</button>
+          <div class="pr-ctl">
+            <button type="button" class="pr-play" aria-label="播放整句">${ICON.play}</button>
+            <button type="button" class="pr-speed" aria-pressed="false">慢速</button>
           </div>
           <p class="pr-status" role="status"></p>
           <ul class="fm-places"></ul>
@@ -29,12 +34,20 @@
       </div>`;
     document.body.append(root);
     const $ = (s) => root.querySelector(s);
-    ui = { root, $, text, audio, demo: {}, say: {}, player: new Audio(), flow: null };
+    ui = { root, $, text, audio, urls: {}, player: new Audio(), flow: null, playing: null, slow: slowSaved() };
+    const u = ui;
     root.addEventListener("click", onFlowClick);
     root.addEventListener("click", (e) => { if (e.target === root) close(); });
     $(".pr-x").onclick = close;
-    $(".pr-demo").onclick = () => demo(1);
-    $(".pr-slow").onclick = () => demo(SLOW);
+    $(".pr-play").onclick = () => play(u, "sentence", text, $(".pr-play"), audio);
+    $(".pr-speed").setAttribute("aria-pressed", String(u.slow));
+    $(".pr-speed").onclick = () => {
+      u.slow = !u.slow;
+      $(".pr-speed").setAttribute("aria-pressed", String(u.slow));
+      try { localStorage.setItem("practiceSlow", u.slow ? "1" : "0"); } catch {}
+    };
+    u.player.addEventListener("ended", () => stopped(u));
+    u.player.addEventListener("pause", () => stopped(u));
     document.addEventListener("keydown", onKey);
     loadFlow(ui);
   }
@@ -93,44 +106,39 @@
     li.scrollIntoView({ block: "nearest", behavior: "smooth" });
     li.classList.remove("fm-flash"); void li.offsetWidth; li.classList.add("fm-flash");
   }
-  async function speak(u, text, btn) {
-    let url = u.say[text];
-    if (!url) {
-      btn.classList.add("busy");
-      try { url = u.say[text] = (await post("/api/practice/tts", { text, rate: 1 })).audio_url; }
-      catch (e) { status(e.message); }
-      btn.classList.remove("busy");
-      if (!url || ui !== u) return;
-    }
-    u.player.pause();
-    u.player.src = url;
-    u.player.playbackRate = 1;
-    u.player.play().catch(() => status("播放不了，请再点一次"));
-  }
-
-  // ---------- 示范：正常和慢速各合成一次，之后直接放 ----------
-  async function demo(rate) {
-    const u = ui;
-    if (!u) return;
-    let item = u.demo[rate];
+  // ---------- 播放：整句和每个短语都走这里。慢速开着时，Google 按慢语速重新读（连读不会被拉散），每种只合成一次 ----------
+  function speak(u, text, btn) { return play(u, "say:" + text, text, btn, null); }
+  async function play(u, key, text, btn, own) {
+    if (u.playing?.key === key && !u.player.paused) { u.player.pause(); return; } // 再点一下：停
+    const rate = u.slow ? SLOW : 1;
+    let item = u.urls[key + "|" + rate];
     if (!item) {
-      if (u.audio) item = { url: u.audio, playRate: rate }; // Iris 自己的原声：慢速只能放慢播放
+      if (own) item = { url: own, playRate: rate }; // Iris 自己的原声：慢速只能放慢播放
       else {
-        status(rate === 1 ? "生成示范…" : "生成慢速示范…");
+        btn.classList.add("busy");
         try {
-          const r = await post("/api/practice/tts", { text: u.text, rate });
+          const r = await post("/api/practice/tts", { text, rate });
           item = { url: r.audio_url, playRate: r.rate_applied ? 1 : rate };
-        } catch (e) { return ui === u && status(e.message); }
-        if (ui !== u) return;
-        status("");
+        } catch (e) { status(e.message); }
+        btn.classList.remove("busy");
+        if (!item?.url || ui !== u) return;
       }
-      if (!item.url) return status("没生成出声音");
-      u.demo[rate] = item;
+      u.urls[key + "|" + rate] = item;
     }
     u.player.pause();
     u.player.src = item.url;
     u.player.playbackRate = item.playRate;
-    u.player.play().catch(() => status("播放不了，请再点一次"));
+    u.playing = { key, btn };
+    btn.classList.add("playing");
+    if (btn.classList.contains("pr-play")) btn.innerHTML = ICON.pause;
+    u.player.play().catch(() => { stopped(u); status("播放不了，请再点一次"); });
+  }
+  function stopped(u) {
+    const p = u.playing;
+    if (!p) return;
+    p.btn.classList.remove("playing");
+    if (p.btn.classList.contains("pr-play")) p.btn.innerHTML = ICON.play;
+    u.playing = null;
   }
 
   // ---------- 一条消息里练哪句 ----------
