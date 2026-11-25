@@ -29,7 +29,8 @@
       </div>`;
     document.body.append(root);
     const $ = (s) => root.querySelector(s);
-    ui = { root, $, text, audio, demo: {}, player: new Audio(), flow: null };
+    ui = { root, $, text, audio, demo: {}, say: {}, player: new Audio(), flow: null };
+    root.addEventListener("click", onFlowClick);
     root.addEventListener("click", (e) => { if (e.target === root) close(); });
     $(".pr-x").onclick = close;
     $(".pr-demo").onclick = () => demo(1);
@@ -50,37 +51,61 @@
 
   const status = (t) => { if (ui) ui.$(".pr-status").textContent = t || ""; };
 
-  // ---------- 读法标注：直接画在句子上 ----------
-  // 后端（flow_marks.py，纯代码）给每个词分好段：segs [{t, cls, ruby, rid}]；词缝 joins [{tight, glide}]
-  function word(w) {
-    const parts = [];
-    let k = 0;
-    while (k < w.segs.length) {
-      const s = w.segs[k];
-      const span = (g) => `<span class="${g.cls.map((c) => "fm-" + c).join(" ")}">${esc(g.t)}</span>`;
-      if (s.rid == null) { parts.push(span(s)); k++; continue; }
-      let inner = "";
-      while (k < w.segs.length && w.segs[k].rid === s.rid) inner += span(w.segs[k++]);
-      parts.push(`<ruby>${inner}<rt>${esc(s.ruby)}</rt></ruby>`);
-    }
-    return `<span class="fm-w${w.weak ? " fm-weak" : ""}" title="${esc(w.ipa ? "/" + w.ipa + "/" : "")}">${parts.join("")}</span>`;
+  // ---------- 读法标注：原句上用到技巧的地方画彩色下划线，下面逐条解释 ----------
+  // 后端（flow_marks.py，纯代码）：每个词的字母分段 segs [{t, pid, group}]，词缝 joins [{pid, group, tight}]，
+  // 每一处 places [{pid, group, text, note, say}]。group 决定颜色：link 连读、t（t/d 的变化）、y 合音、h h 脱落、red 口语缩读、weak 弱读
+  function underline(pid, group, inner) {
+    return pid ? `<span class="fm-ul fm-${group}" data-pid="${esc(pid)}">${inner}</span>` : inner;
   }
   async function loadFlow(u) {
     const r = await fetch("/api/practice/flow?text=" + encodeURIComponent(u.text)).then((x) => x.ok ? x.json() : null).catch(() => null);
     if (!r || ui !== u || !r.words.length) return;
     u.flow = r;
-    let html = "";
+    // 原句照原样（标点也保留），只在用到技巧的字母下面画线；连着读的两个词，中间的空格也画上
+    let html = "", pos = 0;
     r.words.forEach((w, i) => {
-      html += word(w);
-      const j = r.joins[i];
-      if (!j) return;
-      html += j.tight ? (j.glide ? `<span class="fm-g">${j.glide}</span>` : "") : " ";
+      const at = u.text.indexOf(w.text, pos);
+      if (at < 0) return;
+      const gap = u.text.slice(pos, at), j = r.joins[i - 1];
+      html += j && j.tight && j.pid && /^\s+$/.test(gap) ? underline(j.pid, j.group, esc(gap)) : esc(gap);
+      html += w.segs.map((g) => underline(g.pid, g.group, esc(g.t))).join("");
+      pos = at + w.text.length;
     });
+    html += esc(u.text.slice(pos));
     u.$(".fm-sent").innerHTML = html;
-    // 每一处：上面是原文那几个词，下面一行小字说重点
-    u.$(".fm-places").innerHTML = (r.places || []).map((p) =>
-      `<li><span class="fm-ph">${esc(p.text)}</span><span class="fm-note">${esc(p.note)}</span></li>`).join("")
+    // 每一处：原文那几个词（点一下读给你听）＋一句说明
+    u.$(".fm-places").innerHTML = (r.places || []).map((p) => `<li data-pid="${esc(p.pid)}">
+        ${p.say ? `<button type="button" class="fm-ph fm-${p.group}" data-say="${esc(p.say)}">${esc(p.text)}<i aria-hidden="true">▶</i></button>`
+                : `<span class="fm-ph fm-${p.group}">${esc(p.text)}</span>`}
+        <span class="fm-note">${esc(p.note)}</span></li>`).join("")
       || `<li class="fm-none">这句没有明显的连读</li>`;
+  }
+  // 点下面的原词：读这几个词；点句子上的下划线：跳到它的说明
+  function onFlowClick(e) {
+    const u = ui;
+    if (!u) return;
+    const say = e.target.closest(".fm-ph[data-say]");
+    if (say) return speak(u, say.dataset.say, say);
+    const mark = e.target.closest(".fm-sent [data-pid]");
+    if (!mark) return;
+    const li = u.root.querySelector(`.fm-places li[data-pid="${CSS.escape(mark.dataset.pid)}"]`);
+    if (!li) return;
+    li.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    li.classList.remove("fm-flash"); void li.offsetWidth; li.classList.add("fm-flash");
+  }
+  async function speak(u, text, btn) {
+    let url = u.say[text];
+    if (!url) {
+      btn.classList.add("busy");
+      try { url = u.say[text] = (await post("/api/practice/tts", { text, rate: 1 })).audio_url; }
+      catch (e) { status(e.message); }
+      btn.classList.remove("busy");
+      if (!url || ui !== u) return;
+    }
+    u.player.pause();
+    u.player.src = url;
+    u.player.playbackRate = 1;
+    u.player.play().catch(() => status("播放不了，请再点一次"));
   }
 
   // ---------- 示范：正常和慢速各合成一次，之后直接放 ----------

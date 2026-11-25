@@ -98,3 +98,21 @@ def test_colloquial_reductions_only_where_they_happen():
     assert "going to" not in notes("I am going to the store.")
     assert notes("I don't know.")["don't know"].endswith("口语常读 dunno")
     assert "口语常读 kinda" in notes("It's kind of cold.")["kind of"]
+
+
+def test_places_have_a_color_and_can_be_spoken():
+    r = annotate("I should have told him about it.")
+    by = {p["text"]: p for p in r["places"]}
+    assert by["told him"]["group"] == "h" and by["told him"]["say"] == "told him"
+    assert by["about it"]["group"] == "t"
+    assert by["should have"]["group"] == "red"  # shoulda：口语缩读优先
+    # 句子里这一处的字母都画同一个颜色，并指回这一处
+    told = next(w for w in r["words"] if w["text"] == "told")
+    assert {(g["pid"], g["group"]) for g in told["segs"] if g["pid"]} == {(by["told him"]["pid"], "h")}
+    assert r["joins"][3]["tight"] and r["joins"][3]["group"] == "h"  # told 和 him 中间的空格也画线
+
+
+def test_weak_words_are_grouped_by_why():
+    by = {p["pid"]: p for p in annotate("I need to see the doctor and him.")["places"] if p["kind"] == "weak"}
+    assert set(by) == {"weak:prep", "weak:art", "weak:conj"}
+    assert "介词" in by["weak:prep"]["note"] and by["weak:prep"]["say"] is None

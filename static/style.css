@@ -1533,23 +1533,31 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .pr-x { position: absolute; top: 8px; right: 8px; z-index: 1; border: 0; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; padding: 6px 10px; }
 .pr-body { overflow-y: auto; padding: 22px 18px 18px; }
 /* 读法标注：画在句子上。连读＝两个词并在一起、连起来的字母下划线；不发音＝划掉；不爆破＝变浅；上方小字＝实际的音 */
-.fm-sent { font-family: Georgia, "Times New Roman", serif; font-size: 23px; line-height: 2.3; margin: 0 28px 2px 0; overflow-wrap: anywhere; }
-.fm-w { white-space: nowrap; }
-.fm-w.fm-weak { font-size: .74em; color: var(--muted); }
-.fm-u { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 60%, transparent); text-decoration-thickness: 2px; text-underline-offset: .22em; }
-.fm-x { text-decoration: line-through; text-decoration-color: var(--danger); text-decoration-thickness: 2px; color: var(--danger); opacity: .8; }
-.fm-x.fm-u { text-decoration-line: line-through underline; }
-.fm-hold { opacity: .38; }
-.fm-red { border-bottom: 1.5px dotted color-mix(in srgb, var(--text) 40%, transparent); padding-bottom: .32em; }
-.fm-sent ruby { ruby-position: over; }
-.fm-sent rt { font-family: system-ui, sans-serif; font-size: .45em; font-weight: 600; color: var(--primary); letter-spacing: .02em; }
-.fm-g { font-size: .5em; color: var(--primary); vertical-align: .6em; margin: 0 .03em; }
-/* 每一处：上面原文，下面一行小字说重点 */
+/* 原句：用到技巧的地方画彩色下划线，一种技巧一个颜色；下面逐条解释，点原词能听 */
+.pr-sheet { --k-link: #23a3a6; --k-t: #e08a1e; --k-y: #9579ee; --k-h: #df5f93; --k-red: #3f8cef; }
+.fm-sent { font-family: Georgia, "Times New Roman", serif; font-size: 22px; line-height: 1.85; margin: 0 28px 4px 0; overflow-wrap: anywhere; }
+.fm-ul { text-decoration-line: underline; text-decoration-thickness: 2.5px; text-underline-offset: .3em; text-decoration-skip-ink: none; cursor: pointer; }
+.fm-ul.fm-link { text-decoration-color: var(--k-link); }
+.fm-ul.fm-t { text-decoration-color: var(--k-t); }
+.fm-ul.fm-y { text-decoration-color: var(--k-y); }
+.fm-ul.fm-h { text-decoration-color: var(--k-h); }
+.fm-ul.fm-red { text-decoration-color: var(--k-red); }
+.fm-ul.fm-weak { text-decoration-color: color-mix(in srgb, var(--muted) 80%, transparent); text-decoration-style: dotted; text-decoration-thickness: 2px; }
 .fm-places { list-style: none; margin: 8px 0 0; padding: 0; }
-.fm-places li { display: grid; gap: 1px; padding: 9px 0; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
-.fm-ph { font-family: Georgia, "Times New Roman", serif; font-size: 16px; }
-.fm-note { font-size: 12.5px; color: var(--muted); }
+.fm-places li { display: grid; justify-items: start; gap: 2px; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 10px; }
+.fm-places li:first-child { border-top: 0; }
+.fm-ph { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 600; padding: 0; border: 0; background: none; text-align: left; }
+button.fm-ph { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+button.fm-ph i { font-style: normal; font-size: 10px; opacity: .55; }
+button.fm-ph.busy i { animation: fm-busy .8s ease-in-out infinite; }
+@keyframes fm-busy { 50% { opacity: .1; } }
+.fm-ph.fm-link { color: var(--k-link); } .fm-ph.fm-t { color: var(--k-t); } .fm-ph.fm-y { color: var(--k-y); }
+.fm-ph.fm-h { color: var(--k-h); } .fm-ph.fm-red { color: var(--k-red); } .fm-ph.fm-weak { color: var(--muted); font-weight: 400; }
+.fm-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
 .fm-none { color: var(--muted); font-size: 13px; }
+.fm-flash { animation: fm-flash 1.2s ease-out; }
+@keyframes fm-flash { from { background: color-mix(in srgb, var(--text) 10%, transparent); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .fm-flash, button.fm-ph.busy i { animation: none; } }
 .pr-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
 .pr-row button, .pr-word-play { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 14px; }
 .pr-rec { width: 100%; border: 0; border-radius: 999px; padding: 14px; font-size: 16px; font-weight: 600; background: var(--primary); color: var(--primary-text); }
