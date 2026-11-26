@@ -76,6 +76,8 @@ app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
 from .api.practice import available as practice_available, router as practice_router  # 练这句：标准示范（Google Chirp 3 HD）
 app.include_router(practice_router)
+from .api import pronunciation
+app.include_router(pronunciation.router)
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
@@ -125,7 +127,8 @@ BUILD = frontend_build(config.BASE_DIR / "static")
 
 @app.get("/api/version")
 def version(request: Request):
-    return {"build": BUILD + '-voice-scope1-' + voice_rollout.release(getattr(request.state, 'account', None))}
+    build = BUILD + '-voice-scope1-' + voice_rollout.release(getattr(request.state, 'account', None))
+    return {"build": build + ("-daily-pron1" if pronunciation.enabled(request) else "")}
 
 
 def _https(request: Request) -> bool:
@@ -168,8 +171,12 @@ def logout(request: Request, all_devices: bool = False):
 
 
 @app.get("/")
-def index():
-    return FileResponse(config.BASE_DIR / "static" / "index.html")
+def index(request: Request):
+    page = config.BASE_DIR / "static" / "index.html"
+    if pronunciation.enabled(request):
+        html = page.read_text(encoding="utf-8").replace("</body>", '<script src="/api/pronunciation/reader.js"></script></body>')
+        return HTMLResponse(html, headers={"Cache-Control": "private, no-store", "Vary": "Cookie"})
+    return FileResponse(page)
 
 
 @app.get("/api/status")

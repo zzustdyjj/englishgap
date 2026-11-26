@@ -1,0 +1,219 @@
+[
+  {
+    "id": "last-percent",
+    "title": "最后一点电",
+    "skill": "辅元连读",
+    "lines": [
+      {
+        "en": "My phone was almost dead when I got to the lab.",
+        "zh": "到实验室时，我的手机快没电了。"
+      },
+      {
+        "en": "I had been waiting all morning for a call from my sister, so I kept checking the phone every few minutes.",
+        "zh": "我等姐姐的电话等了一早上，所以隔几分钟就要看一眼手机。"
+      },
+      {
+        "en": "I plugged it in and went to make some coffee.",
+        "zh": "我插上电源，去冲了杯咖啡。",
+        "target": "plugged it",
+        "note": "把 plugged 末尾的 d 接着 it 读，中间别停。"
+      },
+      {
+        "en": "When I came back, the screen was still dark.",
+        "zh": "我回来的时候，屏幕还是黑的。"
+      },
+      {
+        "en": "Then I turned on the switch, and the screen lit up just in time for me to see my sister's name and answer her call.",
+        "zh": "后来我打开开关，屏幕亮了。我刚好看见姐姐的名字，接到了她的电话。",
+        "target": "turned on",
+        "note": "把 turned 最后的 d 带进 on，两个词一口气读完。"
+      }
+    ]
+  },
+  {
+    "id": "rain-check",
+    "title": "借把伞",
+    "skill": "弱读",
+    "lines": [
+      {
+        "en": "I went to the corner shop just before it started raining.",
+        "zh": "快下雨的时候，我去了街角的小店。",
+        "target": "to the",
+        "note": "两个小词轻快地带过，把重音留给 corner shop。"
+      },
+      {
+        "en": "I usually carry a small umbrella in my bag, but that morning I had taken it out to make room for my books.",
+        "zh": "我平时包里会放一把小伞，可那天早上为了装书，把它拿出来了。"
+      },
+      {
+        "en": "The owner handed me a big yellow umbrella.",
+        "zh": "店主递给我一把黄色的大伞。",
+        "target": "a big",
+        "note": "a 轻轻一带，把 big 读得更清楚。"
+      },
+      {
+        "en": "I promised to bring it back the next morning.",
+        "zh": "我答应第二天早上还回来。"
+      },
+      {
+        "en": "By the time I got home, my shoes were soaked, but the books in my bag were still dry.",
+        "zh": "等我到家，鞋已经湿透了，好在包里的书还是干的。"
+      }
+    ]
+  },
+  {
+    "id": "water-bottle",
+    "title": "落在公交车上的水瓶",
+    "skill": "美式闪音",
+    "lines": [
+      {
+        "en": "Halfway home, I noticed my water bottle was missing.",
+        "zh": "回家走到一半，我才发现水瓶不见了。",
+        "target": "water",
+        "note": "留心美音里中间的 t。舌尖轻碰一下就接到后面，听起来有些像 d。"
+      },
+      {
+        "en": "It was a present from my brother, and I had carried it with me almost every day since I started my new job.",
+        "zh": "那是哥哥送我的礼物。自从开始这份新工作，我几乎天天都带着它。"
+      },
+      {
+        "en": "I called the bus station and described the little red sticker on the lid.",
+        "zh": "我给车站打了电话，描述了盖子上的小红贴纸。",
+        "target": "little",
+        "note": "先听重读的第一拍，再听结尾的 l；跟读时让两拍自然接上。"
+      },
+      {
+        "en": "An hour later, the driver called me back.",
+        "zh": "一小时后，司机给我回了电话。"
+      },
+      {
+        "en": "The bottle had rolled right under my seat, and he had found it while he was cleaning the bus.",
+        "zh": "水瓶滚到我的座位底下去了，司机打扫车厢时发现了它。"
+      }
+    ]
+  },
+  {
+    "id": "wrong-stop",
+    "title": "坐过站了",
+    "skill": "合音",
+    "lines": [
+      {
+        "en": "I looked up from my book as the train pulled away.",
+        "zh": "列车驶出站台时，我从书里抬起头。"
+      },
+      {
+        "en": "I had taken that train a dozen times before, but this time I was so caught up in the story that I hadn't heard the announcement.",
+        "zh": "这趟车我已经坐过十来次了，可这次我看书看得太入迷，连报站都没听见。"
+      },
+      {
+        "en": "Did you see the name of that station?",
+        "zh": "你看到刚才那站叫什么了吗？",
+        "target": "Did you",
+        "note": "听 Did 的 d 怎样滑到 you。这两个词可以连得很紧，这一遍先跟着原声读。"
+      },
+      {
+        "en": "Could you show me where we are on the map?",
+        "zh": "你能在地图上指一下我们在哪儿吗？",
+        "target": "Could you",
+        "note": "听 could 末尾和 you 开头挤在一起的声音，有点像 jump 开头的 j。"
+      },
+      {
+        "en": "The woman beside me smiled and pointed one stop back, then showed me where to catch the train in the other direction.",
+        "zh": "旁边的女士笑了笑，指向上一站，还告诉我去哪里坐反方向的车。"
+      }
+    ]
+  },
+  {
+    "id": "red-notebook",
+    "title": "红色笔记本",
+    "skill": "不完全爆破",
+    "lines": [
+      {
+        "en": "Two notebooks were lying on the kitchen table.",
+        "zh": "厨房桌上放着两本笔记本。"
+      },
+      {
+        "en": "I needed the notes from yesterday's meeting, and I was already late, so I didn't stop to look inside before I left.",
+        "zh": "我得带上昨天的会议笔记，又已经迟到了，出门前就没停下来翻开看。"
+      },
+      {
+        "en": "I put the red book in my bag and rushed outside.",
+        "zh": "我把红本子塞进包里就冲出门了。",
+        "target": "red book",
+        "note": "读到 d 时舌尖先抵住，双唇随即合上发 b，听听中间有没有单独的爆破声。"
+      },
+      {
+        "en": "At the front desk, I finally opened it.",
+        "zh": "到了前台，我终于打开了它。",
+        "target": "front desk",
+        "note": "front 的尾音紧贴 desk；读的时候从 t 的位置直接过渡到 d。"
+      },
+      {
+        "en": "It was my sister's shopping list, with a reminder at the bottom to buy me a notebook in a different color.",
+        "zh": "里面是妹妹的购物清单，底下还提醒她给我买一本别的颜色的笔记本。"
+      }
+    ]
+  },
+  {
+    "id": "weekend",
+    "title": "临时决定的周末",
+    "skill": "口语缩读",
+    "lines": [
+      {
+        "en": "We were going to spend the whole weekend indoors.",
+        "zh": "我们本来打算整个周末都待在屋里。",
+        "target": "going to",
+        "note": "这里表示打算。留心这两个词在整句里占多长，随意交谈时也常听到 gonna。"
+      },
+      {
+        "en": "The forecast had promised rain, so we had already bought enough food to stay at home and watch movies for two whole days.",
+        "zh": "天气预报说要下雨，我们都买好了吃的，打算整整两天待在家里看电影。"
+      },
+      {
+        "en": "Then my friend called with a better idea.",
+        "zh": "后来朋友打来电话，有了个更好的主意。"
+      },
+      {
+        "en": "I kinda want to see the ocean, she said.",
+        "zh": "她说，她有点想去看海。",
+        "target": "kinda",
+        "note": "kinda 是 kind of 的口语读法。前半拍重，尾巴轻轻带过。"
+      },
+      {
+        "en": "An hour later, we were on the road, with a bag of sandwiches and absolutely no idea where we would spend the night.",
+        "zh": "一个小时后，我们已经上路了，带着一袋三明治，还完全不知道晚上会住哪儿。"
+      }
+    ]
+  },
+  {
+    "id": "two-mugs",
+    "title": "你拿的是哪一杯",
+    "skill": "对比重音",
+    "lines": [
+      {
+        "en": "There were two mugs on the counter when I walked in.",
+        "zh": "我进来时，台面上有两个杯子。"
+      },
+      {
+        "en": "We had both stayed up late the night before, and neither of us was paying much attention to what the other person was doing.",
+        "zh": "前一晚我们都睡得很迟，谁也没怎么留意另一个人在做什么。"
+      },
+      {
+        "en": "I asked for the small one, but he handed me the large one.",
+        "zh": "我要小杯的，他却把大杯递给了我。",
+        "target": "small one",
+        "note": "把 small 读得突出一点，听的人才知道你在区分大小。"
+      },
+      {
+        "en": "The blue mug is yours, and the green one is mine.",
+        "zh": "蓝杯是你的，绿杯是我的。",
+        "target": "green",
+        "note": "试着把 green 读得比旁边的词更突出，和前面的 blue 呼应。"
+      },
+      {
+        "en": "We swapped cups before either of us took a sip, and decided that next time we would just write our names on them.",
+        "zh": "我们在喝第一口之前换回了杯子，还决定下次干脆在杯子上写名字。"
+      }
+    ]
+  }
+]
