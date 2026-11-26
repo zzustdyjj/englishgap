@@ -181,7 +181,9 @@ def logout(request: Request, all_devices: bool = False):
 def index(request: Request):
     page = config.BASE_DIR / "static" / "index.html"
     if pronunciation.enabled(request):
-        html = page.read_text(encoding="utf-8").replace("</body>", '<script src="/api/pronunciation/reader.js"></script></body>')
+        html = page.read_text(encoding="utf-8").replace(
+            "</head>", '<link id="prompt-panels" rel="stylesheet" href="/static/prompt-panels.css?v=1"></head>'
+        ).replace("</body>", '<script src="/api/pronunciation/reader.js"></script></body>')
         return HTMLResponse(html, headers={"Cache-Control": "private, no-store", "Vary": "Cookie"})
     return FileResponse(page)
 

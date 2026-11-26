@@ -1,0 +1,17 @@
+/* 提示文字与页面隔开。遮罩仍负责压暗提示框周围的内容。 */
+.dialog.card, .sheet-panel, #plus-menu, #listen-panel,
+.gm-info, .gm-panel, .gm-chip, .gm-menu, .gm-cal, .gm-scrub:not([hidden]) {
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#toast { background: #242127; color: #fff; }
+.notice { background: color-mix(in srgb, var(--iris-c2) 12%, var(--card)); }
+
+@keyframes gm-pop {
+  from { transform: scale(.92) translateY(-6px); }
+}
+@keyframes gm-up {
+  from { transform: translateY(14px); }
+}

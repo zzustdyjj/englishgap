@@ -12,6 +12,7 @@ if (window.parent !== window) {
   document.documentElement.classList.add("embedded");
   try {
     const cs = parent.getComputedStyle(parent.document.documentElement);
+    if (parent.document.getElementById("prompt-panels")) document.documentElement.classList.add("solid-panels");
     for (const k of ["sat", "sab"]) {
       const v = cs.getPropertyValue("--" + k).trim();
       if (v) document.documentElement.style.setProperty("--" + k, v);
@@ -46,6 +47,8 @@ if (window.parent !== window) {
         --font-ui: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; --font-word: "Instrument Serif", Georgia, serif; }
 :root[data-theme="light"] { --bg:#eee9e0; --fg:#48433e; --muted:#766e66; --line:rgba(65,52,43,.18);
   --card:rgba(248,244,237,.96); --coral:#b54e40; }
+:root.solid-panels { --card: #18131c; }
+:root.solid-panels[data-theme="light"] { --card: #f8f4ed; }
 [hidden] { display: none !important; }
 html.embedded body { background: transparent; } /* 在 App 里：背景透明，透出 Iris 的雾 */
 html, body { height: 100%; margin: 0; overscroll-behavior: none; }
@@ -136,6 +139,8 @@ body.cal-open #legend { opacity: 0; pointer-events: none; }
              -webkit-backdrop-filter: blur(16px); transform-origin: top right; transform: scale(.92) translateY(-6px); opacity: 0;
              visibility: hidden; transition: opacity .18s, transform .22s cubic-bezier(.2,.8,.2,1), visibility .22s; }
 #view-menu.open { opacity: 1; transform: none; visibility: visible; }
+.solid-panels :is(#card, #cal, #view-menu) { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.solid-panels #view-menu { transition-property: transform, visibility; }
 #view-menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 12px;
                     background: transparent; color: var(--fg); text-align: left; font: 15px/1.3 var(--font-ui); }
 #view-menu button:active { background: rgba(255, 255, 255, .07); }
