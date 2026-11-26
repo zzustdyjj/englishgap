@@ -15,7 +15,7 @@ def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypa
     c = TestClient(app)
     monkeypatch.setattr(pn.config, "ACCOUNTS_ENABLED", True)
     monkeypatch.setenv("ENGLISHGAP_CHANNEL", "first001")
-    paths = ["course", "reader.js", "reader.css", "audio/last-percent/full", "audio/last-percent/1"]
+    paths = ["course", "videos", "reader.js", "reader.css", "audio/last-percent/full", "audio/last-percent/1"]
     for path in paths:
         assert c.get("/api/pronunciation/" + path).status_code == 200
     assert c.get("/api/pronunciation/audio/last-percent/123").status_code == 404

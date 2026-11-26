@@ -128,7 +128,7 @@ BUILD = frontend_build(config.BASE_DIR / "static")
 @app.get("/api/version")
 def version(request: Request):
     build = BUILD + '-voice-scope1-' + voice_rollout.release(getattr(request.state, 'account', None))
-    return {"build": build + ("-daily-pron1" if pronunciation.enabled(request) else "")}
+    return {"build": build + ("-daily-pron2" if pronunciation.enabled(request) else "")}
 
 
 def _https(request: Request) -> bool:
@@ -197,7 +197,7 @@ def status(request: Request, db: Session = Depends(get_db)):
         "accounts": config.ACCOUNTS_ENABLED,
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
-        "practice": practice_available(),
+        "practice": practice_available() and not pronunciation.enabled(request),
     }
 
 

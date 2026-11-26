@@ -42,6 +42,12 @@ def course():
     return {"today": recent[0], "archive": recent[1:], "lessons": list(lessons().values())}
 
 
+@router.get("/videos")
+def videos():
+    return FileResponse(ROOT / "bigshot.json", media_type="application/json",
+                        headers={"Cache-Control": "private, no-cache"})
+
+
 @router.get("/reader.js")
 def reader_script():
     return FileResponse(ROOT / "reader.js", media_type="application/javascript")
