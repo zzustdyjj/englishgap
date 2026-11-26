@@ -60,7 +60,8 @@ def practice_for(bvid):
 def today_video():
     day = daily.day_key()
     level, video = video_daily.pick(day)
-    return {"day": day, "level": level, "video": video, "lines": practice_for(video["bvid"])}
+    return {"day": day, "level": level, "video": video, "lines": practice_for(video["bvid"]),
+            "levels": video_daily.level_choices(day)}
 
 
 @router.get("/prepared/{bvid}")

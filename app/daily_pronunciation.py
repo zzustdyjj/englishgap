@@ -29,6 +29,21 @@ def pick(day):
     return items[max(0, (date.fromisoformat(day) - START).days) % len(items)]
 
 
+def level_choices(day):
+    """Show the latest scheduled clip per level, or its first clip before its debut."""
+    items = rotation()
+    elapsed = max(0, (date.fromisoformat(day) - START).days)
+    choices = {}
+    for offset in range(min(elapsed + 1, len(items))):
+        level, video = items[(elapsed - offset) % len(items)]
+        choices.setdefault(level, video)
+        if len(choices) == 3:
+            break
+    for level, video in items[:3]:
+        choices.setdefault(level, video)
+    return choices
+
+
 def folder(bvid):
     if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
         raise ValueError("Invalid video ID")

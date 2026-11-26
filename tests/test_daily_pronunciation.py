@@ -61,6 +61,11 @@ def test_daily_video_and_repeated_original(monkeypatch, tmp_path):
     monkeypatch.setattr(dp.google_tts, "synthesize", lambda text: text + ".mp3")
     monkeypatch.setattr(dp.daily, "day_key", day.isoformat)
     assert [dp.pick((day + timedelta(days=i)).isoformat())[0] for i in range(3)] == ["Easy","Normal","Hard"]
+    for offset in (0, 1, 2, 4, 100, 555, 556, 557):
+        key = (day + timedelta(days=offset)).isoformat()
+        level, video = dp.pick(key)
+        choices = dp.level_choices(key)
+        assert set(choices) == {"Easy", "Normal", "Hard"} and choices[level] == video
     with tenant.scope("owner"):
         bvid = pn.today_video()["video"]["bvid"]
         assert not pn.today_video()["lines"] and not calls
