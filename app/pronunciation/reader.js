@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=6"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=7"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -108,29 +108,15 @@
   }
   function renderLines(lines, waiting = false, status) {
     drills.replaceChildren();
-    if (!lines.length && !waiting && status !== "no_boards") return;
+    if (!lines.length && !waiting && !["no_boards","needs_review"].includes(status)) return;
     drills.append(h("h4",{},"逐句跟读"));
     if (!lines.length) {
       drills.append(h("p",{class:"pn-notice"},status === "no_boards"
-        ? "这集没有识别到原片讲解板书，可以直接看视频跟读。" : "示范音频准备中，可以先看原片。"));
+        ? "这集没有识别到原片讲解板书，可以直接看视频跟读。"
+        : status === "needs_review" ? "跟读原句待核对，可以先跟着视频练习。" : "示范音频准备中，可以先看原片。"));
       return;
     }
-    const list = h("div",{class:"pn-lines", "aria-hidden":"true", inert:""});
-    const gate = button(h("span",{},"查看跟读原文"), async () => {
-      if (gate.disabled) return;
-      gate.disabled = true;
-      const open = await chooseDialog("打开后会看到这段视频的英文原文。", [
-        {label:"先听视频",value:false},{label:"打开原文",value:true}],{title:"查看跟读原文？"});
-      gate.disabled = false;
-      if (!gate.isConnected || page.classList.contains("hidden")) return;
-      if (!open) { gate.focus({preventScroll:true}); return; }
-      gate.remove();
-      list.removeAttribute("inert");
-      list.removeAttribute("aria-hidden");
-      list.querySelector("button")?.focus({preventScroll:true});
-    },{class:"pn-reveal"});
-    drills.append(h("div",{class:"pn-shield"},list,gate));
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       const btn = button("▶", async () => {
         const wasPlaying = activeButton === btn;
         stopDemo();
@@ -160,7 +146,22 @@
         }
         current.play().catch(fail);
       }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
-      list.append(h("div",{class:"pn-line"},h("span",{lang:"en"},line.text),btn));
+      const row = h("div",{class:"pn-line", inert:"", "aria-hidden":"true"},h("span",{lang:"en"},line.text),btn);
+      const label = "查看第 " + (index + 1) + " 句";
+      const gate = button(h("span",{},label), async () => {
+        if (gate.disabled) return;
+        gate.disabled = true;
+        const open = await chooseDialog("打开后会看到这句英文原文。", [
+          {label:"先听视频",value:false},{label:"打开这句",value:true}],{title:label + "？"});
+        gate.disabled = false;
+        if (!gate.isConnected || page.classList.contains("hidden")) return;
+        if (!open) { gate.focus({preventScroll:true}); return; }
+        gate.remove();
+        row.removeAttribute("inert");
+        row.removeAttribute("aria-hidden");
+        btn.focus({preventScroll:true});
+      },{class:"pn-reveal"});
+      drills.append(h("div",{class:"pn-shield"},row,gate));
     }
   }
   async function showPrepared(v) {
@@ -204,7 +205,7 @@
   function explain(event) {
     const trigger = event.currentTarget;
     const content = h("div",{},
-      h("p",{},"先看视频，听原片里的人怎么说。再点英文句子旁的 ▶ 听示范，跟着读一遍。"),
+      h("p",{},"先听原片，想核对哪句就打开哪句，再点 ▶ 听示范、跟读。"),
       h("p",{},"每天三个难度各选一集做跟读。左右滑动切档，之前做好的示范也可以重听。"),
       h("p",{},"想自己选一集，点右上角的四格图标，三个难度的完整合集都在里面。"));
     chooseDialog(content,[{label:"知道了", value:true}],{title:"发音怎么练"}).then(() => trigger.focus());
@@ -227,14 +228,14 @@
     const lines = today.practice[dailyLevel];
     renderLines(lines, true, today.status?.[dailyLevel]);
     const id = request;
-    if (!lines.length && today.status?.[dailyLevel] !== "no_boards") {
+    if (!lines.length && !["no_boards","needs_review"].includes(today.status?.[dailyLevel])) {
       const refresh = async () => {
         try {
           const fresh = await api(base + "/today");
           if (request !== id) return;
           if (fresh.day !== today.day) { today = fresh; dailyLevel = today.level; showToday(); return; }
           today = fresh;
-          if (today.practice[dailyLevel].length || today.status?.[dailyLevel] === "no_boards") {
+          if (today.practice[dailyLevel].length || ["no_boards","needs_review"].includes(today.status?.[dailyLevel])) {
             renderLines(today.practice[dailyLevel], false, today.status?.[dailyLevel]); return;
           }
         } catch {}

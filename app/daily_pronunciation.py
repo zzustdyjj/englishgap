@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from . import config, daily, google_tts, pronunciation_scenes, tenant
+from . import config, daily, google_tts, pronunciation_alignment, pronunciation_scenes, tenant
 
 START = date(2026, 11, 26)
 CATALOG = Path(__file__).with_name("pronunciation") / "bigshot.json"
@@ -44,8 +44,12 @@ def write_json(path, data):
     tmp.replace(path)
 
 
-def read_lesson(bvid, *, legacy=False):
-    path = folder(bvid) / ("lesson-v2.json" if legacy else "boards-v1.json")
+def read_lesson(bvid, source="confirmed"):
+    files = {"legacy": "lesson-v2.json", "board": "boards-v1.json", "aligned": "aligned-v1.json",
+             "confirmed": "confirmed-v1.json"}
+    if source not in files:
+        raise ValueError("Unknown lesson source")
+    path = folder(bvid) / files[source]
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
@@ -68,7 +72,7 @@ def prepare_video(day, bvid):
             return
         if read_lesson(bvid) is not None:
             return
-        attempt = dest / "attempt-boards-v1.json"
+        attempt = dest / "attempt-confirmed-v1.json"
         previous = json.loads(attempt.read_text()) if attempt.exists() else {}
         if previous.get("day") == day and (previous["count"] >= 4 or time.time()-previous["time"] < 1800):
             return
@@ -77,9 +81,15 @@ def prepare_video(day, bvid):
         if not draft.exists():
             write_json(draft, pronunciation_scenes.extract(bvid))
         boards = json.loads(draft.read_text(encoding="utf-8"))
-        lines = [board["text"] for board in boards]
+        asr = dest / "whisper-v1.json"
+        transcript = json.loads(asr.read_text(encoding="utf-8")) if asr.exists() else None
+        if transcript is None or "replays" not in transcript:
+            transcript = pronunciation_alignment.analyze_audio(bvid, boards, transcript)
+            write_json(asr, transcript)
+        confirmed, review = pronunciation_alignment.verify(boards, transcript)
+        lines = [board["text"] for board in confirmed]
         audio = [google_tts.synthesize(line) for line in lines]
-        write_json(dest / "boards-v1.json", {"lines":lines, "audio":audio, "boards":boards})
+        write_json(dest / "confirmed-v1.json", {"lines":lines, "audio":audio, "boards":confirmed, "review":review})
         log.info("Pronunciation lesson ready: %s %s (%d lines)", day, bvid, len(lines))
 
 

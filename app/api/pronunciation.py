@@ -54,9 +54,10 @@ def practice_for(bvid):
     lesson = video_daily.read_lesson(bvid)
     if not lesson:
         return {"lines": [], "status": "unprepared"}
-    lines = [{"text": text, "audio": f"/api/pronunciation/clips/{bvid}/{i}?source=board"}
+    lines = [{"text": text, "audio": f"/api/pronunciation/clips/{bvid}/{i}?source=confirmed"}
             for i, text in enumerate(lesson["lines"])]
-    return {"lines": lines, "status": "ready" if lines else "no_boards"}
+    status = "ready" if lines else ("needs_review" if lesson.get("review") else "no_boards")
+    return {"lines": lines, "status": status}
 
 
 @router.get("/today")
@@ -82,7 +83,7 @@ def prepared(bvid: str):
 @router.get("/clips/{bvid}/{index}")
 def demo_audio(bvid: str, index: int, source: str = "legacy"):
     try:
-        lesson = video_daily.read_lesson(bvid, legacy=source != "board")
+        lesson = video_daily.read_lesson(bvid, source)
     except ValueError:
         raise HTTPException(404)
     if not lesson or not 0 <= index < len(lesson["audio"]):
