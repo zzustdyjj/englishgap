@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=7"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=9"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -91,7 +91,6 @@
     row.setAttribute("aria-current","true");
     updateCaption();
     mountPlayer();
-    showPrepared(v);
     stage.scrollIntoView({block:"nearest"});
   }
   function stopDemo() {
@@ -164,16 +163,6 @@
       drills.append(h("div",{class:"pn-shield"},row,gate));
     }
   }
-  async function showPrepared(v) {
-    const id = ++request;
-    renderLines([]);
-    try {
-      const data = await api(base + "/prepared/" + v.bvid);
-      if (id === request) renderLines(data.lines, false, data.status);
-    } catch {
-      if (id === request) drills.append(button("跟读内容加载失败，重试", () => showPrepared(v)));
-    }
-  }
   function playerNodes() {
     stage = h("div",{class:"pn-stage"});
     return [stage, h("div",{class:"pn-byline"}, h("span",{},"BigShot英语"),
@@ -206,7 +195,7 @@
     const trigger = event.currentTarget;
     const content = h("div",{},
       h("p",{},"先听原片，想核对哪句就打开哪句，再点 ▶ 听示范、跟读。"),
-      h("p",{},"每天三个难度各选一集做跟读。左右滑动切档，之前做好的示范也可以重听。"),
+      h("p",{},"每天三个难度各选一集做跟读。左右滑动切档。"),
       h("p",{},"想自己选一集，点右上角的四格图标，三个难度的完整合集都在里面。"));
     chooseDialog(content,[{label:"知道了", value:true}],{title:"发音怎么练"}).then(() => trigger.focus());
   }
@@ -283,30 +272,30 @@
     const end = Math.min(to, group.episodes.length);
     for (; count < end; count++) {
       const v = group.episodes[count];
-      const row = button([picture(v,160), h("span",{class:"pn-lesson-title"}, v.title),
-        h("time",{},time(v.seconds))], () => selectVideo(v,row),
-        {class:"pn-row", "aria-current":v === video ? "true" : null});
+      const day = today.lesson_days?.[v.bvid];
+      const detail = day ? h("time",{dateTime:day},day + " 上课") : h("span",{},time(v.seconds));
+      const row = button([picture(v,160), h("span",{class:"pn-lesson-title"}, v.title), detail], () => selectVideo(v,row),
+        {class:day ? "pn-row pn-taught" : "pn-row", "aria-current":v === video ? "true" : null});
       list.append(row);
     }
     more.hidden = count >= group.episodes.length;
   }
   function choose(g) {
     leave();
-    group = g;
-    video = g.episodes.find(v => v.bvid === saved[g.level]) || g.episodes[0];
+    const days = today.lesson_days || {};
+    group = {...g, episodes: [...g.episodes].sort((a,b) => (days[b.bvid] || "").localeCompare(days[a.bvid] || ""))};
+    video = group.episodes.find(v => v.bvid === saved[g.level]) || group.episodes[0];
     remember();
-    drills = h("section",{class:"pn-drills"});
     list = h("div",{class:"pn-list"});
     more = button("显示更多", () => addRows(count + 30), {class:"pn-more"});
     count = 0;
     page.replaceChildren(h("nav",{class:"pn-levels","aria-label":"视频难度"},groups.map(t =>
-        button(t.level,() => { if (t !== group) choose(t); },{"aria-pressed":String(t === group)}))),
-      ...playerNodes(), drills, h("div",{class:"pn-directory"},
+        button(t.level,() => { if (t.level !== group.level) choose(t); },{"aria-pressed":String(t.level === group.level)}))),
+      ...playerNodes(), h("div",{class:"pn-directory"},
         h("h4",{},g.label),h("span",{},g.episodes.length + " 集")), list, more);
     mountPlayer();
     updateCaption();
     addRows(30);
-    showPrepared(video);
   }
   function leave() {
     request++;

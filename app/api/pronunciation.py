@@ -68,7 +68,7 @@ def today_video():
     prepared = {key: practice_for(v["bvid"]) for key, v in choices.items()}
     lines = {key: result["lines"] for key, result in prepared.items()}
     return {"day": day, "level": level, "video": video, "lines": lines[level],
-            "levels": choices, "practice": lines,
+            "levels": choices, "practice": lines, "lesson_days": video_daily.lesson_days(day, choices),
             "status": {key: result["status"] for key, result in prepared.items()}}
 
 

@@ -105,3 +105,18 @@ def test_original_audio_confirms_board_and_rejects_teachers_example():
     assert [b["text"] for b in accepted] == [original]
     assert accepted[0]["source_segment_start"] == 3
     assert [b["text"] for b in review] == [example]
+
+
+def test_hub_dates_follow_daily_selection_even_without_practice_audio(monkeypatch, tmp_path):
+    from app import daily_pronunciation as dp, tenant
+    monkeypatch.setattr(dp.config, "STORAGE_ROOT", tmp_path)
+    monkeypatch.setattr(dp, "prepare_video", lambda *_: None)
+    with tenant.scope("owner"):
+        first_day = dp.START.isoformat()
+        second_day = (dp.START + timedelta(days=1)).isoformat()
+        dp.prepare(first_day)
+        dp.prepare(first_day)
+        choices = dp.level_choices(second_day)
+        dates = dp.lesson_days(second_day, choices)
+        assert all(dates[v["bvid"]] == first_day for v in dp.level_choices(first_day).values())
+        assert all(dates[v["bvid"]] == second_day for v in choices.values())

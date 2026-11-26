@@ -54,11 +54,36 @@ def read_lesson(bvid, source="confirmed"):
 
 
 def prepare(day):
-    for level, video in level_choices(day).items():
+    choices = level_choices(day)
+    history = config.DATA_DIR / "pronunciation-daily" / "days"
+    history.mkdir(parents=True, exist_ok=True)
+    record = history / (day + ".json")
+    if not record.exists():
+        # A second worker can start during a release switch.
+        import tempfile
+        with tempfile.NamedTemporaryFile(dir=history, mode="w", encoding="utf-8", delete=False) as tmp:
+            json.dump({k: v["bvid"] for k, v in choices.items()}, tmp)
+        try:
+            os.link(tmp.name, record)
+        except FileExistsError:
+            pass
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    for level, video in choices.items():
         try:
             prepare_video(day, video["bvid"])
         except Exception as exc:
             log.warning("Pronunciation preparation failed for %s %s: %s", day, level, type(exc).__name__)
+
+
+def lesson_days(day, choices):
+    history = config.DATA_DIR / "pronunciation-daily" / "days"
+    dates = {}
+    for record in sorted(history.glob("????-??-??.json")):
+        if record.stem <= day:
+            dates.update(dict.fromkeys(json.loads(record.read_text()).values(), record.stem))
+    dates.update(dict.fromkeys((v["bvid"] for v in choices.values()), day))
+    return dates
 
 
 def prepare_video(day, bvid):
