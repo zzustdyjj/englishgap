@@ -12,7 +12,8 @@ import androidx.webkit.WebViewFeature;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.IOException;
-import java.util.Collections;
+import java.util.Arrays;
+import java.util.HashSet;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
@@ -48,7 +49,7 @@ public class MainActivity extends BridgeActivity {
                 String line;
                 while ((line = reader.readLine()) != null) script.append(line).append('\n');
                 WebViewCompat.addDocumentStartJavaScript(webView, script.toString(),
-                        Collections.singleton("https://player.bilibili.com"));
+                        new HashSet<>(Arrays.asList("https://player.bilibili.com", "https://www.bilibili.com")));
             } catch (IOException e) {
                 Log.w("Saturn", "Pronunciation media integration unavailable", e);
             }

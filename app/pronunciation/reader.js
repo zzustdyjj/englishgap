@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=4"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=5"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -12,8 +12,9 @@
   let groups, group, video, stage, list, more, count, request = 0;
   let today, dailyLevel, audio, activeButton, drills, poll;
   const playerOrigin = "https://player.bilibili.com";
+  const mobilePlayerOrigin = "https://www.bilibili.com";
   const mediaChannel = "saturn-pron-video-v1";
-  let frame, connected = false, pauseReply, nextPause = 0;
+  let frame, frameOrigin, pauseReply, nextPause = 0;
   function position(bvid) {
     try { return Math.max(0, Number(localStorage.getItem(storageKey + "." + bvid)) || 0); }
     catch { return 0; }
@@ -21,18 +22,25 @@
   function dropFrame() {
     frame?.remove();
     frame = null;
-    connected = false;
+    frameOrigin = null;
     pauseReply?.finish(false);
   }
   function tell(type, id) {
-    frame?.contentWindow?.postMessage({channel:mediaChannel, bvid:video.bvid, type, id},playerOrigin);
+    const target = frame?.contentWindow;
+    if (!target) return;
+    const message = {channel:mediaChannel, bvid:frame.dataset.bvid, type, id};
+    if (frameOrigin) target.postMessage(message, frameOrigin);
+    else target.postMessage(message, /Mobile/i.test(navigator.userAgent) ? mobilePlayerOrigin : playerOrigin);
   }
   window.addEventListener("message", e => {
     const m = e.data;
-    if (!frame || e.source !== frame.contentWindow || e.origin !== playerOrigin ||
+    if (!frame || e.source !== frame.contentWindow || ![playerOrigin,mobilePlayerOrigin].includes(e.origin) ||
         m?.channel !== mediaChannel || m.bvid !== frame.dataset.bvid) return;
-    connected = true;
-    if (m.type === "ready") return;
+    frameOrigin = e.origin;
+    if (m.type === "ready") {
+      if (pauseReply) tell("pause", pauseReply.id);
+      return;
+    }
     if (m.type === "play" || m.type === "playing") stopDemo();
     if (Number.isFinite(m.position) && m.duration > 0 && m.position <= m.duration && m.position >= 0) {
       try {
@@ -45,11 +53,10 @@
   });
   function pauseVideo() {
     if (!frame) return Promise.resolve(true);
-    if (!connected) { poster(); return Promise.resolve(false); }
     pauseReply?.finish(false);
     return new Promise(resolve => {
       const id = ++nextPause;
-      const timer = setTimeout(() => { poster(); }, 550);
+      const timer = setTimeout(() => pauseReply?.finish(false), 1600);
       pauseReply = {id, finish(ok) { clearTimeout(timer); pauseReply = null; resolve(ok); }};
       tell("pause", id);
     });
@@ -67,20 +74,15 @@
     saved[group.level] = video.bvid;
     try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch {}
   }
-  function play() {
+  function mountPlayer() {
     stopDemo();
     dropFrame();
     frame = h("iframe", {
-      src:playerOrigin + "/player.html?bvid=" + video.bvid + "&p=1&autoplay=1&danmaku=0&saturnPractice=1&t=" + position(video.bvid),
+      src:playerOrigin + "/player.html?bvid=" + video.bvid + "&p=1&poster=1&autoplay=0&danmaku=0&saturnPractice=1&t=" + position(video.bvid),
       "data-bvid":video.bvid, onload:() => tell("hello"),
       title:video.title, allow:"autoplay; fullscreen; picture-in-picture", allowfullscreen:""
     });
     stage.replaceChildren(frame);
-  }
-  function poster() {
-    dropFrame();
-    stage.replaceChildren(button([picture(video, 960), h("span",{class:"pn-play","aria-hidden":"true"},"▶")],
-      play, {class:"pn-poster","aria-label":"播放 " + video.title}));
   }
   function selectVideo(v, row) {
     video = v;
@@ -88,7 +90,7 @@
     list.querySelector("[aria-current]")?.removeAttribute("aria-current");
     row.setAttribute("aria-current","true");
     updateCaption();
-    play();
+    mountPlayer();
     showPrepared(v);
     stage.scrollIntoView({block:"nearest"});
   }
@@ -127,8 +129,19 @@
           stopDemo(); toast("示范音频加载失败，请重试");
         };
         current.onerror = fail;
-        await pauseVideo();
+        const paused = await pauseVideo();
         if (audio !== current) return;
+        if (!paused && window.Capacitor?.isNativePlatform?.()) {
+          stopDemo();
+          toast("未连接视频控件，请在设置中检查更新后重试");
+          return;
+        }
+        if (!paused) {
+          const ok = await chooseDialog("请先暂停上方视频，再播放这句示范。", [
+            {label:"取消",value:false},{label:"已暂停，播放示范",value:true}], {title:"逐句跟读"});
+          if (audio !== current) return;
+          if (!ok) { stopDemo(); return; }
+        }
         current.play().catch(fail);
       }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
       drills.append(h("div",{class:"pn-line"},h("span",{lang:"en"},line.text),btn));
@@ -194,7 +207,7 @@
     video = today.levels[dailyLevel];
     drills = h("section",{class:"pn-drills"});
     page.replaceChildren(toolbar(), ...playerNodes(), drills);
-    poster(); updateCaption();
+    mountPlayer(); updateCaption();
     const lines = today.practice[dailyLevel];
     renderLines(lines, true);
     const id = request;
@@ -271,7 +284,7 @@
         button(t.level,() => { if (t !== group) choose(t); },{"aria-pressed":String(t === group)}))),
       ...playerNodes(), drills, h("div",{class:"pn-directory"},
         h("h4",{},g.label),h("span",{},g.episodes.length + " 集")), list, more);
-    poster();
+    mountPlayer();
     updateCaption();
     addRows(30);
     showPrepared(video);
@@ -280,7 +293,7 @@
     request++;
     stopDemo();
     clearTimeout(poll);
-    if (stage?.querySelector("iframe")) poster();
+    dropFrame();
   }
   new MutationObserver(() => { if (page.classList.contains("hidden")) leave(); })
     .observe(page,{attributes:true,attributeFilter:["class"]});

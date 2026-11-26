@@ -6,10 +6,8 @@
 .pn-levels button {flex:1;min-height:42px;background:transparent;border:0;border-radius:10px}
 #page-pronunciation .pn-levels [aria-pressed=true] {background:var(--text);color:var(--card);font-weight:650}
 .pn-stage {position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#17212a}
-.pn-stage iframe,.pn-poster,.pn-poster img {display:block;width:100%;height:100%;border:0}
-.pn-poster {padding:0;background:transparent}
-.pn-poster img,.pn-row img {object-fit:cover}
-.pn-play {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;padding-left:3px;width:54px;height:54px;box-sizing:border-box;border-radius:50%;background:#152028d9;color:white;font-size:21px;border:1px solid #ffffff75}
+.pn-stage iframe {display:block;width:100%;height:100%;border:0}
+.pn-row img {object-fit:cover}
 .pn-byline,.pn-directory {display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px}
 .pn-byline {margin-top:8px}.pn-source {color:inherit;text-decoration:underline;text-underline-offset:3px;padding:7px 0}
 .pn-current {margin:3px 0 24px;font-size:19px;line-height:1.45}
