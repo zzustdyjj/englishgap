@@ -100,10 +100,10 @@ def test_colloquial_reductions_only_where_they_happen():
     assert "常连成 kinda。" in notes("It's kind of cold.")["kind of"]
 
 
-def test_places_have_a_color_and_can_be_spoken():
+def test_places_keep_their_color_and_source_anchor():
     r = annotate("I should have told him about it.")
     by = {p["text"]: p for p in r["places"]}
-    assert by["told him"]["group"] == "h" and by["told him"]["say"] == "told him"
+    assert by["told him"]["group"] == "h"
     assert by["about it"]["group"] == "t"
     assert by["should have"]["group"] == "red"  # shoulda：口语缩读优先
     # 句子里这一处的字母都画同一个颜色，并指回这一处
@@ -112,9 +112,9 @@ def test_places_have_a_color_and_can_be_spoken():
     assert r["joins"][3]["tight"] and r["joins"][3]["group"] == "h"  # told 和 him 中间的空格也画线
 
 
-def test_weak_words_play_in_the_original_phrase():
+def test_weak_words_show_in_the_original_phrase():
     result = annotate("I need to see the doctor and him.")
-    weak = {p["say"]: p for p in result["places"] if p["kind"] == "weak"}
+    weak = {p["text"]: p for p in result["places"] if p["kind"] == "weak"}
     assert set(weak) == {"to see", "the doctor", "and him"}
     assert weak["to see"]["note"] == "to 轻轻带过，接着读 see。"
     assert weak["to see"]["pid"] in {seg["pid"] for seg in result["words"][2]["segs"]}
@@ -126,3 +126,23 @@ def test_repeated_reductions_are_attached_to_their_own_occurrence():
     assert len(pairs) == 2
     assert len({p["pid"] for p in pairs}) == 2
     assert all(p["kind"] == "reduce" and "dunno" in p["note"] for p in pairs)
+
+def test_citation_and_possible_connected_forms():
+    examples = [
+        ("Could you pick it up?", "Could you", ["kʊd", "ju"], "kʊdʒə"),
+        ("Pick it up.", "Pick it", ["pɪk", "ɪt"], "pɪk‿ɪt"),
+        ("Get it.", "Get it", ["ɡɛt", "ɪt"], "ɡɛɾ‿ɪt"),
+        ("Good book.", "Good book", ["ɡʊd", "bʊk"], "ɡʊd̚ bʊk"),
+        ("Go out.", "Go out", ["ɡoʊ", "aʊt"], "ɡoʊ‿waʊt"),
+        ("I told him yesterday.", "told him", ["toʊld", "hɪm"], "toʊld‿ɪm"),
+        ("I am going to call.", "going to", ["ˈɡoʊɪŋ", "tu"], "ˈɡənə"),
+        ("See the doctor.", "the doctor", ["ði", "ˈdɑktɚ"], "ðə ˈdɑktɚ"),
+        ("Next day.", "Next day", ["nɛkst", "deɪ"], "nɛks deɪ"),
+        ("Twenty.", "Twenty", ["ˈtwɛnti"], "ˈtwɛni"),
+        ("Button.", "Button", ["ˈbʌtən"], "ˈbʌtn̩"),
+    ]
+    for sentence, target, citation, connected in examples:
+        p = next(p for p in annotate(sentence)["places"] if p["text"] == target)
+        assert (p["citation"], p["connected"]) == (citation, connected), target
+    unknown = annotate("Go to Xyzzyq.")["places"]
+    assert not next(p for p in unknown if p["text"] == "to Xyzzyq")["connected"]

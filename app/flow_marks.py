@@ -102,6 +102,59 @@ def ipa(phones: list[str]) -> str:
     return "".join(out)
 
 
+# 部分虚词在 CMU 里的第一项就是弱读。单读栏使用它们独立念出的强式。
+CITATION = {"a": ["EY1"], "and": ["AE1", "N", "D"], "the": ["DH", "IY1"]}
+# 用音节开头可出现的辅音组合，给多音节词的元音重音找到标记位置。
+ONSETS = set("PL PR BL BR TR DR KL KR GL GR FL FR THR SHR SL SM SN SP ST SK SW TW DW KW SKW SPL SPR STR SKR".split())
+PHONETIC = {"FLAP": "ɾ", "SYLN": "n̩", "R": "ɹ"}
+REDUCED_IPA = {"gonna": "ˈɡənə", "wanna": "ˈwɑnə", "gotta": "ˈɡɑɾə", "hafta": "ˈhæftə",
+               "hasta": "ˈhæstə", "kinda": "ˈkaɪndə", "sorta": "ˈsɔɹɾə", "outta": "ˈaʊɾə",
+               "lotta": "ˈlɑɾə", "lemme": "ˈlɛmi", "gimme": "ˈɡɪmi", "dunno": "dəˈnoʊ",
+               "shoulda": "ˈʃʊdə", "coulda": "ˈkʊdə", "woulda": "ˈwʊdə", "musta": "ˈmʌstə",
+               "useta": "ˈjustə"}
+
+
+def transcription(phones, *, connected=False):
+    symbols = [PHONETIC.get(p, ipa([p])) if connected else ipa([p]) for p in phones]
+    nuclei = [i for i, p in enumerate(phones) if is_vowel(p) or p == "SYLN"]
+    if len(nuclei) > 1:
+        for n, i in enumerate(nuclei):
+            stress = phones[i][-1]
+            if stress not in ("1", "2"):
+                continue
+            start = 0 if n == 0 else i
+            if n and i > nuclei[n - 1] + 1:
+                start = i - 1
+                while start > nuclei[n - 1] + 1 and "".join(phones[start-1:i]) in ONSETS:
+                    start -= 1
+            symbols[start] = ("ˈ" if stress == "1" else "ˌ") + symbols[start]
+    return "".join(symbols)
+
+
+def pair_ipa(a, b, join):
+    left, right = list(a["phones"]), list(b["phones"])
+    if not left or not right:
+        return ""
+    kinds = join["kinds"]
+    if "hdrop" in kinds:
+        right = right[1:]
+    if "assim" in kinds:
+        left[-1] = {"T": "CH", "D": "JH", "S": "SH", "Z": "ZH"}[left[-1]]
+        right = right[1:]
+    elif "flap" in kinds:
+        left[-1] = "FLAP"
+    elif "merge" in kinds or "elide" in kinds:
+        left.pop()
+    boundary = "‿" if join["tight"] else " "
+    if "assim" in kinds or "merge" in kinds:
+        boundary = ""
+    if "hold" in kinds:
+        boundary = "̚ "
+    if join["glide"]:
+        boundary = "‿" + ("j" if join["glide"] == "y" else "w")
+    return transcription(left, connected=True) + boundary + transcription(right, connected=True)
+
+
 def tokens(text: str) -> list[dict]:
     """词和它后面有没有停顿（标点）。"""
     out = []
@@ -161,6 +214,7 @@ def annotate(text: str) -> dict:
     for i, w in enumerate(words):
         key = w["text"].lower()
         phones = list(lex.get(key, []))
+        w["citation"] = transcription(CITATION.get(key, phones)) if phones else ""
         w.update(phones=phones, known=bool(phones), weak=False, marks=[], kinds=[])
         nxt = words[i + 1]["text"].lower() if i + 1 < len(words) else ""
         aux = key not in HAVE or nxt in PARTICIPLES or nxt.endswith("ed")
@@ -200,24 +254,25 @@ def annotate(text: str) -> dict:
     # 每一处一条：上面是原文那几个词，下面一句说重点（按句子里的先后）
     places = []
     for i, w in enumerate(words):
-        for kind, note in w["notes"]:
-            places.append({"text": w["text"], "kinds": [kind], "note": note, "pid": f"w{i}:{kind}"})
+        for kind, note, connected in w["notes"]:
+            places.append({"text": w["text"], "kinds": [kind], "note": note, "pid": f"w{i}:{kind}",
+                           "citation": [w["citation"]], "connected": transcription(connected, connected=True)})
         if i < len(joins) and joins[i]["notes"]:
             j = joins[i]
             places.append({"text": f"{w['text']} {words[i + 1]['text']}", "kinds": list(j["kinds"]), "note": "，".join(j["notes"]),
-                           "pid": f"j{i}"})
+                           "pid": f"j{i}", "citation": [w["citation"], words[i+1]["citation"]],
+                           "connected": pair_ipa(w, words[i+1], j)})
     for r in reduced:
         at = next((k for k, p in enumerate(places) if p["pid"] == r["pid"]), None)
         if at is None:
             places.append(r)
         else:
             places[at]["kinds"].append("reduce")
-            places[at]["note"] = r["note"]
+            places[at].update(note=r["note"], connected=r["connected"])
     for pl in places:
         pl["kind"] = min(pl["kinds"], key=PRIMARY.index)
         pl["group"] = GROUP[pl["kind"]]
-        pl["say"] = pl["text"]
-    # 示范原句里的短语：孤立朗读虚词往往会听到它的重读形式。
+    # 弱读放在原句的词组里对照。
     pair_ids = {p["pid"] for p in places}
     for i, w in enumerate(words[:-1]):
         if not w["weak"]:
@@ -227,7 +282,8 @@ def annotate(text: str) -> dict:
         pid = f"j{i}"
         if pid not in pair_ids:
             pid = f"weak:{i}"
-            point = {"pid": pid, "text": phrase, "say": phrase, "kinds": ["weak"], "kind": "weak", "group": "weak",
+            point = {"pid": pid, "text": phrase, "citation": [w["citation"], words[i+1]["citation"]],
+                     "connected": pair_ipa(w, words[i+1], joins[i]), "kinds": ["weak"], "kind": "weak", "group": "weak",
                      "note": f"{w['text']} 轻轻带过，接着读 {following}。"}
             places.append(point)
         _mark(w, (0, len(w["text"])), "weak", None, None, pid, "weak")
@@ -265,7 +321,8 @@ def _reduce(words: list[dict]) -> list[dict]:
             if "reduce" not in w["kinds"]:
                 w["kinds"].append("reduce")
             out.append({"text": f"{words[i]['text']} {words[i + 1]['text']}", "kinds": ["reduce"], "note": f"说快时，这两个词常连成 {form}。",
-                        "pid": f"j{i}"})
+                        "pid": f"j{i}", "citation": [w["citation"], words[i+1]["citation"]],
+                        "connected": REDUCED_IPA[form]})
             break
     return out
 
@@ -326,20 +383,20 @@ def _inside(w: dict):
             m = re.search(r"(?<=[aeiouyr])t+(?=[aeiouy])", lw)
             if m and "flap" not in w["kinds"]:
                 _mark(w, m.span(), "flap", "d", "flap", f"w{w['i']}:flap")
-                w["notes"].append(("flap", "美式口语里，读到 t 时舌尖轻碰一下，听起来有点像 d。"))
+                w["notes"].append(("flap", "美式口语里，读到 t 时舌尖轻碰一下，听起来有点像 d。", ph[:j] + ["FLAP"] + ph[j+1:]))
         if b == "T" and prev == "N" and unstressed_after and j > 1:
             m = re.search(r"(?<=n)t(?=[aeiouy])", lw)
             if m and "nt" not in w["kinds"]:
                 _mark(w, m.span(), "x", None, "nt", f"w{w['i']}:nt")
-                w["notes"].append(("nt", "说快时，读完 n 可以直接接后面的元音，t 常听不出来。"))
+                w["notes"].append(("nt", "说快时，读完 n 可以直接接后面的元音，t 常听不出来。", ph[:j] + ph[j+1:]))
     if nasal_end:  # button、certain、written
         m = re.search(r"(t+|d+)(?=[aeiou]n$|ain$|en$|on$)", lw)
         if m:
             _mark(w, m.span(), "hold", None, "nasal", f"w{w['i']}:nasal")
-            w["notes"].append(("nasal", f"{m.group()[0]} 的舌位先留住，让气从鼻子出来，接到 n。"))
-    if lw.endswith("dn't") or lw.endswith("tn't"):  # didn't、couldn't、wouldn't
+            w["notes"].append(("nasal", f"{m.group()[0]} 的舌位先留住，让气从鼻子出来，接到 n。", ph[:-2] + ["SYLN"]))
+    if lw.endswith(("dn't", "tn't")) and [base(p) for p in ph[-3:]] == ["AH", "N", "T"]:  # didn't、couldn't、wouldn't
         _mark(w, (len(lw) - 4, len(lw) - 3), "hold", None, "nasal", f"w{w['i']}:nasal")
-        w["notes"].append(("nasal", f"{lw[-4]} 的舌位先留住，让气从鼻子出来，接到 n。"))
+        w["notes"].append(("nasal", f"{lw[-4]} 的舌位先留住，让气从鼻子出来，接到 n。", ph[:-3] + ["SYLN", "T"]))
 
 
 def _join(words: list[dict], i: int) -> dict:

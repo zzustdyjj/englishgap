@@ -9,16 +9,6 @@
     play: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/></svg>',
     pause: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>',
   };
-  function controls(label, phrase = false, group = "") {
-    const name = esc(label);
-    return `<div class="pr-controls" role="group" aria-label="${name}的播放速度">
-      <button type="button" class="pr-listen" data-rate="1" aria-label="常速播放${name}">
-        <span class="pr-symbol" aria-hidden="true">${ICON.play}</span>
-        <span class="${phrase ? "fm-ph fm-" + esc(group) : ""}">${name}</span></button>
-      <button type="button" class="pr-slow" data-rate="${SLOW}" aria-label="慢速播放${name}">0.75×</button>
-    </div>`;
-  }
-
   let ui = null; // 现在打开的面板
 
   function open({ text, audio = null }) {
@@ -32,7 +22,11 @@
         <button type="button" class="pr-x" aria-label="关闭">×</button>
         <div class="pr-body">
           <p class="fm-sent">${esc(text)}</p>
-          ${controls("整句")}
+          <div class="pr-controls" role="group" aria-label="整句播放">
+            <button type="button" class="pr-listen" data-rate="1" aria-label="常速播放整句">
+              <span class="pr-symbol" aria-hidden="true">${ICON.play}</span>整句</button>
+            <button type="button" class="pr-slow" data-rate="${SLOW}" aria-label="慢速播放整句">0.75×</button>
+          </div>
           <p class="pr-status" role="status"></p>
           <ul class="fm-places"></ul>
         </div>
@@ -59,7 +53,7 @@
 
   // ---------- 读法标注：原句上用到技巧的地方画彩色下划线，下面逐条解释 ----------
   // 后端（flow_marks.py，纯代码）：每个词的字母分段 segs [{t, pid, group}]，词缝 joins [{pid, group, tight}]，
-  // 每一处 places [{pid, group, text, note, say}]。group 决定颜色：link 连读、t（t/d 的变化）、y 合音、h h 脱落、red 口语缩读、weak 弱读
+  // 每一处 places [{pid, group, text, note, citation, connected}]。group 决定颜色：link 连读、t（t/d 的变化）、y 合音、h h 脱落、red 口语缩读、weak 弱读
   function underline(pid, group, inner) {
     return pid ? `<span class="fm-ul fm-${group}" data-pid="${esc(pid)}">${inner}</span>` : inner;
   }
@@ -84,9 +78,10 @@
     });
     html += esc(u.text.slice(pos));
     u.$(".fm-sent").innerHTML = html;
-    // 每一处：原文那几个词（点一下读给你听）＋一句说明
-    u.$(".fm-places").innerHTML = (r.places || []).map((p) => `<li data-pid="${esc(p.pid)}" data-say="${esc(p.say || "")}">
-        ${p.say ? controls(p.text, true, p.group) : `<span class="fm-ph fm-${esc(p.group)}">${esc(p.text)}</span>`}
+    u.$(".fm-places").innerHTML = (r.places || []).map((p) => `<li data-pid="${esc(p.pid)}">
+        <span class="fm-ph fm-${esc(p.group)}">${esc(p.text)}</span>
+        ${p.connected && p.citation?.every(Boolean) ? `<div class="fm-ipa"><span>单读</span><bdi>/${p.citation.map(esc).join("/　/")}/</bdi>
+          <span>常见读法</span><bdi>[${esc(p.connected)}]</bdi></div>` : ""}
         <span class="fm-note">${esc(p.note)}</span></li>`).join("")
       || `<li class="fm-none">这句没有明显的连读</li>`;
   }
@@ -95,10 +90,7 @@
     const u = ui;
     if (!u) return;
     const button = e.target.closest("button[data-rate]");
-    if (button) {
-      const row = button.closest("li[data-say]");
-      return play(u, button, row ? row.dataset.say : u.text, row ? null : u.audio);
-    }
+    if (button) return play(u, button);
     const mark = e.target.closest(".fm-sent [data-pid]");
     if (!mark) return;
     const li = u.root.querySelector(`.fm-places li[data-pid="${CSS.escape(mark.dataset.pid)}"]`);
@@ -120,7 +112,8 @@
     if (symbol) symbol.innerHTML = ICON.play;
   }
 
-  async function play(u, button, text, original) {
+  async function play(u, button) {
+    const { text, audio: original } = u;
     const same = u.active?.button === button;
     stop(u);
     if (same) return;
