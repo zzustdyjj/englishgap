@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=9"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=10"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -105,6 +105,22 @@
       activeButton = null;
     }
   }
+  function boardText(line) {
+    if (!line.runs?.length) return h("span", {lang:"en"}, line.text);
+    const label = h("span", {class:"pn-board-text", lang:"en"});
+    for (const run of line.runs) {
+      if (run.break) {
+        label.append(document.createElement("br"));
+        continue;
+      }
+      let part = document.createTextNode(run.text);
+      for (const tag of [...(run.marks || [])].reverse()) {
+        if (["small", "s", "u"].includes(tag)) part = h(tag, {}, part);
+      }
+      label.append(part);
+    }
+    return label;
+  }
   function renderLines(lines, waiting = false, status) {
     drills.replaceChildren();
     if (!lines.length && !waiting && !["no_boards","needs_review"].includes(status)) return;
@@ -145,7 +161,7 @@
         }
         current.play().catch(fail);
       }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
-      const row = h("div",{class:"pn-line", inert:"", "aria-hidden":"true"},h("span",{lang:"en"},line.text),btn);
+      const row = h("div",{class:"pn-line", inert:"", "aria-hidden":"true"},boardText(line),btn);
       const label = "查看第 " + (index + 1) + " 句";
       const gate = button(h("span",{},label), async () => {
         if (gate.disabled) return;

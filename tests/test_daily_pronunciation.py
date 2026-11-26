@@ -39,6 +39,25 @@ def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypa
         assert c.get("/api/pronunciation/prepared/BV1JV4y1j7md").status_code == 404
 
 
+def test_marked_cards_use_their_own_audio(monkeypatch, tmp_path):
+    from app import daily_pronunciation as dp, tenant
+    from app.api import pronunciation as pn
+    monkeypatch.setattr(dp.config, "STORAGE_ROOT", tmp_path)
+    bvid = "BV1JV4y1j7md"
+    runs = [{"text": "hel"}, {"text": "p", "marks": ["s"]}]
+    with tenant.scope("owner"):
+        dest = dp.folder(bvid)
+        dest.mkdir(parents=True)
+        dp.write_json(dest / "confirmed-v1.json", {"lines": ["old"], "audio": ["old.mp3"]})
+        assert pn.prepared(bvid)["lines"][0]["text"] == "old"
+        dp.write_json(dest / "marked-v1.json", {
+            "lines": [{"text": "help", "runs": runs}], "audio": ["full.mp3"]})
+        assert pn.prepared(bvid)["lines"] == [{
+            "text": "help", "runs": runs, "audio": f"/api/pronunciation/clips/{bvid}/0?source=marked"}]
+        assert pn.demo_audio(bvid, 0, "marked").path.name == "full.mp3"
+        assert pn.demo_audio(bvid, 0, "confirmed").path.name == "old.mp3"
+
+
 def test_daily_rotation_and_media(monkeypatch):
     from app.api import pronunciation as pn
     for delta in [0,1,6,7,14]:

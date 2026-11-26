@@ -51,6 +51,14 @@ def videos():
 
 
 def practice_for(bvid):
+    marked = video_daily.read_lesson(bvid, "marked")
+    if marked:
+        lines = [
+            {"text": row["text"], "runs": row["runs"],
+             "audio": f"/api/pronunciation/clips/{bvid}/{i}?source=marked"}
+            for i, row in enumerate(marked["lines"])
+        ]
+        return {"lines": lines, "status": "ready"}
     lesson = video_daily.read_lesson(bvid)
     if not lesson:
         return {"lines": [], "status": "unprepared"}

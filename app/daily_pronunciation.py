@@ -46,7 +46,7 @@ def write_json(path, data):
 
 def read_lesson(bvid, source="confirmed"):
     files = {"legacy": "lesson-v2.json", "board": "boards-v1.json", "aligned": "aligned-v1.json",
-             "confirmed": "confirmed-v1.json"}
+             "confirmed": "confirmed-v1.json", "marked": "marked-v1.json"}
     if source not in files:
         raise ValueError("Unknown lesson source")
     path = folder(bvid) / files[source]

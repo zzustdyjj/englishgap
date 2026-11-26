@@ -49,3 +49,8 @@
 #page-pronunciation .pn-icon {display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:transparent}
 .pn-icon svg {width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 @media (prefers-reduced-motion:reduce) {.pn-scale::before {transition:none}}
+
+.pn-board-text {min-width:0;overflow-wrap:break-word}
+.pn-board-text small {font-size:.77em}
+.pn-board-text s,.pn-board-text u {text-decoration-color:var(--primary);text-decoration-thickness:.11em}
+.pn-board-text u {text-underline-offset:.17em}
