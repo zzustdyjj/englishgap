@@ -54,16 +54,19 @@ def test_daily_rotation_and_media(monkeypatch):
             assert (pn.ROOT/"audio"/lesson["id"]/f"{part}.mp3").stat().st_size > 2000
 
 
-def test_daily_video_and_repeated_original(monkeypatch, tmp_path):
+def test_daily_video_by_teaching_board(monkeypatch, tmp_path):
     from app import daily_pronunciation as dp
     from app.api import pronunciation as pn
     from app import tenant
     monkeypatch.setattr(dp.config, "STORAGE_ROOT", tmp_path)
     day = dp.START
-    sample = "I thought it was lost. There ' s another ticket in my coat."
-    transcript = f"{sample} {sample} 我们看看这个例子。 Check out our new podcast."
+    sample = "I thought it was lost. There's another ticket in my coat."
+    hard = dp.level_choices(day.isoformat())["Hard"]["bvid"]
     calls = []
-    monkeypatch.setattr(dp, "extract_transcript", lambda bvid: calls.append(bvid) or transcript)
+    def extract(bvid):
+        calls.append(bvid)
+        return [] if bvid == hard else [{"sample_second":48, "text":sample}]
+    monkeypatch.setattr(dp.pronunciation_scenes, "extract", extract)
     monkeypatch.setattr(dp.google_tts, "synthesize", lambda text: text + ".mp3")
     monkeypatch.setattr(dp.daily, "day_key", day.isoformat)
     assert [dp.pick((day + timedelta(days=i)).isoformat())[0] for i in range(3)] == ["Easy","Normal","Hard"]
@@ -75,13 +78,13 @@ def test_daily_video_and_repeated_original(monkeypatch, tmp_path):
     with tenant.scope("owner"):
         bvid = pn.today_video()["video"]["bvid"]
         assert not pn.today_video()["lines"] and not calls
-        assert dp.select_lines(transcript) == ["I thought it was lost.", "There's another ticket in my coat."]
         # Linux uses flock in production. HTTP reads never initiate generation.
         import sys
         if sys.platform != "win32":
             dp.prepare(day.isoformat())
             dp.prepare(day.isoformat())
-            assert all(len(lines) == 2 for lines in pn.today_video()["practice"].values())
+            assert pn.prepared(bvid)["lines"][0]["text"] == sample
+            assert pn.prepared(hard) == {"lines": [], "status": "no_boards"}
             assert calls == [v["bvid"] for v in dp.level_choices(day.isoformat()).values()]
         other = dp.pick((day + timedelta(days=1)).isoformat())[1]["bvid"]
         assert pn.prepared(other)["lines"] == []

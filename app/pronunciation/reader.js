@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=5"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=6"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -106,14 +106,30 @@
       activeButton = null;
     }
   }
-  function renderLines(lines, waiting = false) {
+  function renderLines(lines, waiting = false, status) {
     drills.replaceChildren();
-    if (!lines.length && !waiting) return;
+    if (!lines.length && !waiting && status !== "no_boards") return;
     drills.append(h("h4",{},"逐句跟读"));
     if (!lines.length) {
-      drills.append(h("p",{class:"pn-notice"},"示范音频准备中，可以先看原片。"));
+      drills.append(h("p",{class:"pn-notice"},status === "no_boards"
+        ? "这集没有识别到原片讲解板书，可以直接看视频跟读。" : "示范音频准备中，可以先看原片。"));
       return;
     }
+    const list = h("div",{class:"pn-lines", "aria-hidden":"true", inert:""});
+    const gate = button(h("span",{},"查看跟读原文"), async () => {
+      if (gate.disabled) return;
+      gate.disabled = true;
+      const open = await chooseDialog("打开后会看到这段视频的英文原文。", [
+        {label:"先听视频",value:false},{label:"打开原文",value:true}],{title:"查看跟读原文？"});
+      gate.disabled = false;
+      if (!gate.isConnected || page.classList.contains("hidden")) return;
+      if (!open) { gate.focus({preventScroll:true}); return; }
+      gate.remove();
+      list.removeAttribute("inert");
+      list.removeAttribute("aria-hidden");
+      list.querySelector("button")?.focus({preventScroll:true});
+    },{class:"pn-reveal"});
+    drills.append(h("div",{class:"pn-shield"},list,gate));
     for (const line of lines) {
       const btn = button("▶", async () => {
         const wasPlaying = activeButton === btn;
@@ -144,7 +160,7 @@
         }
         current.play().catch(fail);
       }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
-      drills.append(h("div",{class:"pn-line"},h("span",{lang:"en"},line.text),btn));
+      list.append(h("div",{class:"pn-line"},h("span",{lang:"en"},line.text),btn));
     }
   }
   async function showPrepared(v) {
@@ -152,7 +168,7 @@
     renderLines([]);
     try {
       const data = await api(base + "/prepared/" + v.bvid);
-      if (id === request) renderLines(data.lines);
+      if (id === request) renderLines(data.lines, false, data.status);
     } catch {
       if (id === request) drills.append(button("跟读内容加载失败，重试", () => showPrepared(v)));
     }
@@ -209,16 +225,18 @@
     page.replaceChildren(toolbar(), ...playerNodes(), drills);
     mountPlayer(); updateCaption();
     const lines = today.practice[dailyLevel];
-    renderLines(lines, true);
+    renderLines(lines, true, today.status?.[dailyLevel]);
     const id = request;
-    if (!lines.length) {
+    if (!lines.length && today.status?.[dailyLevel] !== "no_boards") {
       const refresh = async () => {
         try {
           const fresh = await api(base + "/today");
           if (request !== id) return;
           if (fresh.day !== today.day) { today = fresh; dailyLevel = today.level; showToday(); return; }
           today = fresh;
-          if (today.practice[dailyLevel].length) { renderLines(today.practice[dailyLevel]); return; }
+          if (today.practice[dailyLevel].length || today.status?.[dailyLevel] === "no_boards") {
+            renderLines(today.practice[dailyLevel], false, today.status?.[dailyLevel]); return;
+          }
         } catch {}
         if (request === id) poll = setTimeout(refresh, 60000);
       };

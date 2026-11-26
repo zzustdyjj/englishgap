@@ -26,6 +26,10 @@
 .pn-drills h4 {color:var(--muted);font-size:14px;margin:0 0 5px}
 .pn-line {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--border)}
 .pn-line span {font-size:18px;line-height:1.5}
+.pn-shield {position:relative}
+.pn-lines[inert] {filter:blur(9px);user-select:none;pointer-events:none;max-height:8rem;overflow:hidden}
+.pn-shield .pn-reveal {position:absolute;inset:0;width:100%;border:0;background:transparent;color:var(--text);font:inherit;font-weight:600}
+.pn-reveal span {padding:7px 14px;border-radius:16px;background:var(--card);border:1px solid var(--border)}
 #page-pronunciation .pn-demo {flex:none;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:50%;width:44px;height:44px}
 #page-pronunciation .pn-demo[aria-pressed=true] {color:var(--primary);border-color:currentColor}
 .pn-notice {color:var(--muted);font-size:14px}

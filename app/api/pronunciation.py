@@ -53,9 +53,10 @@ def videos():
 def practice_for(bvid):
     lesson = video_daily.read_lesson(bvid)
     if not lesson:
-        return []
-    return [{"text": text, "audio": f"/api/pronunciation/clips/{bvid}/{i}"}
+        return {"lines": [], "status": "unprepared"}
+    lines = [{"text": text, "audio": f"/api/pronunciation/clips/{bvid}/{i}?source=board"}
             for i, text in enumerate(lesson["lines"])]
+    return {"lines": lines, "status": "ready" if lines else "no_boards"}
 
 
 @router.get("/today")
@@ -63,23 +64,25 @@ def today_video():
     day = daily.day_key()
     level, video = video_daily.pick(day)
     choices = video_daily.level_choices(day)
-    lines = {key: practice_for(v["bvid"]) for key, v in choices.items()}
+    prepared = {key: practice_for(v["bvid"]) for key, v in choices.items()}
+    lines = {key: result["lines"] for key, result in prepared.items()}
     return {"day": day, "level": level, "video": video, "lines": lines[level],
-            "levels": choices, "practice": lines}
+            "levels": choices, "practice": lines,
+            "status": {key: result["status"] for key, result in prepared.items()}}
 
 
 @router.get("/prepared/{bvid}")
 def prepared(bvid: str):
     try:
-        return {"lines": practice_for(bvid)}
+        return practice_for(bvid)
     except ValueError:
         raise HTTPException(404)
 
 
 @router.get("/clips/{bvid}/{index}")
-def demo_audio(bvid: str, index: int):
+def demo_audio(bvid: str, index: int, source: str = "legacy"):
     try:
-        lesson = video_daily.read_lesson(bvid)
+        lesson = video_daily.read_lesson(bvid, legacy=source != "board")
     except ValueError:
         raise HTTPException(404)
     if not lesson or not 0 <= index < len(lesson["audio"]):
