@@ -86,18 +86,18 @@ def notes(text: str) -> dict[str, str]:
 
 
 def test_each_place_gets_one_short_note():
-    assert notes("Can you help me?")["help me"] == "p 几乎不发音（不爆破）"
+    assert notes("Can you help me?")["help me"] == "读到 help 末尾的 /p/ 时，双唇先合住，直接接 me。"
     n = notes("I should have told him about it.")
-    assert n["told him"] == "him 的 h 不发音，d 连到 im 上"
-    assert n["about it"] == "t 读成轻的 d，连到 it 上"
-    assert notes("Why didn't you finish college?")["didn't you"] == "t 和 y 合成 ch"
+    assert n["told him"] == "him 读轻时可以省去开头的 h，把 told 末尾的 /d/ 直接接到 im 开头，中间不停。"
+    assert n["about it"] == "读到 about 末尾的 t 时，舌尖轻碰一下，顺势读 it。听起来有点像 d。"
+    assert notes("Why didn't you finish college?")["didn't you"] == "didn't 最后的 /t/ 和 you 开头的 y 连起来，听起来像 chip 开头的 ch。"
 
 
 def test_colloquial_reductions_only_where_they_happen():
-    assert notes("I am going to call her later.")["going to"] == "口语常读 gonna"
+    assert notes("I am going to call her later.")["going to"] == "说快时，这两个词常连成 gonna。"
     assert "going to" not in notes("I am going to the store.")
-    assert notes("I don't know.")["don't know"].endswith("口语常读 dunno")
-    assert "口语常读 kinda" in notes("It's kind of cold.")["kind of"]
+    assert notes("I don't know.")["don't know"].endswith("常连成 dunno。")
+    assert "常连成 kinda。" in notes("It's kind of cold.")["kind of"]
 
 
 def test_places_have_a_color_and_can_be_spoken():
@@ -112,7 +112,17 @@ def test_places_have_a_color_and_can_be_spoken():
     assert r["joins"][3]["tight"] and r["joins"][3]["group"] == "h"  # told 和 him 中间的空格也画线
 
 
-def test_weak_words_are_grouped_by_why():
-    by = {p["pid"]: p for p in annotate("I need to see the doctor and him.")["places"] if p["kind"] == "weak"}
-    assert set(by) == {"weak:prep", "weak:art", "weak:conj"}
-    assert "介词" in by["weak:prep"]["note"] and by["weak:prep"]["say"] is None
+def test_weak_words_play_in_the_original_phrase():
+    result = annotate("I need to see the doctor and him.")
+    weak = {p["say"]: p for p in result["places"] if p["kind"] == "weak"}
+    assert set(weak) == {"to see", "the doctor", "and him"}
+    assert weak["to see"]["note"] == "to 轻轻带过，接着读 see。"
+    assert weak["to see"]["pid"] in {seg["pid"] for seg in result["words"][2]["segs"]}
+
+
+def test_repeated_reductions_are_attached_to_their_own_occurrence():
+    places = annotate("I don't know, I don't know.")["places"]
+    pairs = [p for p in places if p["text"] == "don't know"]
+    assert len(pairs) == 2
+    assert len({p["pid"] for p in pairs}) == 2
+    assert all(p["kind"] == "reduce" and "dunno" in p["note"] for p in pairs)

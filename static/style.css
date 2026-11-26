@@ -1543,38 +1543,40 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .fm-ul.fm-h { text-decoration-color: var(--k-h); }
 .fm-ul.fm-red { text-decoration-color: var(--k-red); }
 .fm-ul.fm-weak { text-decoration-color: color-mix(in srgb, var(--muted) 80%, transparent); text-decoration-style: dotted; text-decoration-thickness: 2px; }
-/* 播放：一个圆形播放键（播放时变暂停），旁边一个小的「慢速」开关，整句和短语都按它的速度读 */
-.pr-ctl { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
-.pr-play { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; padding: 0 0 0 2px;
-  background: var(--text); color: var(--card); cursor: pointer; transition: transform .15s ease; }
-.pr-play.playing { padding: 0; }
-.pr-play:active { transform: scale(.94); }
-.pr-play.busy { opacity: .55; }
-.pr-speed { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
-.pr-speed[aria-pressed="true"] { color: var(--text); border-color: color-mix(in srgb, var(--text) 50%, transparent); background: color-mix(in srgb, var(--text) 8%, transparent); }
-.pr-speed[aria-pressed="true"]::before { content: "✓ "; }
-button.fm-ph.playing i { opacity: 1; animation: fm-busy 1s ease-in-out infinite; }
-.fm-places { list-style: none; margin: 8px 0 0; padding: 0; }
-.fm-places li { display: grid; justify-items: start; gap: 2px; padding: 10px 8px; margin: 0 -8px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 10px; }
-.fm-places li:first-child { border-top: 0; }
-.fm-ph { font-family: Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 600; padding: 0; border: 0; background: none; text-align: left; }
-button.fm-ph { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-button.fm-ph i { font-style: normal; font-size: 10px; opacity: .55; }
-button.fm-ph.busy i { animation: fm-busy .8s ease-in-out infinite; }
-@keyframes fm-busy { 50% { opacity: .1; } }
+/* 词组本身就是常速播放入口，右侧独立慢放。 */
+.pr-controls { display: inline-flex; align-items: center; max-width: 100%; gap: 2px; }
+.pr-body > .pr-controls { margin: 5px 0 12px; }
+.pr-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 44px; border: 0; padding: 0 12px; background: transparent; color: var(--text);
+  border-radius: 12px; font: inherit; cursor: pointer; touch-action: manipulation; }
+.pr-body > .pr-controls .pr-listen { background: var(--text); color: var(--card); font-size: 14px; font-weight: 600; }
+.pr-controls .pr-slow { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.pr-symbol { display: inline-grid; place-items: center; }
+.pr-symbol svg { width: 16px; height: 16px; }
+.pr-controls button[data-state], .pr-controls button:active { background: color-mix(in srgb, var(--text) 10%, var(--card)); color: var(--text); }
+.pr-controls button[data-state="loading"] { opacity: .55; }
+.pr-controls button[data-state="playing"].pr-slow { box-shadow: inset 0 -2px currentColor; }
+.pr-controls button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.fm-places { list-style: none; margin: 0; padding: 0; }
+.fm-places li { padding: 6px 0 11px; border-top: 1px solid var(--border); }
+.fm-places .pr-controls { width: 100%; justify-content: space-between; }
+.fm-places .pr-listen { min-width: 0; justify-content: start; padding-left: 0; text-align: left; }
+.fm-places .pr-symbol { color: var(--muted); }
+.fm-ph { font: 600 18px Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
 .fm-ph.fm-link { color: var(--k-link); } .fm-ph.fm-t { color: var(--k-t); } .fm-ph.fm-y { color: var(--k-y); }
 .fm-ph.fm-h { color: var(--k-h); } .fm-ph.fm-red { color: var(--k-red); } .fm-ph.fm-weak { color: var(--muted); font-weight: 400; }
-.fm-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.fm-note { display: block; font-size: 14px; color: var(--muted); line-height: 1.5; }
 .fm-none { color: var(--muted); font-size: 13px; }
 .fm-flash { animation: fm-flash 1.2s ease-out; }
 @keyframes fm-flash { from { background: color-mix(in srgb, var(--text) 10%, transparent); } to { background: transparent; } }
-@media (prefers-reduced-motion: reduce) { .fm-flash, button.fm-ph.busy i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fm-flash { animation: none; } }
 .pr-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
 .pr-row button, .pr-word-play { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 14px; }
 .pr-rec { width: 100%; border: 0; border-radius: 999px; padding: 14px; font-size: 16px; font-weight: 600; background: var(--primary); color: var(--primary-text); }
 .pr-rec.live { background: var(--danger); animation: pr-pulse 1.2s ease-in-out infinite; }
 @keyframes pr-pulse { 50% { opacity: .75; } }
 @media (prefers-reduced-motion: reduce) { .pr-rec.live { animation: none; } }
+.pr-status:empty { display: none; }
 .pr-status { min-height: 1.4em; margin: 8px 0 0; font-size: 13px; color: var(--muted); text-align: center; }
 .pr-scores { display: flex; align-items: flex-end; gap: 18px; margin: 6px 0 8px; }
 .pr-scores div { display: flex; flex-direction: column; align-items: center; }
