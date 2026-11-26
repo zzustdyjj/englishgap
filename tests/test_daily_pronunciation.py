@@ -3,7 +3,7 @@ from datetime import timedelta
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypatch):
+def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypatch, tmp_path):
     from app.api import pronunciation as pn
     app = FastAPI()
     identity = {"id": "owner", "username": "first001"}
@@ -15,7 +15,13 @@ def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypa
     c = TestClient(app)
     monkeypatch.setattr(pn.config, "ACCOUNTS_ENABLED", True)
     monkeypatch.setenv("ENGLISHGAP_CHANNEL", "first001")
-    paths = ["course", "videos", "reader.js", "reader.css", "audio/last-percent/full", "audio/last-percent/1"]
+    package = tmp_path / "test.apk"
+    monkeypatch.setattr(pn, "ANDROID_PACKAGE", package)
+    assert c.get("/api/pronunciation/android-release").status_code == 404
+    package.write_bytes(b"test")
+    assert c.get("/api/pronunciation/android-release").json() == {"version":pn.ANDROID_VERSION,"url":"/android-update"}
+    paths = ["course", "videos", "reader.js", "reader.css", "audio/last-percent/full", "audio/last-percent/1",
+             "android-release", "android-preview.apk"]
     for path in paths:
         assert c.get("/api/pronunciation/" + path).status_code == 200
     assert c.get("/api/pronunciation/audio/last-percent/123").status_code == 404

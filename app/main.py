@@ -78,6 +78,12 @@ from .api.practice import available as practice_available, router as practice_ro
 app.include_router(practice_router)
 from .api import pronunciation
 app.include_router(pronunciation.router)
+@app.get("/android-update")
+def android_download(request: Request):
+    pronunciation.require_preview(request)
+    return pronunciation.android_preview()
+
+
 pronunciation.video_daily.start()
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:

@@ -11,6 +11,8 @@ from .. import config, daily, daily_pronunciation as video_daily
 
 ROOT = config.BASE_DIR / "app" / "pronunciation"
 START = date(2026, 11, 26)
+ANDROID_VERSION = "1.0.10"
+ANDROID_PACKAGE = ROOT / "android" / f"SaturnEnglish-{ANDROID_VERSION}.apk"
 
 
 def enabled(request: Request):
@@ -90,9 +92,16 @@ def reader_script():
     return FileResponse(ROOT / "reader.js", media_type="application/javascript")
 
 
+@router.get("/android-release")
+def android_release():
+    if not ANDROID_PACKAGE.is_file():
+        raise HTTPException(404)
+    return {"version": ANDROID_VERSION, "url": "/android-update"}
+
+
 @router.get("/android-preview.apk")
 def android_preview():
-    package = ROOT / "android" / "SaturnEnglish-1.0.10.apk"
+    package = ANDROID_PACKAGE
     if not package.is_file():
         raise HTTPException(404)
     return FileResponse(package, filename=package.name, media_type="application/vnd.android.package-archive")

@@ -5008,10 +5008,44 @@ function renderSettingsList() {
     setGroup("外观", // 深浅主题在功能栏左下角（太阳 / 月亮）
       setRow({ label: "Iris 醒来的样子", value: IRIS_STYLES.find(([k]) => k === irisStyle())?.[1], onclick: pickIrisStyle })),
     setGroup("对话", setRow({ label: "垃圾箱", sub: "移入后保留七天，可恢复单条消息", onclick: () => openSettingsView("trash") })),
+    PAGES.pronunciation && setGroup("应用", setRow({ label: "检查更新", onclick: checkAndroidUpdate })),
     h("p", { id: "app-version", class: "muted app-version" }, appVersionText()));
 }
 let appVersion = "";
 const appVersionText = () => `Saturn English${appVersion ? ` ${appVersion}` : ""}`;
+
+async function checkAndroidUpdate(event) {
+  const row = event.currentTarget;
+  row.disabled = true;
+  try {
+    const native = irisPlugin();
+    const [release, installed] = await Promise.all([
+      api("/api/pronunciation/android-release"),
+      native && !appVersion ? native.appInfo().catch(() => null) : null
+    ]);
+    if (!row.isConnected || currentPage !== "settings") return;
+    const version = appVersion || installed?.version;
+    if (version && version.localeCompare(release.version, "en", {numeric:true}) >= 0) {
+      toast(`当前版本 ${version}，已是最新版本`);
+      return;
+    }
+    const url = new URL(release.url, location.origin).href;
+    const action = await chooseDialog(native ?
+      "请在手机浏览器中下载安装包并覆盖安装。如果浏览器提示登录，请使用当前账号登录，再点设置里的「检查更新」。" :
+      "下载后在 Android 手机上打开安装包，即可覆盖安装。",
+      [{label:"取消", value:null}, ...(native ? [{label:"复制地址", value:"copy"}] : []),
+        {label:native ? "用 Chrome 下载" : "下载安装包", value:"download", class:"primary"}],
+      {title:`更新到 ${release.version}`});
+    if (action === "copy") {
+      try { await navigator.clipboard.writeText(url); toast("下载地址已复制，请在手机浏览器中打开"); }
+      catch { await chooseDialog(h("input",{value:url, readonly:true, "aria-label":"下载地址", onclick:e=>e.target.select()}),
+        [{label:"关闭",value:null}],{title:"长按复制下载地址"}); }
+    } else if (action === "download") {
+      location.href = native ? "googlechrome://navigate?url=" + url : url;
+    }
+  } catch { toast("暂时无法检查更新，请稍后重试"); }
+  finally { row.disabled = false; }
+}
 
 // 底部弹出的单选：打勾的是现在用的，点一下就换、收起
 function pickFrom(title, options, current, apply) {
