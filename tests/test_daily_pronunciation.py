@@ -29,6 +29,8 @@ def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypa
     for channel in ["mma", "stable"]:
         monkeypatch.setenv("ENGLISHGAP_CHANNEL", channel)
         assert c.get("/api/pronunciation/course").status_code == 404
+        assert c.get("/api/pronunciation/today").status_code == 404
+        assert c.get("/api/pronunciation/prepared/BV1JV4y1j7md").status_code == 404
 
 
 def test_daily_rotation_and_media(monkeypatch):
@@ -44,3 +46,30 @@ def test_daily_rotation_and_media(monkeypatch):
         assert all(not r.get("target") or r["target"] in r["en"] for r in lesson["lines"])
         for part in ["full", *range(len(lesson["lines"]))]:
             assert (pn.ROOT/"audio"/lesson["id"]/f"{part}.mp3").stat().st_size > 2000
+
+
+def test_daily_video_and_repeated_original(monkeypatch, tmp_path):
+    from app import daily_pronunciation as dp
+    from app.api import pronunciation as pn
+    from app import tenant
+    monkeypatch.setattr(dp.config, "STORAGE_ROOT", tmp_path)
+    day = dp.START
+    sample = "I thought it was lost. There ' s another ticket in my coat."
+    transcript = f"{sample} {sample} 我们看看这个例子。 Check out our new podcast."
+    calls = []
+    monkeypatch.setattr(dp, "extract_transcript", lambda bvid: calls.append(bvid) or transcript)
+    monkeypatch.setattr(dp.google_tts, "synthesize", lambda text: text + ".mp3")
+    monkeypatch.setattr(dp.daily, "day_key", day.isoformat)
+    assert [dp.pick((day + timedelta(days=i)).isoformat())[0] for i in range(3)] == ["Easy","Normal","Hard"]
+    with tenant.scope("owner"):
+        bvid = pn.today_video()["video"]["bvid"]
+        assert not pn.today_video()["lines"] and not calls
+        assert dp.select_lines(transcript) == ["I thought it was lost.", "There's another ticket in my coat."]
+        # Linux uses flock in production. HTTP reads never initiate generation.
+        import sys
+        if sys.platform != "win32":
+            dp.prepare(day.isoformat())
+            dp.prepare(day.isoformat())
+            assert len(pn.today_video()["lines"]) == 2 and calls == [bvid]
+        other = dp.pick((day + timedelta(days=1)).isoformat())[1]["bvid"]
+        assert pn.prepared(other)["lines"] == []

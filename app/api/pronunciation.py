@@ -7,7 +7,7 @@ from functools import lru_cache
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from .. import config, daily
+from .. import config, daily, daily_pronunciation as video_daily
 
 ROOT = config.BASE_DIR / "app" / "pronunciation"
 START = date(2026, 11, 26)
@@ -46,6 +46,40 @@ def course():
 def videos():
     return FileResponse(ROOT / "bigshot.json", media_type="application/json",
                         headers={"Cache-Control": "private, no-cache"})
+
+
+def practice_for(bvid):
+    lesson = video_daily.read_lesson(bvid)
+    if not lesson:
+        return []
+    return [{"text": text, "audio": f"/api/pronunciation/clips/{bvid}/{i}"}
+            for i, text in enumerate(lesson["lines"])]
+
+
+@router.get("/today")
+def today_video():
+    day = daily.day_key()
+    level, video = video_daily.pick(day)
+    return {"day": day, "level": level, "video": video, "lines": practice_for(video["bvid"])}
+
+
+@router.get("/prepared/{bvid}")
+def prepared(bvid: str):
+    try:
+        return {"lines": practice_for(bvid)}
+    except ValueError:
+        raise HTTPException(404)
+
+
+@router.get("/clips/{bvid}/{index}")
+def demo_audio(bvid: str, index: int):
+    try:
+        lesson = video_daily.read_lesson(bvid)
+    except ValueError:
+        raise HTTPException(404)
+    if not lesson or not 0 <= index < len(lesson["audio"]):
+        raise HTTPException(404)
+    return FileResponse(config.UPLOAD_DIR / lesson["audio"][index], media_type="audio/mpeg")
 
 
 @router.get("/reader.js")

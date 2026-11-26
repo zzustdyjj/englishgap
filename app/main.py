@@ -78,6 +78,7 @@ from .api.practice import available as practice_available, router as practice_ro
 app.include_router(practice_router)
 from .api import pronunciation
 app.include_router(pronunciation.router)
+pronunciation.video_daily.start()
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
     async def __call__(self, scope, receive, send):
@@ -128,7 +129,7 @@ BUILD = frontend_build(config.BASE_DIR / "static")
 @app.get("/api/version")
 def version(request: Request):
     build = BUILD + '-voice-scope1-' + voice_rollout.release(getattr(request.state, 'account', None))
-    return {"build": build + ("-daily-pron2" if pronunciation.enabled(request) else "")}
+    return {"build": build + ("-daily-pron3" if pronunciation.enabled(request) else "")}
 
 
 def _https(request: Request) -> bool:

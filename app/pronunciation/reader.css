@@ -21,3 +21,13 @@
 .pn-lesson-title {font-size:14px;line-height:1.45}
 .pn-row time {font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .pn-more {width:100%;min-height:48px;border:0;background:transparent}
+.pn-today-bar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;color:var(--muted);font-size:14px}
+.pn-today-bar button {padding:8px 0 8px 10px;background:transparent;border:0;min-height:44px}
+.pn-today-bar h2 {color:var(--text)}
+.pn-drills:not(:empty) {margin:16px 0 26px}
+.pn-drills h4 {color:var(--muted);font-size:14px;margin:0 0 5px}
+.pn-line {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--border)}
+.pn-line span {font-size:18px;line-height:1.5}
+#page-pronunciation .pn-demo {flex:none;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:50%;width:44px;height:44px}
+#page-pronunciation .pn-demo[aria-pressed=true] {color:var(--primary);border-color:currentColor}
+.pn-notice {color:var(--muted);font-size:14px}
