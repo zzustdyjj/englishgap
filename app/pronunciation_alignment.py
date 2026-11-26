@@ -10,10 +10,9 @@ from tempfile import TemporaryDirectory
 from . import config, materials
 
 
-def analyze_audio(bvid, boards, saved_transcript=None):
+def analyze_audio(bvid):
     runtime = Path(os.getenv("PRONUNCIATION_STT_DIR", "/opt/englishgap/tools/pronunciation-stt"))
     script = Path(__file__).resolve().parents[1] / "scripts" / "pronunciation_stt.py"
-    opening = max(0, min((b["sample_second"] for b in boards), default=0) - 2)
     with TemporaryDirectory(prefix="pronunciation-asr-") as directory:
         wav = Path(directory) / "video.wav"
         out = Path(directory) / "asr.json"
@@ -26,15 +25,14 @@ def analyze_audio(bvid, boards, saved_transcript=None):
             source.unlink(missing_ok=True)
         command = ["nice", "-n", "12", str(runtime / "venv/bin/python")]
         env = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
-        if saved_transcript is None:
-            subprocess.run([*command, str(script), str(wav), str(runtime / "base.bin"),
-                            str(opening), str(out)], check=True,
-                           timeout=max(300, materials.MAX_LINK_MINUTES * 120), env=env)
-            saved_transcript = json.loads(out.read_text(encoding="utf-8"))
-        times = [b["sample_second"] for b in boards]
-        subprocess.run([*command, str(script.with_name("pronunciation_replays.py")),
-                        str(wav), json.dumps(times), str(out)], check=True, timeout=240, env=env)
-        return {**saved_transcript, "replays": json.loads(out.read_text(encoding="utf-8"))}
+        scan = subprocess.run([*command, str(script.with_name("pronunciation_audio_scan.py")), str(wav)],
+                              check=True, capture_output=True, timeout=600, env=env)
+        spans = json.loads(scan.stdout)
+        if not spans:
+            return {"repeat_spans": [], "segments": [], "opening_end": 0}
+        subprocess.run([*command, str(script), str(wav), str(runtime / "base.bin"),
+                        "26", str(out), "--reference"], check=True, timeout=600, env=env)
+        return {**json.loads(out.read_text(encoding="utf-8")), "repeat_spans": spans}
 
 
 def words(text):
@@ -57,10 +55,15 @@ def verify(boards, transcript):
     for board in boards:
         text = board["text"]
         tokens = words(text)
+        if board.get("uncertain_words"):
+            review.append({**board, "reason": "uncertain_local_ocr"})
+            continue
         # Try each plausible starting position. Comparing to a whole repeated
         # passage can otherwise join two separate replays into a false match.
-        replay = transcript.get("replays", {}).get(str(board["sample_second"]))
+        nearby = [r for r in transcript.get("repeat_spans", [])
+                  if 0 <= board["sample_second"] - r["replay"] <= r["seconds"] + 16]
         best = (0., False, 0, 0)
+        anchor = None
         for start, token in enumerate(reference):
             if token not in tokens[:4]:
                 continue
@@ -72,15 +75,22 @@ def verify(boards, transcript):
             hits = sum(b.size for b in blocks)
             score = min(hits / len(tokens), hits / (hi - lo))
             lo, hi = start + lo, start + hi
-            corroborated = bool(replay and timestamps[lo]["start"] <= replay["original_second"]
-                                < timestamps[hi-1]["end"])
+            replay = next((r for r in nearby if timestamps[lo]["start"] < r["source"] + r["seconds"]
+                           and timestamps[hi-1]["end"] > r["source"]), None)
+            corroborated = replay is not None
             if (score, corroborated) > best[:2]:
                 best = (score, corroborated, lo, hi)
+                anchor = replay
         score, corroborated, lo, hi = best
         # Short generic fragments need exact evidence. Leave weak candidates
         # for review rather than speaking an invented or unrelated example.
         if len(tokens) < 2 or score < (1 if len(tokens) < 6 else .70):
             review.append({**board, "reason": "weak_opening_match", "match": round(score, 3)})
+            continue
+        # Closing recaps can repeat a board with a different underline or one OCR typo.
+        if any(SequenceMatcher(None, tokens, words(prior["text"]), autojunk=False).ratio() >= .90
+               and timestamps[lo]["start"] <= prior["source_segment_end"]
+               and timestamps[hi-1]["end"] >= prior["source_segment_start"] for prior in accepted):
             continue
         matched = " " + " ".join(reference[lo:hi]) + " "
         def unlink(match):
@@ -100,5 +110,5 @@ def verify(boards, transcript):
         accepted.append({**board, "text": text, "match": round(score, 3),
                          "source_segment_start": timestamps[lo]["start"],
                          "source_segment_end": timestamps[hi-1]["end"],
-                         "replay_anchor": replay if corroborated else None})
+                         "replay_anchor": anchor})
     return accepted, review

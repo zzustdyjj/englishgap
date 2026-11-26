@@ -102,16 +102,17 @@ def prepare_video(day, bvid):
         if previous.get("day") == day and (previous["count"] >= 4 or time.time()-previous["time"] < 1800):
             return
         write_json(attempt, {"day":day,"time":time.time(),"count":1+(previous.get("count",0) if previous.get("day")==day else 0)})
-        draft = dest / "board-text-v1.json"
+        evidence = dest / "local-audio-v1.json"
+        if not evidence.exists():
+            write_json(evidence, pronunciation_alignment.analyze_audio(bvid))
+        transcript = json.loads(evidence.read_text(encoding="utf-8"))
+        draft = dest / "local-board-v1.json"
         if not draft.exists():
-            write_json(draft, pronunciation_scenes.extract(bvid))
+            write_json(draft, pronunciation_scenes.extract(bvid, transcript))
         boards = json.loads(draft.read_text(encoding="utf-8"))
-        asr = dest / "whisper-v1.json"
-        transcript = json.loads(asr.read_text(encoding="utf-8")) if asr.exists() else None
-        if transcript is None or "replays" not in transcript:
-            transcript = pronunciation_alignment.analyze_audio(bvid, boards, transcript)
-            write_json(asr, transcript)
         confirmed, review = pronunciation_alignment.verify(boards, transcript)
+        if not transcript.get("repeat_spans") and not boards:
+            review.append({"reason":"no_acoustic_anchor"})
         lines = [board["text"] for board in confirmed]
         audio = [google_tts.synthesize(line) for line in lines]
         write_json(dest / "confirmed-v1.json", {"lines":lines, "audio":audio, "boards":confirmed, "review":review})

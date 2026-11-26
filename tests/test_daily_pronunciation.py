@@ -63,12 +63,13 @@ def test_daily_video_by_teaching_board(monkeypatch, tmp_path):
     sample = "I thought it was lost. There's another ticket in my coat."
     hard = dp.level_choices(day.isoformat())["Hard"]["bvid"]
     calls = []
-    def extract(bvid):
+    def extract(bvid, transcript):
         calls.append(bvid)
         return [] if bvid == hard else [{"sample_second":48, "text":sample}]
     monkeypatch.setattr(dp.pronunciation_scenes, "extract", extract)
     monkeypatch.setattr(dp.pronunciation_alignment, "analyze_audio", lambda *_: {
-        "opening_end": 40, "replays": {}, "segments": [{"start": 2, "end": 10, "text": sample}]})
+        "opening_end": 40, "repeat_spans": [{"source":2, "replay":42, "seconds":5}],
+        "segments": [{"start": 2, "end": 10, "text": sample}]})
     monkeypatch.setattr(dp.google_tts, "synthesize", lambda text: text + ".mp3")
     monkeypatch.setattr(dp.daily, "day_key", day.isoformat)
     assert [dp.pick((day + timedelta(days=i)).isoformat())[0] for i in range(3)] == ["Easy","Normal","Hard"]

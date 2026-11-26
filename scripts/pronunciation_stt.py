@@ -8,10 +8,13 @@ import numpy as np
 from pywhispercpp.model import Model
 
 
-def transcribe(path, model_path, opening_end):
+def transcribe(path, model_path, opening_end, reference_only=False):
     with wave.open(str(path), "rb") as wav:
         assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
-        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+        frames = wav.getnframes()
+        if reference_only:
+            frames = min(frames, 90 * 16000)
+        samples = np.frombuffer(wav.readframes(frames), dtype="<i2")
     model = Model(str(model_path), n_threads=1, print_progress=False, print_realtime=False)
     rate = 16000
     opening = min(len(samples), int(opening_end * rate))
@@ -32,6 +35,8 @@ def transcribe(path, model_path, opening_end):
             pos = end
             continue
         language = "en" if pos < opening else model.auto_detect_language(chunk, n_threads=1)[0][0]
+        if reference_only and language != "en":
+            break
         for seg in model.transcribe(chunk, language=language, detect_language=False,
                                     no_context=True, translate=False):
             start = max(0, seg.t0 / 100)
@@ -43,10 +48,10 @@ def transcribe(path, model_path, opening_end):
     if not rows:
         raise ValueError("Empty transcription")
     return {"engine": "whisper.cpp/base-q5_1", "duration": len(samples) / rate,
-            "opening_end": opening / rate, "segments": rows}
+            "opening_end": pos / rate if reference_only else opening / rate, "segments": rows}
 
 
 if __name__ == "__main__":
-    audio, weights, seconds, output = sys.argv[1:]
-    result = transcribe(Path(audio), Path(weights), float(seconds))
+    audio, weights, seconds, output = sys.argv[1:5]
+    result = transcribe(Path(audio), Path(weights), float(seconds), "--reference" in sys.argv[5:])
     Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
