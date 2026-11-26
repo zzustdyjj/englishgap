@@ -6,6 +6,13 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.webkit.WebView;
 import android.webkit.RenderProcessGoneDetail;
+import android.util.Log;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.util.Collections;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
@@ -34,6 +41,18 @@ public class MainActivity extends BridgeActivity {
         setBarStyle(true);
         preferHighRefreshRate();
         WebView webView = getBridge().getWebView();
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    getAssets().open("pronunciation-player.js"), "UTF-8"))) {
+                StringBuilder script = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) script.append(line).append('\n');
+                WebViewCompat.addDocumentStartJavaScript(webView, script.toString(),
+                        Collections.singleton("https://player.bilibili.com"));
+            } catch (IOException e) {
+                Log.w("Saturn", "Pronunciation media integration unavailable", e);
+            }
+        }
         getBridge().addWebViewListener(new WebViewListener(){
             @Override public void onPageStarted(WebView view){IrisPlugin.resetConversation(MainActivity.this);}
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){IrisPlugin.resetConversation(MainActivity.this);return false;}

@@ -11,6 +11,49 @@
   document.querySelector("#page-grouped-review").before(page);
   let groups, group, video, stage, list, more, count, request = 0;
   let today, dailyLevel, audio, activeButton, drills, poll;
+  const playerOrigin = "https://player.bilibili.com";
+  const mediaChannel = "saturn-pron-video-v1";
+  let frame, connected = false, pauseReply, nextPause = 0;
+  function position(bvid) {
+    try { return Math.max(0, Number(localStorage.getItem(storageKey + "." + bvid)) || 0); }
+    catch { return 0; }
+  }
+  function dropFrame() {
+    frame?.remove();
+    frame = null;
+    connected = false;
+    pauseReply?.finish(false);
+  }
+  function tell(type, id) {
+    frame?.contentWindow?.postMessage({channel:mediaChannel, bvid:video.bvid, type, id},playerOrigin);
+  }
+  window.addEventListener("message", e => {
+    const m = e.data;
+    if (!frame || e.source !== frame.contentWindow || e.origin !== playerOrigin ||
+        m?.channel !== mediaChannel || m.bvid !== frame.dataset.bvid) return;
+    connected = true;
+    if (m.type === "ready") return;
+    if (m.type === "play" || m.type === "playing") stopDemo();
+    if (Number.isFinite(m.position) && m.duration > 0 && m.position <= m.duration && m.position >= 0) {
+      try {
+        const key = storageKey + "." + m.bvid;
+        if (m.type === "ended") localStorage.removeItem(key);
+        else if (m.position >= 1 || m.type === "seeked") localStorage.setItem(key, String(Math.floor(m.position)));
+      } catch {}
+    }
+    if (m.type === "paused" && pauseReply && m.id === pauseReply.id) pauseReply.finish(true);
+  });
+  function pauseVideo() {
+    if (!frame) return Promise.resolve(true);
+    if (!connected) { poster(); return Promise.resolve(false); }
+    pauseReply?.finish(false);
+    return new Promise(resolve => {
+      const id = ++nextPause;
+      const timer = setTimeout(() => { poster(); }, 550);
+      pauseReply = {id, finish(ok) { clearTimeout(timer); pauseReply = null; resolve(ok); }};
+      tell("pause", id);
+    });
+  }
   let inHub = false, moving = false;
   const levels = ["Easy", "Normal", "Hard"];
   let saved = {};
@@ -26,12 +69,16 @@
   }
   function play() {
     stopDemo();
-    stage.replaceChildren(h("iframe", {
-      src:"https://player.bilibili.com/player.html?bvid=" + video.bvid + "&p=1&autoplay=1&danmaku=0",
+    dropFrame();
+    frame = h("iframe", {
+      src:playerOrigin + "/player.html?bvid=" + video.bvid + "&p=1&autoplay=1&danmaku=0&saturnPractice=1&t=" + position(video.bvid),
+      "data-bvid":video.bvid, onload:() => tell("hello"),
       title:video.title, allow:"autoplay; fullscreen; picture-in-picture", allowfullscreen:""
-    }));
+    });
+    stage.replaceChildren(frame);
   }
   function poster() {
+    dropFrame();
     stage.replaceChildren(button([picture(video, 960), h("span",{class:"pn-play","aria-hidden":"true"},"▶")],
       play, {class:"pn-poster","aria-label":"播放 " + video.title}));
   }
@@ -66,21 +113,22 @@
       return;
     }
     for (const line of lines) {
-      const btn = button("▶", () => {
+      const btn = button("▶", async () => {
         const wasPlaying = activeButton === btn;
         stopDemo();
         if (wasPlaying) return;
-        if (stage.querySelector("iframe")) poster();
         const current = audio = new Audio(line.audio);
         activeButton = btn;
         btn.textContent = "■";
         btn.setAttribute("aria-pressed","true");
-        current.onended = stopDemo;
+        current.onended = () => { if (audio === current) stopDemo(); };
         const fail = () => {
           if (audio !== current) return;
           stopDemo(); toast("示范音频加载失败，请重试");
         };
         current.onerror = fail;
+        await pauseVideo();
+        if (audio !== current) return;
         current.play().catch(fail);
       }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
       drills.append(h("div",{class:"pn-line"},h("span",{lang:"en"},line.text),btn));
@@ -117,6 +165,8 @@
     slider.oninput = mark;
     slider.onchange = () => {
       dailyLevel = levels[Number(slider.value)];
+      saved.daily = {day:today.day, level:dailyLevel};
+      try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch {}
       showToday();
       page.querySelector(".pn-selector input").focus({preventScroll:true});
     };
@@ -126,7 +176,7 @@
     const trigger = event.currentTarget;
     const content = h("div",{},
       h("p",{},"先看视频，听原片里的人怎么说。再点英文句子旁的 ▶ 听示范，跟着读一遍。"),
-      h("p",{},"左右滑动难度可换视频。每天选一集制作逐句跟读，之前做好的示范也可以重听。"),
+      h("p",{},"每天三个难度各选一集做跟读。左右滑动切档，之前做好的示范也可以重听。"),
       h("p",{},"想自己选一集，点右上角的四格图标，三个难度的完整合集都在里面。"));
     chooseDialog(content,[{label:"知道了", value:true}],{title:"发音怎么练"}).then(() => trigger.focus());
   }
@@ -145,17 +195,17 @@
     drills = h("section",{class:"pn-drills"});
     page.replaceChildren(toolbar(), ...playerNodes(), drills);
     poster(); updateCaption();
-    if (dailyLevel !== today.level) { showPrepared(video); return; }
-    renderLines(today.lines, true);
+    const lines = today.practice[dailyLevel];
+    renderLines(lines, true);
     const id = request;
-    if (!today.lines.length) {
+    if (!lines.length) {
       const refresh = async () => {
         try {
           const fresh = await api(base + "/today");
           if (request !== id) return;
           if (fresh.day !== today.day) { today = fresh; dailyLevel = today.level; showToday(); return; }
           today = fresh;
-          if (today.lines.length) { renderLines(today.lines); return; }
+          if (today.practice[dailyLevel].length) { renderLines(today.practice[dailyLevel]); return; }
         } catch {}
         if (request === id) poll = setTimeout(refresh, 60000);
       };
@@ -247,7 +297,7 @@
       const data = await api(base + "/today");
       if (id !== request || page.classList.contains("hidden")) return;
       today = data;
-      dailyLevel = today.level;
+      dailyLevel = saved.daily?.day === today.day && levels.includes(saved.daily.level) ? saved.daily.level : today.level;
       showToday();
     } catch {
       if (id === request) page.replaceChildren(button("课程加载失败，点此重试", load));

@@ -60,8 +60,10 @@ def practice_for(bvid):
 def today_video():
     day = daily.day_key()
     level, video = video_daily.pick(day)
-    return {"day": day, "level": level, "video": video, "lines": practice_for(video["bvid"]),
-            "levels": video_daily.level_choices(day)}
+    choices = video_daily.level_choices(day)
+    lines = {key: practice_for(v["bvid"]) for key, v in choices.items()}
+    return {"day": day, "level": level, "video": video, "lines": lines[level],
+            "levels": choices, "practice": lines}
 
 
 @router.get("/prepared/{bvid}")
@@ -86,6 +88,14 @@ def demo_audio(bvid: str, index: int):
 @router.get("/reader.js")
 def reader_script():
     return FileResponse(ROOT / "reader.js", media_type="application/javascript")
+
+
+@router.get("/android-preview.apk")
+def android_preview():
+    package = ROOT / "android" / "SaturnEnglish-1.0.10.apk"
+    if not package.is_file():
+        raise HTTPException(404)
+    return FileResponse(package, filename=package.name, media_type="application/vnd.android.package-archive")
 
 
 @router.get("/reader.css")

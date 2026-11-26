@@ -75,6 +75,7 @@ def test_daily_video_and_repeated_original(monkeypatch, tmp_path):
         if sys.platform != "win32":
             dp.prepare(day.isoformat())
             dp.prepare(day.isoformat())
-            assert len(pn.today_video()["lines"]) == 2 and calls == [bvid]
+            assert all(len(lines) == 2 for lines in pn.today_video()["practice"].values())
+            assert calls == [v["bvid"] for v in dp.level_choices(day.isoformat()).values()]
         other = dp.pick((day + timedelta(days=1)).isoformat())[1]["bvid"]
         assert pn.prepared(other)["lines"] == []
