@@ -10,7 +10,7 @@
   const page = h("section", {id:"page-pronunciation", class:"page hidden"});
   document.querySelector("#page-grouped-review").before(page);
   let groups, group, video, stage, list, more, count, request = 0;
-  let today, audio, replayButton, drills, poll;
+  let today, loadedDay, audio, replayButton, drills, poll;
   const gapKey = storageKey + ".loopGapTenths";
   const maxGapTenths = 30;
   let looping = false, gapTenths = 1, loopButton, lastClip, replayTimer, endedAt, playbackId = 0;
@@ -513,7 +513,7 @@
         icon("Hub · 视频合集",'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',browse),
         icon("使用说明",'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.5"/>',explain)));
   }
-  function showToday() {
+  function showToday(refreshNow = false) {
     leave();
     video = today.video;
     if (!video) {
@@ -535,16 +535,18 @@
       try {
         const fresh = await api(base + "/feed/today");
         if (request !== id) return;
+        loadedDay = shanghaiStudyDay();
         if (fresh.day !== today.day || fresh.video?.bvid !== today.video?.bvid) {
           today = fresh; showToday(); return;
         }
-        const changed = fresh.status !== today.status || fresh.lines.length !== today.lines.length;
+        const changed = fresh.status !== today.status || JSON.stringify(fresh.lines) !== JSON.stringify(today.lines);
         today = fresh;
         if (changed) renderLines(today.lines, false, today.status);
         poll = setTimeout(refresh, delay());
       } catch { if (request === id) poll = setTimeout(refresh, 60000); }
     }
-    poll = setTimeout(refresh, delay());
+    if (refreshNow) refresh();
+    else poll = setTimeout(refresh, delay());
   }
   async function browse() {
     stopLoop();
@@ -628,13 +630,18 @@
     if (state.awake) sleepIris();
     stopPlayback();
     window.Listen?.pause();
+    groups = null;
+    if (today?.video && loadedDay === shanghaiStudyDay()) {
+      showToday(true);
+      return;
+    }
     const id = ++request;
     page.textContent = "正在打开今日视频…";
     try {
       const data = await api(base + "/feed/today");
       if (id !== request || page.classList.contains("hidden")) return;
       today = data;
-      groups = null;
+      loadedDay = shanghaiStudyDay();
       showToday();
     } catch {
       if (id === request) page.replaceChildren(button("课程加载失败，点此重试", load));

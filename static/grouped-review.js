@@ -6,15 +6,11 @@
   const stage = $("#grouped-review-cards");
   for (const id of ["#grouped-review-progress", "#grouped-review-next", "#grouped-review-tabs"]) $(id).hidden = true;
   const R = ReviewV3;
-  const calendar = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
   const WEEK = "日一二三四五六";
   let deck = [], byId = new Map(), progress, key, account, current = 0, pushTimer = 0;
 
   // 凌晨 4 点前还算前一天（和夜里整理用同一条分界线）
-  function today() {
-    const parts = Object.fromEntries(calendar.formatToParts(new Date(Date.now() - 4 * 3600e3)).map(p => [p.type, p.value]));
-    return [parts.year, parts.month, parts.day].join("-");
-  }
+  const today = shanghaiStudyDay;
   const shortDay = day => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
   function dayText(day) {
     const n = R.daysBetween(day, today());
@@ -44,46 +40,15 @@
   function rail() {
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
-    const bars = es.map((e, i) => h("button", { type: "button", tabindex: "-1",
-      class: ["rv-tick", e.res && "seen", i === current && "now", i && group(e) !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
-      style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-label": `第 ${i + 1} 张` }));
-    const tip = h("div", { class: "rv-rail-tip", hidden: "" });
-    const el = h("nav", { class: "rv-rail", "aria-label": "今天的队列" }, ...bars, tip);
-    const at = y => {
-      let best = 0, d = Infinity;
-      bars.forEach((b, i) => { const r = b.getBoundingClientRect(), e = Math.abs(y - (r.top + r.height / 2)); if (e < d) { d = e; best = i; } });
-      return best;
-    };
-    const showTip = i => {
-      const e = es[i], g = group(e), same = es.filter(x => group(x) === g);
-      tip.textContent = g === "again" ? "再来一次" : `${shortDay(g)} · 第 ${same.indexOf(e) + 1} 张 / 共 ${same.length} 张`;
-      tip.style.top = (bars[i].offsetTop + bars[i].offsetHeight / 2) + "px";
-      tip.hidden = false;
-    };
-    // 竖着拖 = 预览（浮出日期），松手跳过去；点一下 = 跳过去；往右横划交给外面拉出菜单
-    let start = null, dragging = false;
-    el.addEventListener("pointerdown", e => { if (e.isPrimary) start = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
-    el.addEventListener("pointermove", e => {
-      if (!start || start.id !== e.pointerId) return;
-      const dx = e.clientX - start.x, dy = e.clientY - start.y;
-      if (!dragging) {
-        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { start = null; return; }
-        if (Math.abs(dy) < 6) return;
-        dragging = true; el.setPointerCapture(e.pointerId);
-      }
-      const i = at(e.clientY);
-      if (!bars[i].classList.contains("peek")) { bars.forEach(b => b.classList.remove("peek")); bars[i].classList.add("peek"); haptic("tick"); }
-      showTip(i);
-    });
-    el.addEventListener("pointerup", e => {
-      if (!start) return;
-      const i = at(e.clientY);
-      start = null; dragging = false; tip.hidden = true;
-      bars.forEach(b => b.classList.remove("peek"));
-      if (i !== current) { current = i; render(); }
-    });
-    el.addEventListener("pointercancel", () => { start = null; dragging = false; tip.hidden = true; });
-    return el;
+    return h("nav", { class: "rv-rail", "aria-label": "今天的队列" }, ...es.map((e, i) => {
+      const section = group(e);
+      const label = section === "again" ? "再来一次" : section ? shortDay(section) : "";
+      return h("button", { type: "button", class: ["rv-tick", e.res && "seen", i === current && "now",
+        e.kind === "again" && "redo", i && section !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
+        style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-current": i === current ? "step" : null,
+        title: label, "aria-label": `第 ${i + 1} 张 · ${label}`,
+        onclick: () => { if (current !== i) { current = i; haptic("tick"); render(); } } });
+    }));
   }
 
   // 同一段对话里的别的卡（拓展里折叠着）
@@ -106,6 +71,10 @@
     const r = R.pass(JSON.parse(JSON.stringify(progress)), current, today(), Date.now());
     return r?.rating === "grad" ? "毕业" : r?.text || "下一张";
   }
+  function updateCount() {
+    const es = entries(), top = $("#rv-top-count");
+    if (top) top.replaceChildren(String(es.filter(x => x.res).length), h("span", {}, ` / ${es.length}`));
+  }
   function render() {
     const es = entries();
     if (!es.length) return renderDone();
@@ -113,8 +82,7 @@
     if (current < 0 || !es[current]) return renderDone();
     const e = es[current], card = byId.get(e.id);
     const shown = e.shown || !!e.res;
-    const top = $("#rv-top-count");
-    if (top) top.replaceChildren(String(es.filter(x => x.res).length), h("span", {}, ` / ${es.length}`));
+    updateCount();
 
     const head = h("div", { class: "rv-head2" }, h("h2", { class: "rv-q" }, card.reviewPrompt),
       shown && h("button", { type: "button", class: "rv-info-btn", "aria-label": "这张卡的信息", onclick: () => openInfo(card) }, icon(ICON.info)));
@@ -141,7 +109,14 @@
         icon(again ? ICON.done : ICON.again, again ? 2 : 1.8), "还不熟"),
       h("span", { class: "rv-grow" }),
       shown && h("button", { type: "button", class: "rv-next2", onclick: () => advance() }, icon(ICON.left), outcome(e)));
-    stage.replaceChildren(rail(), h("div", { class: "rv-main" }, cardEl, actions));
+    const oldQueue = stage.querySelector(".rv-rail");
+    const offset = oldQueue?.scrollTop || 0;
+    const refocus = oldQueue?.contains(document.activeElement);
+    const queue = rail();
+    stage.replaceChildren(queue, h("div", { class: "rv-main" }, cardEl, actions));
+    const active = queue.querySelector(".now");
+    queue.scrollTop = Math.max(active.offsetTop + active.offsetHeight - queue.clientHeight, Math.min(offset, active.offsetTop));
+    if (refocus) active.focus({ preventScroll: true });
   }
 
   function reveal() {
@@ -185,7 +160,7 @@
     });
   }
   addEventListener("keydown", ev => {
-    if (currentPage !== "grouped-review" || ev.target.closest?.("input, textarea") || !progress) return;
+    if (currentPage !== "grouped-review" || ev.target.closest?.("input, textarea, button") || !stage.querySelector(".rv-card2")) return;
     if (ev.key === "ArrowRight") advance();
     else if (ev.key === "ArrowLeft") back();
     else if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); reveal(); }
@@ -248,10 +223,18 @@
 
   async function load() {
     const epoch = navigationEpoch;
-    stage.replaceChildren(h("p", { class: "empty" }, "正在加载…"));
+    const warm = account && account === state.status.username && progress?.today?.day === today()
+      && !!stage.querySelector(".rv-card2, .rv-done2");
+    if (warm) {
+      if (stage.querySelector(".rv-card2")) updateCount();
+    } else stage.replaceChildren(h("p", { class: "empty" }, "正在加载…"));
     try {
       const [payload, remote] = await Promise.all([api("/api/review/grouped"), api("/api/review/progress").catch(() => ({ progress: null }))]);
       if (epoch !== navigationEpoch) return;
+      const previous = warm ? entries()[current] : null;
+      const sameDeck = warm && JSON.stringify(deck) === JSON.stringify(payload.cards);
+      const previousSave = progress?.savedAt;
+      const previousLength = entries().length;
       deck = payload.cards; byId = new Map(deck.map(c => [c.id, c])); account = payload.account;
       key = `saturn-review-v3:${account}`;
       let local, old;
@@ -264,13 +247,18 @@
         progress = R.migrate(v2, deck);
       }
       R.plan(progress, deck, today());
+      const unchanged = sameDeck && progress.savedAt === previousSave && previousLength === entries().length;
       save();
-      current = Math.max(0, R.next(progress, -1, Date.now()));
-      if (R.next(progress, -1, Date.now()) < 0) return renderDone();
+      const next = R.next(progress, -1, Date.now());
+      if (unchanged && (next < 0) === !!stage.querySelector(".rv-done2")) return;
+      if (next < 0) return renderDone();
+      const selected = entries()[current];
+      if (!previous || previous.id !== selected?.id || previous.kind !== selected?.kind || previous.step !== selected?.step) current = next;
       render();
     } catch (err) {
       console.error(err);
-      if (epoch === navigationEpoch) stage.replaceChildren(h("button", { type: "button", onclick: load }, "复习加载失败，点此重试"));
+      if (epoch === navigationEpoch && warm) toast(err.message, 4000);
+      else if (epoch === navigationEpoch) stage.replaceChildren(h("button", { type: "button", onclick: load }, "复习加载失败，点此重试"));
     }
   }
 

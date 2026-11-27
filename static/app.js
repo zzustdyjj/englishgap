@@ -155,6 +155,13 @@ try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classLi
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const todayKey = () => ymd(new Date(Date.now() - 4 * 3600 * 1000)); // 凌晨 4 点前算前一天
+const studyCalendar = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+});
+function shanghaiStudyDay() {
+  const parts = Object.fromEntries(studyCalendar.formatToParts(new Date(Date.now() - 4 * 3600e3)).map(p => [p.type, p.value]));
+  return [parts.year, parts.month, parts.day].join("-");
+}
 
 // 简单的选择对话框：返回点中的按钮的 value，点遮罩或按 Esc 返回 null
 function chooseDialog(message, buttons, { title } = {}) {
