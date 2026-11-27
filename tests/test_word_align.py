@@ -19,3 +19,15 @@ def test_unknown_words_at_the_edges_are_capped():
 def test_no_room_borrows_a_little_from_neighbours():
     out = wa.fill_unknown({0: [0.0, 0.3], 2: [0.3, 0.6]}, ["a", "X", "b"], 0, 1)
     assert len(out) == 3 and all(a < b for a, b in out) and out[1][1] - out[1][0] >= 0.11
+
+
+def test_tidy_keeps_words_in_order():
+    assert wa.tidy([[0.0, 0.3], [0.25, 0.2], [0.5, 0.6]], 0, 1) == [[0.0, 0.3], [0.3, 0.33], [0.5, 0.6]]
+
+
+def test_recognition_fallback_maps_board_words_onto_heard_words():
+    words = ["they", "are", "a", "help", "they", "are", "a", "help", "yeah"]
+    heard = [["They", 1.0, 1.2], ["are", 1.2, 1.3], ["a", 1.3, 1.35], ["help.", 1.35, 1.7], ["Yeah.", 2.0, 2.3]]
+    assert wa.by_recognition(words, heard, 0.5, 3.0) is None  # 板书写了两遍、只说了一遍：认上的不到七成
+    out = wa.by_recognition(words[4:], heard, 0.5, 3.0)
+    assert out[0] == [1.0, 1.2] and out[-1] == [2.0, 2.3]

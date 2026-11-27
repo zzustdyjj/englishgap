@@ -58,6 +58,33 @@ def fill_unknown(known, words, start, end):
     return out
 
 
+def tidy(times, start, end, least=0.03):
+    """每个词都从上一个词结束处之后开始、结束在开始之后（插值和借位偶尔会挤出倒过来或重叠的时间）。"""
+    out, prev = [], start
+    for a, b in times:
+        a = min(max(a, prev), end - least)
+        b = min(max(b, a + least), end)
+        out.append([round(a, 3), round(b, 3)])
+        prev = b
+    return out
+
+
+def by_recognition(words, heard, start, end, least=0.7):
+    """强制对齐不成功时（板书和实际说的有出入，比如重复的次数不同）：拿语音识别听到的词和时间，
+    按顺序把板书的词认上去，认不上的插在邻居之间。heard: [[word, a, b], ...]（只取 start–end 之间的）。"""
+    from difflib import SequenceMatcher
+    norm = lambda w: re.sub(r"[^a-z0-9']", "", spoken(w))
+    said = [h for h in heard if h[2] > start and h[1] < end and norm(h[0])]
+    sm = SequenceMatcher(None, [norm(w) for w in words], [norm(h[0]) for h in said], autojunk=False)
+    known = {}
+    for a, b, size in sm.get_matching_blocks():
+        for k in range(size):
+            known[a + k] = [said[b + k][1], said[b + k][2]]
+    if len(known) < least * len(words):
+        return None
+    return tidy(fill_unknown(known, words, start, end), start, end)
+
+
 def align(wav, rows):
     from pocketsphinx import Decoder
     decoder = Decoder(lm=None, loglevel="ERROR")
@@ -92,8 +119,8 @@ def align(wav, rows):
         if len(known) < 0.8 * len(words):
             result.append(None)  # too much missing to trust
             continue
-        result.append(fill_unknown(known, words, item["start"], item["end"]) if len(known) < len(words)
-                      else [known[k] for k in range(len(words))])
+        result.append(tidy(fill_unknown(known, words, item["start"], item["end"]) if len(known) < len(words)
+                           else [known[k] for k in range(len(words))], item["start"], item["end"]))
     return result
 
 

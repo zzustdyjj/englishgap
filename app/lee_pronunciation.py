@@ -104,26 +104,41 @@ def select_from_catalog(used, page_url, get_page):
         page += 1
 
 
+STRONG = 0.85  # 真重放：分数够高、够长；零星的弱匹配多半是老师讲解时念到原句
+
+
 def board_plan(skeleton):
     """声音骨架（scripts/pronunciation_skeleton.py）→ 每块板书在哪一秒截图、讲的是原素材哪一段。
 
-    骨架：片头、片尾各完整放一遍原素材（source / ending_replay）；中间连着放的重放合成一组（groups），
-    组里最后放的那一段是这次新讲的内容。除了紧挨片尾回放的最后一组，每组结束后就是一块板书。
-    原句范围：从上一块板书讲到的地方，到这一组新讲的末尾（原素材时间）。"""
+    骨架：片头、片尾各完整放一遍原素材（source / ending_replay），中间每次重放（replays：视频时间 ↔ 原素材时间）。
+    相隔不到 3 秒的重放合成一组（先放上一段、紧接着放新的一段）。一组里强匹配的重放放到原素材最远的地方，
+    就是这一组新讲到的位置；组结束后 1.5 秒截板书。紧挨片尾回放的一组是「再完整听一遍」的引子，没有新板书；
+    没有讲到新内容的组（只是复习前面）也不算。"""
     src = skeleton.get("source") or {}
     if not src.get("found"):
         return []
     s0, s1 = src["source"]
     ending = src["ending_replay"][0]
+    groups = []
+    for r in sorted(skeleton.get("replays") or [], key=lambda r: r["video"][0]):
+        if groups and r["video"][0] - max(p["video"][1] for p in groups[-1]) <= 3.0:
+            groups[-1].append(r)
+        else:
+            groups.append([r])
     plan, prev = [], s0
-    for g in skeleton.get("groups") or []:
-        if ending - g["video"][1] <= ENDING_GAP:
+    for parts in groups:
+        strong = [p for p in parts if p["score"] >= STRONG and p["seconds"] >= 4]
+        if not strong:
             continue
-        end = min(s1, g["new_source"][1])
-        if end <= prev + 1:
+        end = max(p["video"][1] for p in parts)
+        # 讲到哪里：组里 4 秒以上的重放放到原素材最远的地方（配了音乐、分数偏低的长重放也算；2 秒的零星匹配不算）
+        reached = min(s1, max(p["source"][1] for p in parts if p["seconds"] >= 4))
+        if ending - end <= ENDING_GAP or reached <= prev + 1:
             continue
-        plan.append({"second": round(g["video"][1] + BOARD_DELAY, 2), "source": [round(prev, 2), round(end, 2)]})
-        prev = end
+        plan.append({"second": round(end + BOARD_DELAY, 2), "source": [round(prev, 2), round(reached, 2)]})
+        prev = reached
+    if plan:
+        plan[-1]["source"][1] = round(s1, 2)  # 板书合起来是整段原素材：最后一块讲到结尾
     return plan
 
 
@@ -358,30 +373,67 @@ def build(video):
         rows = read_boards(dest, work, streams, ff, [b["second"] for b in plan], play_url)
         window = {b["second"]: b["source"] for b in plan}
         align_py = os.getenv("PRONUNCIATION_ALIGN_PYTHON", "/opt/englishgap/tools/pronunciation-align-v1/bin/python")
-        # 每块板书只和它讲的那段原声对齐（前后各多给 1.5 秒），一块对不上不影响别的
-        parts = []
-        for row in rows:
-            a0, a1 = window[row["sample_second"]]
-            parts.append({"text": row["text"], "start": max(0.0, a0 - s0 - 1.5), "end": min(s1 - s0, a1 - s0 + 1.5)})
-        times = []
-        if parts:
+        def align(parts):
             write_json(work/"text.json", parts)
             subprocess.run(["nice", "-n", "12", align_py, str(scripts/"pronunciation_word_align.py"),
                             str(source16), str(work/"text.json"), str(work/"times.json")],
                            check=True, env=env, timeout=300)
-            times = read(work/"times.json")
+            return read(work/"times.json")
+        # 先把所有板书按顺序连起来，和整段原素材一起对齐：板书合起来正好是整段原素材，不用猜每块的边界；
+        # 再按词数拆回每块。整段对不上时，退回每块只和它讲的那段原声对齐（前后各多给 1.5 秒）
+        times = []
+        if rows:
+            counts = [len(WORD.findall(row["text"])) for row in rows]
+            whole = align([{"text": " ".join(row["text"] for row in rows), "start": 0.0, "end": s1 - s0}])[0]
+            if whole and len(whole) == sum(counts):
+                offset = 0
+                for c in counts:
+                    times.append(whole[offset:offset + c])
+                    offset += c
+            else:
+                parts = []
+                for row in rows:
+                    a0, a1 = window[row["sample_second"]]
+                    parts.append({"text": row["text"], "start": max(0.0, a0 - s0 - 1.5), "end": min(s1 - s0, a1 - s0 + 1.5)})
+                times = align(parts)
         length = s1 - s0
         cards = []
         for row, bounds in zip(rows, times or [None for _ in rows]):
             valid = (bounds and len(bounds) == len(WORD.findall(row["text"])) and
                      all(0 <= a < b <= length + 0.01 for a, b in bounds))
             cards.append({**row, "times": bounds if valid else []})
+        # 强制对齐放不上的板书（板书和实际说的有出入）：本机 whisper.cpp 听一遍原素材，按顺序把板书的词认到听到的词上
+        if any(not c["times"] for c in cards):
+            heard = work / "heard.json"
+            try:
+                subprocess.run([*command, str(scripts/"pronunciation_asr_words.py"), str(source16),
+                                str(runtime/"base.bin"), str(heard)], check=True, timeout=600, env=env)
+                said = read(heard)
+                timing = _word_align_helpers()
+                for c in cards:
+                    if c["times"]:
+                        continue
+                    a0, a1 = window[c["sample_second"]]
+                    words = [timing.spoken(w) for w in WORD.findall(c["text"])]
+                    c["times"] = timing.by_recognition(words, said, max(0.0, a0 - s0 - 1.5), min(length, a1 - s0 + 1.5)) or []
+                    c["timed_by"] = "recognition" if c["times"] else None
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                log.info("Pronunciation recognition fallback failed: %s", type(exc).__name__)
         with_audio.replace(dest/"original-v1.wav")
         # 合格：骨架里的每块板书都读出了字（一块没少），每块都对上了原声
         ready = bool(cards) and len(cards) == len(plan) and all(row["times"] for row in cards)
         write_json(dest/"original-v1.json", {"lines": cards, "board_source": BOARD_SOURCE,
                                               "status": "ready" if ready else "needs_review",
                                               "source": [s0, s1], "boards_expected": len(plan)})
+
+
+def _word_align_helpers():
+    """scripts/pronunciation_word_align.py 里的纯 Python 部分（插值、按识别结果认词）；PocketSphinx 只在对齐时才导入。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pronunciation_word_align", config.BASE_DIR / "scripts" / "pronunciation_word_align.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def preparation_slot(now):

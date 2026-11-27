@@ -71,15 +71,29 @@ def test_retry_reserved_video_and_release_only_ready_lessons(tmp_path, monkeypat
             assert response["status"] == "ready" and response["lines"][0]["word_count"] == 1
 
 
+def r(video, source, score=0.95):
+    return {"video": list(video), "source": list(source), "seconds": round(video[1] - video[0], 2), "score": score}
+
+
 def test_board_plan_from_audio_skeleton():
-    """第 991 期实测的骨架：两块板书；最后一组紧挨片尾回放，不算板书。"""
+    """第 991 期实测：两块板书；B 段那几次重放分数偏低但连着强重放，算一组；最后一组紧挨片尾回放，不算。"""
     skeleton = {"source": {"found": True, "source": [1.32, 51.12], "ending_replay": [300.44, 350.24]},
-                "groups": [{"video": [51.12, 65.12], "new_source": [2.2, 16.2]},
-                           {"video": [150.87, 199.94], "new_source": [26.92, 51.09]},
-                           {"video": [290.0, 299.9], "new_source": [40.0, 51.0]}]}
+                "replays": [r((51.12, 65.12), (2.2, 16.2)), r((150.87, 168.62), (2.02, 19.77)),
+                            r((171.37, 180.7), (22.52, 31.85), .61), r((175.77, 199.94), (26.92, 51.09), .68),
+                            r((265.62, 268.14), (9.35, 11.87), .69), r((290.0, 299.9), (40.0, 51.0))]}
     assert board_plan(skeleton) == [{"second": 66.62, "source": [1.32, 16.2]},
-                                    {"second": 201.44, "source": [16.2, 51.09]}]
+                                    {"second": 201.44, "source": [16.2, 51.12]}]
     assert board_plan({"source": {"found": False}}) == []
+
+
+def test_weak_last_replay_does_not_hide_a_board():
+    """第 988 期：第二组最后是一段 2.6 秒的弱匹配；新讲到哪里要看强重放，不然第二块板书会被当成没讲新内容而丢掉。"""
+    skeleton = {"source": {"found": True, "source": [0.0, 31.05], "ending_replay": [314.65, 345.7]},
+                "replays": [r((31.23, 50.3), (0.0, 19.07)), r((157.8, 160.55), (3.33, 6.08), .62),
+                            r((158.8, 176.55), (0.99, 18.74)), r((177.05, 190.18), (17.92, 31.05)),
+                            r((187.98, 190.55), (3.54, 6.11), .69), r((301.3, 314.46), (17.89, 31.05))]}
+    assert board_plan(skeleton) == [{"second": 51.8, "source": [0.0, 19.07]},
+                                    {"second": 192.05, "source": [19.07, 31.05]}]
 
 
 def test_board_runs_keep_letter_marks_and_line_breaks():
