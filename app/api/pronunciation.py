@@ -182,13 +182,14 @@ def feed_videos():
     recent = feed.read(feed.root() / "catalog.json", [])
     day = daily.day_key(datetime.now(feed.BEIJING))
     unique = {v["bvid"]: v for v in [*recent, *feed.assignments(through=day).values()]}
-    groups = [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
-    preview = feed.read(feed.root() / "preview.json", [])
-    if preview:
-        # 验收：批量预先做好的几期，每期都能看板书、点词听
-        groups.insert(0, {"level": "preview", "label": f"验收 · {len(preview)} 期", "preview": True,
-                          "episodes": preview})
-    return groups
+    return [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
+
+
+@router.get("/feed/preview")
+def feed_preview():
+    """验收：批量预先做好的几期（scripts/pronunciation_preview_batch.py），主页面可以选期查看。"""
+    return [{k: v.get(k) for k in ("bvid", "ep", "title", "cover", "seconds", "published", "status")}
+            for v in feed.read(feed.root() / "preview.json", [])]
 
 
 @router.get("/prepared/{bvid}")
