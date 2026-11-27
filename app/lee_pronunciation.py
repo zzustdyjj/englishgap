@@ -15,17 +15,17 @@ import time
 from urllib.parse import urlsplit
 
 
-from . import config, materials
+from . import config, materials, pronunciation_timing as timing
 from .daily_pronunciation import folder, write_json
 
 AUTHOR = 131058159
 LABEL = "英语老师Lee"
 MODEL = "gemini-4-hydrogen"
 PROMPT = Path(__file__).with_name("pronunciation") / "board_prompt.txt"
-BOARD_SOURCE = "skeleton-v2-hydrogen"
-BOARD_DELAY = 1.5  # 一组重放结束后多久截板书：+1 秒画面已是板书，老师的手写标记要到 +3 秒以后才出现
-ENDING_GAP = 2.0  # 离片尾完整回放这么近的一组是「再完整听一遍」的引子，后面没有新板书
+BOARD_SOURCE = "lee-v3-transcript"
 SKELETON = "lee-skeleton-v2.json"
+TRANSCRIPT = "lee-transcript-v1.json"  # 整期阿里云转写：英文逐词、中文逐字，带起止秒
+FRAMES = "lee-frames-v1.json"  # 每个讲解段选出的板书帧
 BOARD_MIN_HEIGHT = 720
 BOARD_PREFERRED_HEIGHT = 1080
 BEIJING = timezone(timedelta(hours=8))
@@ -102,44 +102,6 @@ def select_from_catalog(used, page_url, get_page):
         if len(items) < 30 or (page > 1 and batch[0]["bvid"] in {v["bvid"] for v in episodes[:-len(batch)]}):
             raise ValueError("No unused upload")
         page += 1
-
-
-STRONG = 0.85  # 真重放：分数够高、够长；零星的弱匹配多半是老师讲解时念到原句
-
-
-def board_plan(skeleton):
-    """声音骨架（scripts/pronunciation_skeleton.py）→ 每块板书在哪一秒截图、讲的是原素材哪一段。
-
-    骨架：片头、片尾各完整放一遍原素材（source / ending_replay），中间每次重放（replays：视频时间 ↔ 原素材时间）。
-    相隔不到 3 秒的重放合成一组（先放上一段、紧接着放新的一段）。一组里强匹配的重放放到原素材最远的地方，
-    就是这一组新讲到的位置；组结束后 1.5 秒截板书。紧挨片尾回放的一组是「再完整听一遍」的引子，没有新板书；
-    没有讲到新内容的组（只是复习前面）也不算。"""
-    src = skeleton.get("source") or {}
-    if not src.get("found"):
-        return []
-    s0, s1 = src["source"]
-    ending = src["ending_replay"][0]
-    groups = []
-    for r in sorted(skeleton.get("replays") or [], key=lambda r: r["video"][0]):
-        if groups and r["video"][0] - max(p["video"][1] for p in groups[-1]) <= 3.0:
-            groups[-1].append(r)
-        else:
-            groups.append([r])
-    plan, prev = [], s0
-    for parts in groups:
-        strong = [p for p in parts if p["score"] >= STRONG and p["seconds"] >= 4]
-        if not strong:
-            continue
-        end = max(p["video"][1] for p in parts)
-        # 讲到哪里：组里 4 秒以上的重放放到原素材最远的地方（配了音乐、分数偏低的长重放也算；2 秒的零星匹配不算）
-        reached = min(s1, max(p["source"][1] for p in parts if p["seconds"] >= 4))
-        if ending - end <= ENDING_GAP or reached <= prev + 1:
-            continue
-        plan.append({"second": round(end + BOARD_DELAY, 2), "source": [round(prev, 2), round(reached, 2)]})
-        prev = reached
-    if plan:
-        plan[-1]["source"][1] = round(s1, 2)  # 板书合起来是整段原素材：最后一块讲到结尾
-    return plan
 
 
 class BoardRuns(HTMLParser):
@@ -264,62 +226,87 @@ def board_frame_height(path):
     return int.from_bytes(header[20:24], "big")
 
 
-def capture_board_frames(work, movie, ff, seconds, minimum):
-    for sec in seconds:
-        frame = work / f"board-{sec:.2f}.png"
-        frame.unlink(missing_ok=True)
-        subprocess.run([*ff, "-y", "-ss", str(sec), "-i", str(movie), "-frames:v", "1",
-                        "-threads", "1", str(frame)], check=True, timeout=90)
-        if board_frame_height(frame) < minimum:
-            raise ValueError("Board capture below the requested resolution")
+def board_text(board):
+    parser = BoardRuns()
+    parser.feed(board["html"])
+    parser.close()
+    runs = parser.runs
+    while runs and runs[-1].get("break"):
+        runs.pop()
+    return " ".join("".join(r.get("text", " ") for r in runs).split()), runs
 
 
-def read_boards(dest, work, streams, ff, seconds, play_url):
-    missing = [sec for sec in seconds if board_frame_height(dest/f"board-{sec:.2f}.png") < BOARD_MIN_HEIGHT]
-    if missing:
-        movie = work / "video"
-        for height, url in board_sources(streams, play_url):
-            try:
-                movie.write_bytes(materials._bili_get(url, raw=True))
-                capture_board_frames(work, movie, ff, missing, height)
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                log.info("Pronunciation %sp capture failed: %s", height, type(exc).__name__)
-                continue
-            break
+def transcribe(wav):
+    """Whole-episode Aliyun fun-asr: [{"t", "b", "e", "p"}], English per word and Chinese per character."""
+    import asyncio
+    import wave
+    from . import clips
+    with wave.open(str(wav), "rb") as w:
+        pcm, rate = w.readframes(w.getnframes()), w.getframerate()
+    return asyncio.run(asyncio.wait_for(clips._recognize_ws(pcm, rate), 900))
+
+
+def download_video(streams, play_url, out):
+    for height, url in board_sources(streams, play_url):
+        try:
+            out.write_bytes(materials._bili_get(url, raw=True))
+            return height
+        except OSError as exc:
+            log.info("Pronunciation %sp download failed: %s", height, type(exc).__name__)
+    raise ValueError("No playable 720p or better stream for pronunciation boards")
+
+
+def time_boards(rows, transcript, s0, s1, source16, env):
+    """Step 7: the transcript finds each board word; PocketSphinx refines the edges sentence by sentence."""
+    length = s1 - s0
+    heard_all = [{**w, "b": w["b"] - s0, "e": w["e"] - s0} for w in transcript]
+    for row in rows:
+        a, b = row["source"]
+        row["words"] = WORD.findall(row["text"])
+        heard = timing.english(heard_all, a - s0 - 1.0, b - s0 + 1.0)
+        row["times"], row["how"] = timing.find_words(row["words"], heard)
+        row["timed_by"] = ["transcript" if t else None for t in row["times"]]
+    align_py = os.getenv("PRONUNCIATION_ALIGN_PYTHON", "/opt/englishgap/tools/pronunciation-align-v1/bin/python")
+    script = config.BASE_DIR / "scripts" / "pronunciation_word_align.py"
+
+    def sphinx(requests, name):
+        if not requests:
+            return []
+        work = source16.parent
+        write_json(work / f"{name}.json", requests)
+        subprocess.run(["nice", "-n", "12", align_py, str(script), str(source16), str(work / f"{name}.json"),
+                        str(work / f"{name}-times.json")], check=True, env=env, timeout=300)
+        return read(work / f"{name}-times.json")
+
+    first = [r for n, row in enumerate(rows)
+             for r in timing.refine_requests(n, row["words"], row["times"], row["how"], row["text"], length)]
+    retry = []
+    for req, got in zip(first, sphinx(first, "sentences")):
+        row = rows[req["board"]]
+        span = slice(req["from"], req["to"])
+        if timing.agrees(row["words"][span], row["times"][span], got):
+            timing.apply((row["times"], row["timed_by"]), req, got)
         else:
-            raise ValueError("No playable 720p or better stream for pronunciation boards")
-        for sec in missing:
-            stem = f"board-{sec:.2f}"
-            (dest / (stem + ".json")).unlink(missing_ok=True)
-            (work / (stem + ".png")).replace(dest / (stem + ".png"))
-        log.info("Pronunciation captured new boards at %sp", board_frame_height(dest/f"board-{missing[0]:.2f}.png"))
-    rows = []
-    seen = set()
-    for sec in seconds:
-        stem = f"board-{sec:.2f}"
-        cache = dest / (stem + ".json")
-        image = dest / (stem + ".png")
-        if not cache.is_file():
-            write_json(cache, recognize(image.read_bytes()))
-        board = read(cache)
-        parser = BoardRuns()
-        parser.feed(board["html"])
-        parser.close()
-        runs = parser.runs
-        while runs and runs[-1].get("break"):
-            runs.pop()
-        text = " ".join("".join(r.get("text", " ") for r in runs).split())
-        key = tuple(WORD.findall(text.casefold()))
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        rows.append({"text": text, "runs": runs, "sample_second": sec,
-                     "annotations": board.get("annotations") or []})
-    return rows
+            retry += timing.retry_requests(req, row["words"], row["times"], row["how"], length)
+    for req, got in zip(retry, sphinx(retry, "runs")):
+        row = rows[req["board"]]
+        span = slice(req["from"], req["to"])
+        if timing.agrees(row["words"][span], row["times"][span], got):
+            timing.apply((row["times"], row["timed_by"]), req, got)
+    for row in rows:
+        a, b = row["source"]
+        row["problems"] += timing.checks(row["words"], row["times"], row["how"], a - s0, b - s0)
+    for prev, row in zip(rows, rows[1:]):
+        if prev["times"] and row["times"] and prev["times"][-1] and row["times"][0] and \
+                row["times"][0][0] < prev["times"][-1][1] - 0.3:
+            row["problems"].append("overlaps the previous board")
 
 
-def build(video):
-    """Cache one original waveform and a word index, independent of cloud speech services."""
+def build(video, media=None):
+    """One lesson: full source audio + every teaching board, each word timed on the source audio.
+
+    media: optional local files {"audio": path, "video": path} (batch previews); otherwise downloaded."""
+    media = media or {}
     bvid = video["bvid"]
     dest = folder(bvid)
     dest.mkdir(exist_ok=True, parents=True)
@@ -332,108 +319,98 @@ def build(video):
     streams = signed.get("dash") or {}
     if not streams.get("audio"):
         streams = materials._bili_get(play_url + "&fnval=16")["data"]["dash"]
-    stream = max(streams["audio"], key=lambda s: s["bandwidth"])
     ff = [config.FFMPEG, "-nostdin", "-v", "error", "-threads", "1"]
     scripts = config.BASE_DIR / "scripts"
     runtime = Path(os.getenv("PRONUNCIATION_STT_DIR", "/opt/englishgap/tools/pronunciation-stt"))
     command = ["nice", "-n", "12", str(runtime / "venv/bin/python")]
-    env = {**os.environ, "OPENBLAS_NUM_THREADS":"1", "OMP_NUM_THREADS":"1"}
+    env = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
     with TemporaryDirectory(dir=dest, prefix="original-") as tmp:
         work = Path(tmp)
-        movie = work / "audio"
-        for url in stream_urls(stream):
-            try:
-                movie.write_bytes(materials._bili_get(url, raw=True))
-                break
-            except OSError as exc:
-                log.info("Pronunciation audio download failed: %s", type(exc).__name__)
-        else:
-            raise OSError("No downloadable original audio stream")
+        movie = Path(media["audio"]) if media.get("audio") else work / "audio"
+        if not media.get("audio"):
+            stream = max(streams["audio"], key=lambda s: s["bandwidth"])
+            for url in stream_urls(stream):
+                try:
+                    movie.write_bytes(materials._bili_get(url, raw=True))
+                    break
+                except OSError as exc:
+                    log.info("Pronunciation audio download failed: %s", type(exc).__name__)
+            else:
+                raise OSError("No downloadable original audio stream")
         wav = work / "mono.wav"
         subprocess.run([*ff, "-i", str(movie), "-ar", "16000", "-ac", "1", str(wav)], check=True, timeout=240)
-        # 声音骨架：完整原素材在哪、每组重放之后哪一秒是板书（全在本机算，不调模型）
+        # ② 声音骨架：完整原素材在哪、中间每次重放（本机算）
         skel_path = dest / SKELETON
         if not skel_path.exists():
             out = work / "skeleton"
-            subprocess.run([*command, str(scripts/"pronunciation_skeleton.py"), str(wav), str(out)],
+            subprocess.run([*command, str(scripts / "pronunciation_skeleton.py"), str(wav), str(out)],
                            check=True, timeout=900, env=env, stdout=subprocess.DEVNULL)
-            write_json(skel_path, read(out/"skeleton.json"))
+            write_json(skel_path, read(out / "skeleton.json"))
         skeleton = read(skel_path)
         if not (skeleton.get("source") or {}).get("found"):
             raise LessonNeedsReview("no_full_source")
         s0, s1 = skeleton["source"]["source"]
-        plan = board_plan(skeleton)
-        if not plan:
+        # ③ 整期转写
+        transcript_path = dest / TRANSCRIPT
+        if not transcript_path.exists():
+            write_json(transcript_path, transcribe(wav))
+        transcript = read(transcript_path)
+        # ④ 讲解段：强重放分段 + 段里第一个中文字
+        segs = timing.segments(skeleton, transcript)
+        if not segs:
             raise LessonNeedsReview("no_board")
-        # 手机上点词播放的原声：完整原素材这一段（44.1 kHz）；对齐用同一段的 16 kHz，时间都从这段开头算
+        if any(seg["cue"] is None for seg in segs):
+            raise LessonNeedsReview("segment_without_chinese")
+        # ⑤ 每段选一张手绘最少的板书帧（本机算），截原尺寸 PNG
+        cues = [seg["cue"] for seg in segs]
+        picks = read(dest / FRAMES, {})
+        if picks.get("cues") != cues or not all(p["file"] and board_frame_height(dest / p["file"]) >= BOARD_MIN_HEIGHT
+                                                for p in picks.get("frames", [])):
+            movie_v = Path(media["video"]) if media.get("video") else work / "video"
+            if not media.get("video"):
+                download_video(streams, play_url, movie_v)
+            write_json(work / "cues.json", cues)
+            found = subprocess.run([*command, str(scripts / "pronunciation_board_frames.py"), str(movie_v),
+                                    str(work / "cues.json"), str(dest)], check=True, timeout=1800, env=env,
+                                   capture_output=True, text=True)
+            picks = {"cues": cues, "frames": json.loads(found.stdout)}
+            write_json(dest / FRAMES, picks)
+        # ⑥ Hydrogen 读板书（按截图秒数缓存）
+        rows = []
+        for seg, pick in zip(segs, picks["frames"]):
+            row = {"source": seg["source"], "window": seg["window"], "cue": seg["cue"], "problems": [],
+                   "text": "", "runs": [], "annotations": []}
+            rows.append(row)
+            if not pick["file"] or pick["eligible"] < 10:
+                row["problems"].append("no clean board frame")
+                continue
+            row["sample_second"], row["image"] = pick["picked"], pick["file"]
+            cache = dest / (Path(pick["file"]).stem + ".json")
+            if not cache.is_file():
+                write_json(cache, recognize((dest / pick["file"]).read_bytes()))
+            board = read(cache)
+            row["text"], row["runs"] = board_text(board)
+            row["annotations"] = board.get("annotations") or []
+            if not WORD.search(row["text"]):
+                row["problems"].append("no English read from the board")
+        for prev, row in zip(rows, rows[1:]):
+            if row["text"] and WORD.findall(row["text"].casefold()) == WORD.findall(prev["text"].casefold()):
+                row["problems"].append("same board as the previous one")
+        # ⑦ 对上原声：手机上点词播放的就是这段原素材（44.1 kHz）；对齐用同一段的 16 kHz，时间都从这段开头算
         with_audio, source16 = work / "playback.wav", work / "source16.wav"
         cut = ["-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}"]
         subprocess.run([*ff, *cut, "-i", str(movie), "-ac", "1", "-ar", "44100", str(with_audio)], check=True, timeout=120)
         subprocess.run([*ff, *cut, "-i", str(movie), "-ac", "1", "-ar", "16000", str(source16)], check=True, timeout=120)
-        rows = read_boards(dest, work, streams, ff, [b["second"] for b in plan], play_url)
-        window = {b["second"]: b["source"] for b in plan}
-        align_py = os.getenv("PRONUNCIATION_ALIGN_PYTHON", "/opt/englishgap/tools/pronunciation-align-v1/bin/python")
-        def align(parts):
-            write_json(work/"text.json", parts)
-            subprocess.run(["nice", "-n", "12", align_py, str(scripts/"pronunciation_word_align.py"),
-                            str(source16), str(work/"text.json"), str(work/"times.json")],
-                           check=True, env=env, timeout=300)
-            return read(work/"times.json")
-        # 先把所有板书按顺序连起来，和整段原素材一起对齐：板书合起来正好是整段原素材，不用猜每块的边界；
-        # 再按词数拆回每块。整段对不上时，退回每块只和它讲的那段原声对齐（前后各多给 1.5 秒）
-        times = []
-        if rows:
-            counts = [len(WORD.findall(row["text"])) for row in rows]
-            whole = align([{"text": " ".join(row["text"] for row in rows), "start": 0.0, "end": s1 - s0}])[0]
-            if whole and len(whole) == sum(counts):
-                offset = 0
-                for c in counts:
-                    times.append(whole[offset:offset + c])
-                    offset += c
-            else:
-                parts = []
-                for row in rows:
-                    a0, a1 = window[row["sample_second"]]
-                    parts.append({"text": row["text"], "start": max(0.0, a0 - s0 - 1.5), "end": min(s1 - s0, a1 - s0 + 1.5)})
-                times = align(parts)
-        length = s1 - s0
-        cards = []
-        for row, bounds in zip(rows, times or [None for _ in rows]):
-            valid = (bounds and len(bounds) == len(WORD.findall(row["text"])) and
-                     all(0 <= a < b <= length + 0.01 for a, b in bounds))
-            cards.append({**row, "times": bounds if valid else []})
-        # 强制对齐放不上的板书（板书和实际说的有出入）：本机 whisper.cpp 听一遍原素材，按顺序把板书的词认到听到的词上
-        if any(not c["times"] for c in cards):
-            heard = work / "heard.json"
-            try:
-                subprocess.run([*command, str(scripts/"pronunciation_asr_words.py"), str(source16),
-                                str(runtime/"base.bin"), str(heard)], check=True, timeout=600, env=env)
-                said = read(heard)
-                timing = _word_align_helpers()
-                for c in cards:
-                    if c["times"]:
-                        continue
-                    a0, a1 = window[c["sample_second"]]
-                    words = [timing.spoken(w) for w in WORD.findall(c["text"])]
-                    c["times"] = timing.by_recognition(words, said, max(0.0, a0 - s0 - 1.5), min(length, a1 - s0 + 1.5)) or []
-                    c["timed_by"] = "recognition" if c["times"] else None
-            except (OSError, subprocess.SubprocessError, ValueError) as exc:
-                log.info("Pronunciation recognition fallback failed: %s", type(exc).__name__)
-        with_audio.replace(dest/"original-v1.wav")
-        # 合格：骨架里的每块板书都读出了字（一块没少），每块都对上了原声
-        ready = bool(cards) and len(cards) == len(plan) and all(row["times"] for row in cards)
-        write_json(dest/"original-v1.json", {"lines": cards, "board_source": BOARD_SOURCE,
-                                              "status": "ready" if ready else "needs_review",
-                                              "source": [s0, s1], "boards_expected": len(plan)})
-
-
-def _word_align_helpers():
-    """scripts/pronunciation_word_align.py 里的纯 Python 部分（插值、按识别结果认词）；PocketSphinx 只在对齐时才导入。"""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("pronunciation_word_align", config.BASE_DIR / "scripts" / "pronunciation_word_align.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+        readable = [row for row in rows if WORD.search(row["text"])]
+        time_boards(readable, transcript, s0, s1, source16, env)
+        for row in rows:
+            row.setdefault("times", [])
+        with_audio.replace(dest / "original-v1.wav")
+        problems = [f"board {n + 1}: {p}" for n, row in enumerate(rows) for p in row["problems"]]
+        ready = bool(rows) and not problems and all(row["times"] and all(row["times"]) for row in rows)
+        write_json(dest / "original-v1.json", {"lines": rows, "board_source": BOARD_SOURCE,
+                                               "status": "ready" if ready else "needs_review", "problems": problems,
+                                               "source": [s0, s1], "boards_expected": len(segs)})
 
 
 def preparation_slot(now):

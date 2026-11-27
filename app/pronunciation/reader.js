@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=guide2"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=preview1"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -10,7 +10,7 @@
   const page = h("section", {id:"page-pronunciation", class:"page hidden"});
   document.querySelector("#page-grouped-review").before(page);
   let groups, group, video, stage, list, more, count, request = 0;
-  let today, audio, replayButton, drills, poll;
+  let today, audio, replayButton, drills, poll, previewing = false;
   const gapKey = storageKey + ".loopGapTenths";
   const maxGapTenths = 30;
   let looping = false, gapTenths = 1, loopButton, lastClip, replayTimer, endedAt, playbackId = 0;
@@ -133,6 +133,23 @@
     updateCaption();
     mountPlayer();
     stage.scrollIntoView({block:"nearest"});
+    if (group.preview) showPreview(v);
+  }
+  async function showPreview(v) {
+    stopLoop();
+    lastClip = null;
+    const id = request;
+    drills.replaceChildren(h("p",{class:"pn-notice"},"正在加载这一期的板书…"));
+    try {
+      const data = await api(base + "/feed/lesson/" + v.bvid);
+      if (id !== request || video !== v) return;
+      previewing = true;
+      renderLines(data.lines, false, data.status);
+      const head = drills.querySelector(".pn-drill-head h4");
+      if (head) head.textContent = data.status === "ready" ? "逐句跟读 · 可用" : "逐句跟读 · 待核对";
+      if (data.problems?.length && !data.lines.length)
+        drills.append(h("p",{class:"pn-issue"},data.problems.join("；")));
+    } catch { if (id === request) drills.replaceChildren(h("p",{class:"pn-notice"},"加载失败，请重新点一下这一期")); }
   }
   function stopDemo() {
     playbackId++;
@@ -326,7 +343,7 @@
 
   function renderLines(lines, waiting = false, status) {
     disarmGate();
-    loadReveals();
+    if (!previewing) loadReveals();
     drills.replaceChildren();
     if (!lines.length && !waiting && !["no_boards","needs_review"].includes(status)) return;
     const header = h("header",{class:"pn-drill-head"},h("h4",{},"逐句跟读"));
@@ -387,6 +404,15 @@
         current.play().catch(() => { if (id === playbackId) {stopLoop(); toast("原声播放失败，请重试");} });
       }
       const key = index + "/" + line.text;
+      if (previewing) {
+        // 验收：句子直接展开，附上选中的板书截图和自检发现的问题
+        const shot = line.board_image ? h("img",{class:"pn-shot",src:line.board_image,alt:"第 "+(index+1)+" 块板书截图",loading:"lazy"}) : null;
+        const issues = line.problems?.length ? h("p",{class:"pn-issue"},line.problems.join("；")) : null;
+        drills.append(h("div",{class:"pn-preview-line"},
+          h("span",{class:"pn-preview-no"},"第 "+(index+1)+" 块"), shot, issues,
+          h("div",{class:"pn-line"},words.label)));
+        continue;
+      }
       const open = openedLines.has(key);
       const row = h("div",{class:"pn-line", inert:open ? null : "", "aria-hidden":open ? null : "true", tabindex:"-1"},words.label);
       const shield = h("div",{class:"pn-shield"},row);
@@ -538,8 +564,10 @@
     const end = Math.min(to, group.episodes.length);
     for (; count < end; count++) {
       const v = group.episodes[count];
-      const day = today.lesson_days?.[v.bvid];
-      const detail = day ? h("time",{dateTime:day},day + " 上课") : h("span",{},time(v.seconds));
+      const day = !group.preview && today.lesson_days?.[v.bvid];
+      const detail = group.preview ? h("span",{class:v.status === "ready" ? "pn-ok" : "pn-warn"},
+          v.status === "ready" ? "可用" : v.status === "needs_review" ? "待核对" : "未生成")
+        : day ? h("time",{dateTime:day},day + " 上课") : h("span",{},time(v.seconds));
       const row = button([picture(v,160), h("span",{class:"pn-lesson-title"}, v.title), detail], () => selectVideo(v,row),
         {class:day ? "pn-row pn-taught" : "pn-row", "aria-current":v === video ? "true" : null});
       list.append(row);
@@ -555,13 +583,18 @@
     list = h("div",{class:"pn-list"});
     more = button("显示更多", () => addRows(count + 30), {class:"pn-more"});
     count = 0;
-    page.replaceChildren(...playerNodes(), h("div",{class:"pn-directory"},
+    drills = h("section",{class:"pn-drills"});
+    const tabs = groups.length > 1 ? h("div",{class:"pn-groups"}, ...groups.map(x =>
+      button(x.label, () => { if (x !== g) choose(x); }, {class:"pn-group","aria-pressed":String(x.level === g.level)}))) : null;
+    page.replaceChildren(...playerNodes(), ...(g.preview ? [drills] : []), tabs || "", h("div",{class:"pn-directory"},
         h("h4",{},g.label),h("span",{},g.episodes.length + " 集")), list, more);
     mountPlayer();
     updateCaption();
     addRows(30);
+    if (g.preview) showPreview(video);
   }
   function leave() {
+    previewing = false;
     disarmGate();
     request++;
     stopLoop();

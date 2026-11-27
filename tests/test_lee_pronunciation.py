@@ -1,4 +1,4 @@
-from app.lee_pronunciation import BoardRuns, board_plan
+from app.lee_pronunciation import BoardRuns
 
 import pytest
 
@@ -71,31 +71,6 @@ def test_retry_reserved_video_and_release_only_ready_lessons(tmp_path, monkeypat
             assert response["status"] == "ready" and response["lines"][0]["word_count"] == 1
 
 
-def r(video, source, score=0.95):
-    return {"video": list(video), "source": list(source), "seconds": round(video[1] - video[0], 2), "score": score}
-
-
-def test_board_plan_from_audio_skeleton():
-    """第 991 期实测：两块板书；B 段那几次重放分数偏低但连着强重放，算一组；最后一组紧挨片尾回放，不算。"""
-    skeleton = {"source": {"found": True, "source": [1.32, 51.12], "ending_replay": [300.44, 350.24]},
-                "replays": [r((51.12, 65.12), (2.2, 16.2)), r((150.87, 168.62), (2.02, 19.77)),
-                            r((171.37, 180.7), (22.52, 31.85), .61), r((175.77, 199.94), (26.92, 51.09), .68),
-                            r((265.62, 268.14), (9.35, 11.87), .69), r((290.0, 299.9), (40.0, 51.0))]}
-    assert board_plan(skeleton) == [{"second": 66.62, "source": [1.32, 16.2]},
-                                    {"second": 201.44, "source": [16.2, 51.12]}]
-    assert board_plan({"source": {"found": False}}) == []
-
-
-def test_weak_last_replay_does_not_hide_a_board():
-    """第 988 期：第二组最后是一段 2.6 秒的弱匹配；新讲到哪里要看强重放，不然第二块板书会被当成没讲新内容而丢掉。"""
-    skeleton = {"source": {"found": True, "source": [0.0, 31.05], "ending_replay": [314.65, 345.7]},
-                "replays": [r((31.23, 50.3), (0.0, 19.07)), r((157.8, 160.55), (3.33, 6.08), .62),
-                            r((158.8, 176.55), (0.99, 18.74)), r((177.05, 190.18), (17.92, 31.05)),
-                            r((187.98, 190.55), (3.54, 6.11), .69), r((301.3, 314.46), (17.89, 31.05))]}
-    assert board_plan(skeleton) == [{"second": 51.8, "source": [0.0, 19.07]},
-                                    {"second": 192.05, "source": [19.07, 31.05]}]
-
-
 def test_board_runs_keep_letter_marks_and_line_breaks():
     parser = BoardRuns()
     parser.feed('<div>It <span style="font-size: 0.7em"><u>ha<del>d</del></u></span><br>worked.</div>')
@@ -104,61 +79,34 @@ def test_board_runs_keep_letter_marks_and_line_breaks():
                        {"text":"d","marks":["small","u","s"]}, {"break":True}, {"text":"worked."}]
 
 
-def test_visual_rows_cache_model_response_and_keep_extra_marks(tmp_path, monkeypatch):
+def test_board_text_from_hydrogen_html():
+    from app import lee_pronunciation as feed
+    text, runs = feed.board_text({"html": "<p>Wa<s>t</s>ch <small>it</small>.</p><p></p>"})
+    assert text == "Watch it."
+    assert {"text": "t", "marks": ["s"]} in runs
+    assert not runs[-1].get("break")
+
+
+@pytest.mark.parametrize("full_works, expected", [(True, 1080), (False, 720)])
+def test_board_video_prefers_full_hd(tmp_path, monkeypatch, full_works, expected):
     from app import lee_pronunciation as feed
 
-    image = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + (1280).to_bytes(4, "big") + (720).to_bytes(4, "big")
-    (tmp_path / "board-10.00.png").write_bytes(image)
-    calls = []
-    def recognize(frame):
-        calls.append(frame)
-        return {"html": "<p>Wa<s>t</s>ch <small>it</small>.</p>",
-                "annotations": [{"text": "it", "appearance": "圈出"}]}
-    monkeypatch.setattr(feed, "recognize", recognize)
-    first = feed.read_boards(tmp_path, tmp_path, {}, [], [10], "test")
-    assert feed.read_boards(tmp_path, tmp_path, {}, [], [10], "test") == first
-    assert calls == [image]
-    assert first[0]["text"] == "Watch it."
-    assert first[0]["annotations"][0]["appearance"] == "圈出"
-    assert {"text": "t", "marks": ["s"]} in first[0]["runs"]
-
-
-@pytest.mark.parametrize("full_height, expected_height", [(1080, 1080), (480, 720)])
-def test_new_boards_prefer_full_hd_and_reject_mislabeled_stream(tmp_path, monkeypatch, full_height, expected_height):
-    from pathlib import Path
-    from app import lee_pronunciation as feed
-
-    work = tmp_path / "work"
-    work.mkdir()
     play = "https://api.bilibili.com/x/player/playurl?bvid=BV1000000002&cid=42"
-    full = "https://example.bilivideo.com/full.m4s"
-    fallback = "https://example.bilivideo.com/720.mp4"
-    downloads = []
-    recognized = []
+    full, fallback = "https://example.bilivideo.com/full.m4s", "https://example.bilivideo.com/720.mp4"
 
     def request(url, raw=False):
         if not raw:
             assert url == play + "&fnval=1&qn=64"
             return {"data": {"quality": 64, "durl": [{"url": fallback}]}}
-        downloads.append(url)
-        return str(full_height if url == full else 720).encode()
-
-    def ffmpeg(args, **kwargs):
-        height = int(Path(args[args.index("-i") + 1]).read_bytes())
-        Path(args[-1]).write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" +
-                                  (1920).to_bytes(4, "big") + height.to_bytes(4, "big"))
-
-    def recognize(frame):
-        recognized.append(int.from_bytes(frame[20:24], "big"))
-        return {"html": "<p>Watch it.</p>"}
+        if url == full and not full_works:
+            raise OSError("expired")
+        return url.encode()
 
     monkeypatch.setattr(feed.materials, "_bili_get", request)
-    monkeypatch.setattr(feed.subprocess, "run", ffmpeg)
-    monkeypatch.setattr(feed, "recognize", recognize)
+    out = tmp_path / "video"
     streams = {"video": [{"height": 1080, "bandwidth": 1, "baseUrl": full}]}
-    assert feed.read_boards(tmp_path, work, streams, ["ffmpeg"], [10], play)[0]["text"] == "Watch it."
-    assert downloads == ([full] if expected_height == 1080 else [full, fallback])
-    assert recognized == [expected_height]
+    assert feed.download_video(streams, play, out) == expected
+    assert out.read_bytes() == (full if full_works else fallback).encode()
 
 
 def test_full_hd_lookup_uses_credentials_only_for_play_api(tmp_path, monkeypatch):

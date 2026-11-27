@@ -82,3 +82,14 @@
 .pn-guide-step strong {display:block;margin-bottom:2px;color:var(--primary);color:color-mix(in srgb,var(--primary) 75%,var(--text));font-weight:650}
 .dialog .pn-guide .pn-guide-closing {border-top:1px solid var(--border);margin:16px 0 0;padding:12px 0 2px;font-weight:550}
 .pn-guide + .dialog-actions {margin-top:8px}
+
+/* 验收：批量预先做好的几期 */
+.pn-groups {display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 10px}
+#page-pronunciation .pn-group {min-height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--border);background:transparent;color:var(--muted);font-size:13px}
+#page-pronunciation .pn-group[aria-pressed=true] {color:var(--text);border-color:var(--text)}
+.pn-preview-line {border-bottom:1px solid var(--border);padding-top:12px}
+.pn-preview-no {display:block;color:var(--muted);font-size:12px;margin-bottom:6px}
+.pn-shot {display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;border-radius:6px;background:var(--border)}
+.pn-issue {color:var(--danger);font-size:13px;margin:6px 0 0}
+.pn-ok {color:var(--ok)}
+.pn-warn {color:var(--danger)}

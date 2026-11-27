@@ -97,13 +97,33 @@ def feed_today():
                     "refresh_after": refresh_after}
         day = max(previous)
         video = assigned[day]
-    bvid = video["bvid"]
+    return {"day": day, "video": video, **lesson(video["bvid"]), "lesson_days": days, "refresh_after": refresh_after}
+
+
+def lesson(bvid, preview=False):
+    """The reader's view of one prepared episode. The daily feed only shows ready lessons' lines; the preview
+    (owner acceptance) also shows lessons that need review, with what is wrong."""
     doc = feed.read(video_daily.folder(bvid) / "original-v1.json", {})
-    result = {"status": doc.get("status", "unprepared"), "lines": [
-        {"text": r["text"], "runs": r.get("runs", []), "word_count": len(r["times"]),
-         "board_image": f"/api/pronunciation/board/{bvid}/{i}" if "sample_second" in r else None,
-         "annotations": r.get("annotations", []), "original": f"/api/pronunciation/original/{bvid}/{i}"} for i, r in enumerate(doc.get("lines", []))]}
-    return {"day": day, "video": video, **result, "lesson_days": days, "refresh_after": refresh_after}
+    status = doc.get("status", "unprepared")
+    rows = doc.get("lines", []) if status == "ready" or preview else []
+    lines = [{"text": r["text"], "runs": r.get("runs", []),
+              "word_count": len(r["times"]) if r.get("times") and all(r["times"]) else 0,
+              "board_image": f"/api/pronunciation/board/{bvid}/{i}" if r.get("image") else None,
+              "annotations": r.get("annotations", []), "problems": r.get("problems", []),
+              "original": f"/api/pronunciation/original/{bvid}/{i}"} for i, r in enumerate(rows)]
+    out = {"status": status, "lines": lines}
+    if preview:
+        out["problems"] = doc.get("problems", []) or ([doc["reason"]] if doc.get("reason") else [])
+    return out
+
+
+@router.get("/feed/lesson/{bvid}")
+def feed_lesson(bvid: str):
+    try:
+        video_daily.folder(bvid)
+    except ValueError:
+        raise HTTPException(404)
+    return lesson(bvid, preview=True)
 
 
 @router.get("/board/{bvid}/{line}")
@@ -113,10 +133,10 @@ def board_image(bvid: str, line: int):
     except ValueError:
         raise HTTPException(404)
     lines = feed.read(dest / "original-v1.json", {}).get("lines", [])
-    if not 0 <= line < len(lines) or "sample_second" not in lines[line]:
+    if not 0 <= line < len(lines) or not lines[line].get("image"):
         raise HTTPException(404)
-    image = dest / f"hydrogen-8s-{lines[line]['sample_second']:.2f}.png"
-    if not image.is_file():
+    image = dest / lines[line]["image"]
+    if image.parent != dest or not image.is_file():
         raise HTTPException(404)
     return FileResponse(image, media_type="image/png")
 
@@ -133,8 +153,8 @@ def original_clip(bvid: str, line: int, first: int, last: int):
     lines = track.get("lines", [])
     if not 0 <= line < len(lines):
         raise HTTPException(404)
-    times = lines[line]["times"]
-    if not 0 <= first <= last < len(times):
+    times = lines[line].get("times") or []
+    if not 0 <= first <= last < len(times) or not all(times[first:last + 1]):
         raise HTTPException(404)
     with wave.open(str(dest / "original-v1.wav"), "rb") as source:
         rate = source.getframerate()
@@ -159,7 +179,13 @@ def feed_videos():
     recent = feed.read(feed.root() / "catalog.json", [])
     day = daily.day_key(datetime.now(feed.BEIJING))
     unique = {v["bvid"]: v for v in [*recent, *feed.assignments(through=day).values()]}
-    return [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
+    groups = [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
+    preview = feed.read(feed.root() / "preview.json", [])
+    if preview:
+        # 验收：批量预先做好的几期，每期都能看板书、点词听
+        groups.insert(0, {"level": "preview", "label": f"验收 · {len(preview)} 期", "preview": True,
+                          "episodes": preview})
+    return groups
 
 
 @router.get("/prepared/{bvid}")
