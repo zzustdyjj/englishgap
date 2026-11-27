@@ -42,7 +42,7 @@
 .pn-line {padding:16px 2px}
 .pn-shield {position:relative;border-bottom:1px solid var(--border)}
 .pn-line[inert] {user-select:none;pointer-events:none}
-.pn-line[inert] .pn-ink {filter:blur(8px);opacity:.48;transition:filter .16s ease-out,opacity .16s ease-out}
+.pn-line[inert] .pn-ink {filter:blur(6px);opacity:.52;transition:filter .16s ease-out,opacity .16s ease-out}
 .pn-holding .pn-line .pn-ink,.pn-revealed .pn-line .pn-ink {filter:none;opacity:1;transition:filter var(--pn-focus-time) cubic-bezier(.35,0,.25,1) var(--pn-delay),opacity var(--pn-focus-time) ease-out var(--pn-delay)}
 #page-pronunciation .pn-reveal {position:absolute;inset:0;width:100%;border:0;background:transparent;overflow:hidden;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
 .pn-notice {color:var(--muted);font-size:14px}
