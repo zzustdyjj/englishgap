@@ -20,7 +20,7 @@
   } catch {}
   const holdMs = 820;
   const revealKey = storageKey + ".revealed";
-  const revealVersion = 3;
+  const revealVersion = 4;
   let revealedLesson, openedLines = new Set(), pendingGate, gateTimer;
   function loadReveals() {
     const id = today.day + "/" + today.video.bvid;
