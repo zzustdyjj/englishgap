@@ -41,13 +41,20 @@ function describeMaterialStatus(m) {
 // ---------- 列表 ----------
 
 async function loadMaterials() {
+  const epoch = navigationEpoch;
   clearTimeout(mat.pollTimer);
   if (mat.current != null) return renderMaterialDetail();
   $("#mat-detail-view").classList.add("hidden");
   $("#mat-form-view").classList.toggle("hidden", !mat.formOpen);
   $("#mat-list-view").classList.toggle("hidden", mat.formOpen);
   if (mat.formOpen) return;
-  const list = await withSkeleton($("#mat-list"), 4, api("/api/materials"));
+  let list;
+  try { list = await withSkeleton($("#mat-list"), 4, api("/api/materials")); }
+  catch (err) {
+    if (epoch === navigationEpoch && !mat.formOpen && mat.current == null) listLoadFailed($("#mat-list"), err, loadMaterials);
+    return;
+  }
+  if (epoch !== navigationEpoch || mat.formOpen || mat.current != null) return;
   $("#mat-list").replaceChildren(...list.map((m) =>
     h("li", { onclick: () => openMaterial(m.id) },
       h("div", {}, m.title),

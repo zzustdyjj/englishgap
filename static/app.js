@@ -3709,11 +3709,23 @@ function withSkeleton(box, rows, loading) {
     if (box.querySelector(".skel")) box.replaceChildren();
   });
 }
+function listLoadFailed(box, err, retry) {
+  const message = err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message;
+  if (box.children.length && !box.querySelector(".list-retry")) return toast(message, 4000);
+  const row = h(box.tagName === "UL" ? "li" : "div", { class: "empty list-retry" },
+    h("p", { role: "status" }, message), h("button", { type: "button", class: "ghost", onclick: retry }, "重试"));
+  box.replaceChildren(row);
+}
 async function loadGaps() {
   const epoch = navigationEpoch;
   const wanted = gapState.pending;
   gapState.pending = null;
-  const gaps = await withSkeleton($("#gap-list"), 8, api("/api/gaps"));
+  let gaps;
+  try { gaps = await withSkeleton($("#gap-list"), 8, api("/api/gaps")); }
+  catch (err) {
+    if (epoch === navigationEpoch) listLoadFailed($("#gap-list"), err, loadGaps);
+    return;
+  }
   if (epoch !== navigationEpoch) return;
   gapState.all = gaps;
   graphData = null;

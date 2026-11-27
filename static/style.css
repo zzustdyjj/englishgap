@@ -688,6 +688,8 @@ body.page-scrolled #topbar::before { opacity: 1; }
 /* 这些页面的底是固定的渐变，模糊它和不模糊一样；去掉毛玻璃，长列表滚动时不用每行每帧算一遍 */
 .list li { padding: 14px 16px; margin-bottom: 10px; transition: transform .15s, background .2s; }
 .list li:active { transform: scale(.985); }
+#mat-list { overflow-wrap: anywhere; }
+.list-retry button { min-height: 44px; min-width: 44px; }
 .msg.user { background: color-mix(in srgb, var(--iris-c2) 16%, var(--iris-chip)); border-radius: 18px 18px 6px 18px; }
 .msg.assistant { border-radius: 18px 18px 18px 6px; }
 
