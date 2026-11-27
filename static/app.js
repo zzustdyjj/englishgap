@@ -1790,8 +1790,8 @@ window.irisBack = () => {
   if (window.MessageActions?.close()) return true;
   if (closeMessageTools()) return true;
   const b = document.body.classList;
-  const dialog = [...document.querySelectorAll(".dialog-overlay")].pop();
-  if (dialog) { dialog.click(); return true; } // 确认框、选资料：等于点了空白处（取消）
+  const dialog = [...document.querySelectorAll(".dialog-overlay, .gl-pop")].pop();
+  if (dialog) { dialog.click(); return true; } // 最上层弹窗先消费返回，与轻点其遮罩相同。
   if (closeLightbox()) return true;
   if (closeSheet()) return true; // 卡片详情盖在 GAP 视图上：先关卡片
   if (currentPage === "graph" && !b.contains("drawer-open") && gapMap?.back()) return true; // 图谱：先收设置、日历、选中、隐藏文字
@@ -5280,7 +5280,7 @@ function subSlide(el, dir) {
 // 从左往右划：这一层跟着手指往右退，过了三分之一（或甩一下）就退回上一层（和系统的返回手势一个意思）
 const subSwipe = { id: null };
 $("#main").addEventListener("pointerdown", (e) => {
-  if (!subLevel() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
+  if (!subLevel() || keyboardUp() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
   Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
 }, true);
 addEventListener("pointermove", (e) => {
