@@ -109,7 +109,7 @@ def lesson(bvid, preview=False):
     lines = [{"text": r["text"], "runs": r.get("runs", []),
               "word_count": len(r["times"]) if r.get("times") and all(r["times"]) else 0,
               "board_image": f"/api/pronunciation/board/{bvid}/{i}" if r.get("image") else None,
-              "annotations": r.get("annotations", []), "problems": r.get("problems", []),
+              "annotations": r.get("annotations", []), "problems": r.get("problems", []), "notes": r.get("notes", []) if preview else [],
               "original": f"/api/pronunciation/original/{bvid}/{i}"} for i, r in enumerate(rows)]
     out = {"status": status, "lines": lines}
     if preview:

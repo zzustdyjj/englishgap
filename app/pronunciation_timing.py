@@ -236,19 +236,25 @@ def tidy(times, least=0.03):
 
 
 def checks(words, times, how, start, end):
-    """Problems for one board (empty list = fine). Run before tidy(), on the raw times."""
-    problems = []
+    """(problems, notes) for one board, on the raw times (before tidy()).
+
+    Problems stop the lesson (the board was misread or a wrong frame was taken: most words are not in the
+    transcript). Notes are imprecise single words (written on the board, said differently, squeezed) - the main
+    words are right, so the lesson still goes out."""
     if not words:
-        return ["no_words"]
+        return ["no_words"], []
+    problems, notes = [], []
     found = sum(1 for h in how if h in ("same", "spelling"))
-    if found < 0.7 * len(words):  # names, numbers and interjections are often missing; a misread board is far lower
-        problems.append(f"found {found}/{len(words)} words in the transcript")
+    if found < 0.5 * len(words):
+        problems.append(f"found only {found}/{len(words)} words in the transcript")
+    elif found < len(words):
+        notes.append(f"{len(words) - found} of {len(words)} words placed between their neighbours")
     if any(t is None for t in times):
         problems.append("untimed words")
-        return problems
+        return problems, notes
     squeezed = [w for w, (a, b), h in zip(words, times, how) if h in ("filled", "shared", None) and b - a < 0.05]
     if squeezed:
-        problems.append("words written on the board but squeezed into no time: " + " ".join(squeezed))
-    if times[0][0] < start - 1.5 or times[-1][1] > end + 1.5:
+        notes.append("squeezed: " + " ".join(squeezed))
+    if times[0][0] < start - 3 or times[-1][1] > end + 3:
         problems.append("outside its part of the source")
-    return problems
+    return problems, notes

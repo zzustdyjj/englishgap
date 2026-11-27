@@ -59,11 +59,13 @@ def test_refine_accepts_close_results_and_tolerates_short_words():
     assert T.sentences("Oh, yes. I know! Fine") == [(0, 2), (2, 4), (4, 5)]
 
 
-def test_checks_flag_missing_and_squeezed_words():
-    assert T.checks(["a", "b"], [[0, 0.03], [0.3, 0.6]], ["same", "same"], 0, 1) == []  # a real 30 ms "a" is fine
-    problems = T.checks(["a", "b", "c", "d"], [[0, 0.3], [0.3, 0.31], [0.31, 0.32], [0.32, 0.6]],
-                        ["same", "filled", "filled", "same"], 0, 1)
-    assert any("found 2/4" in p for p in problems) and any("squeezed" in p for p in problems)
+def test_checks_block_only_misread_boards():
+    assert T.checks(["a", "b"], [[0, 0.03], [0.3, 0.6]], ["same", "same"], 0, 1) == ([], [])
+    problems, notes = T.checks(["a", "b", "c", "d"], [[0, 0.3], [0.3, 0.31], [0.31, 0.32], [0.32, 0.6]],
+                               ["same", "filled", "filled", "same"], 0, 1)
+    assert problems == [] and any("squeezed" in n for n in notes)  # main words right: still goes out
+    problems, _ = T.checks(["a", "b", "c"], [[0, 0.1], [0.1, 0.2], [0.2, 0.3]], ["filled", "filled", "same"], 0, 1)
+    assert problems and "found only 1/3" in problems[0]
 
 
 def test_tidy_keeps_starts_moving_forward():

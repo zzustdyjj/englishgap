@@ -93,3 +93,4 @@
 .pn-issue {color:var(--danger);font-size:13px;margin:6px 0 0}
 .pn-ok {color:var(--ok)}
 .pn-warn {color:var(--danger)}
+.pn-note {color:var(--muted);font-size:12px;margin:6px 0 0}

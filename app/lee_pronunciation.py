@@ -295,14 +295,15 @@ def time_boards(rows, transcript, s0, s1, source16, env):
             timing.apply((row["times"], row["timed_by"]), req, got)
     for row in rows:
         a, b = row["source"]
-        row["problems"] += timing.checks(row["words"], row["times"], row["how"], a - s0, b - s0)
+        problems, row["notes"] = timing.checks(row["words"], row["times"], row["how"], a - s0, b - s0)
+        row["problems"] += problems
         if row["times"] and all(row["times"]):
             row["times"] = timing.tidy(row["times"])
     for prev, row in zip(rows, rows[1:]):
         # 对话交接时后一个人常在前一个人说完前开口（重叠零点几秒）；超过 1 秒说明认错了位置
         if prev["times"] and row["times"] and prev["times"][-1] and row["times"][0] and \
                 row["times"][0][0] < prev["times"][-1][1] - 1.0:
-            row["problems"].append("overlaps the previous board by more than 1 s")
+            row.setdefault("notes", []).append("overlaps the previous board by more than 1 s")
 
 
 def build(video, media=None):

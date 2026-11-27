@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=preview1"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=preview2"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -407,7 +407,8 @@
       if (previewing) {
         // 验收：句子直接展开，附上选中的板书截图和自检发现的问题
         const shot = line.board_image ? h("img",{class:"pn-shot",src:line.board_image,alt:"第 "+(index+1)+" 块板书截图",loading:"lazy"}) : null;
-        const issues = line.problems?.length ? h("p",{class:"pn-issue"},line.problems.join("；")) : null;
+        const issues = line.problems?.length ? h("p",{class:"pn-issue"},line.problems.join("；"))
+          : line.notes?.length ? h("p",{class:"pn-note"},line.notes.join("；")) : null;
         drills.append(h("div",{class:"pn-preview-line"},
           h("span",{class:"pn-preview-no"},"第 "+(index+1)+" 块"), shot, issues,
           h("div",{class:"pn-line"},words.label)));
