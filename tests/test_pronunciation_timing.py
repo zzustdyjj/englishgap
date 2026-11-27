@@ -60,6 +60,11 @@ def test_refine_accepts_close_results_and_tolerates_short_words():
 
 
 def test_checks_flag_missing_and_squeezed_words():
-    assert T.checks(["a", "b"], [[0, 0.3], [0.3, 0.6]], ["same", "same"], 0, 1) == []
-    problems = T.checks(["a", "b", "c"], [[0, 0.3], [0.3, 0.31], [0.31, 0.6]], ["same", "filled", "same"], 0, 1)
-    assert any("found 2/3" in p for p in problems) and any("shorter" in p for p in problems)
+    assert T.checks(["a", "b"], [[0, 0.03], [0.3, 0.6]], ["same", "same"], 0, 1) == []  # a real 30 ms "a" is fine
+    problems = T.checks(["a", "b", "c", "d"], [[0, 0.3], [0.3, 0.31], [0.31, 0.32], [0.32, 0.6]],
+                        ["same", "filled", "filled", "same"], 0, 1)
+    assert any("found 2/4" in p for p in problems) and any("squeezed" in p for p in problems)
+
+
+def test_tidy_keeps_starts_moving_forward():
+    assert T.tidy([[1.0, 1.2], [0.9, 1.3], [1.4, 1.41]]) == [[1.0, 1.2], [1.0, 1.3], [1.4, 1.43]]

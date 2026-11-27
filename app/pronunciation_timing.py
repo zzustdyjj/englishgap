@@ -218,21 +218,37 @@ def apply(result, req, got):
         by[req["from"] + k] = "refined"
 
 
+def tidy(times, least=0.03):
+    """Word starts never go backwards inside a board (a refined sentence next to a transcript-timed one can be
+    a few hundred ms apart); every word lasts at least `least`. Ends may overlap the next word (linked speech)."""
+    out, last = [], None
+    for t in times:
+        if not t:
+            out.append(t)
+            continue
+        a, b = t
+        if last is not None and a < last:
+            a = last
+        b = max(b, a + least)
+        out.append([round(a, 3), round(b, 3)])
+        last = a
+    return out
+
+
 def checks(words, times, how, start, end):
-    """Problems for one board (empty list = fine)."""
+    """Problems for one board (empty list = fine). Run before tidy(), on the raw times."""
     problems = []
-    found = sum(1 for h in how if h in ("same", "spelling"))
     if not words:
         return ["no_words"]
-    if found < 0.9 * len(words):
+    found = sum(1 for h in how if h in ("same", "spelling"))
+    if found < 0.7 * len(words):  # names, numbers and interjections are often missing; a misread board is far lower
         problems.append(f"found {found}/{len(words)} words in the transcript")
     if any(t is None for t in times):
         problems.append("untimed words")
         return problems
-    if any(b - a < 0.05 for a, b in times):
-        problems.append("words shorter than 0.05 s: " + " ".join(w for w, (a, b) in zip(words, times) if b - a < 0.05))
-    if any(times[k + 1][0] < times[k][0] - 0.05 for k in range(len(times) - 1)):
-        problems.append("times go backwards")
+    squeezed = [w for w, (a, b), h in zip(words, times, how) if h in ("filled", "shared", None) and b - a < 0.05]
+    if squeezed:
+        problems.append("words written on the board but squeezed into no time: " + " ".join(squeezed))
     if times[0][0] < start - 1.5 or times[-1][1] > end + 1.5:
         problems.append("outside its part of the source")
     return problems

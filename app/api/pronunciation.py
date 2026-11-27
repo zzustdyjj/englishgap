@@ -158,8 +158,11 @@ def original_clip(bvid: str, line: int, first: int, last: int):
         raise HTTPException(404)
     with wave.open(str(dest / "original-v1.wav"), "rb") as source:
         rate = source.getframerate()
-        start = round(rate * times[first][0])
-        stop = min(source.getnframes(), round(rate * times[last][1]))
+        a, b = times[first][0], times[last][1]
+        if b - a < 0.15:  # a lone weak word (a, I) is 30-40 ms: give the ear a little around it
+            a, b = max(0.0, (a + b) / 2 - 0.075), (a + b) / 2 + 0.075
+        start = round(rate * a)
+        stop = min(source.getnframes(), round(rate * b))
         if not 0 <= start < stop:
             raise HTTPException(404)
         source.setpos(start)
