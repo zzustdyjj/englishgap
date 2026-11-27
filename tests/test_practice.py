@@ -74,12 +74,9 @@ def test_english_with_chinese_is_dropped(monkeypatch):
 
 
 def test_practice_is_listening_only(monkeypatch):
-    """不打分了：没有评测接口；有语音合成就能用练这句，连读标注照常。"""
-    monkeypatch.setattr(google_tts, "enabled", lambda: False)
-    monkeypatch.setattr("app.api.practice.tts.enabled", lambda: False)
-    assert client.get("/api/status").json()["practice"] is False
+    """不打分了：没有评测接口。练这句的入口先不开放（发音交给发音页面），连读标注接口保留。"""
     monkeypatch.setattr(google_tts, "enabled", lambda: True)
-    assert client.get("/api/status").json()["practice"] is True
+    assert client.get("/api/status").json()["practice"] is False
     assert client.post("/api/practice/session", json={"text": "Hello there."}).status_code in (404, 405)
     flow = client.get("/api/practice/flow", params={"text": "A lot of people"}).json()
     assert [w["text"] for w in flow["words"]] == ["A", "lot", "of", "people"]

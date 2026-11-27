@@ -213,7 +213,7 @@
   function wordText(line, playRange) {
     const label = h("span", {class:"pn-board-text pn-selectable", lang:"en"});
     const runs = line.runs?.length ? line.runs : [{text:line.text}];
-    const source = runs.map(run => run.break ? "\n" : run.text).join("");
+    const source = runs.map(run => run.break ? " " : run.text).join("");
     const words = Array.from(source.matchAll(/[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*/g));
     // Follow written word order across both authored and wrapped lines.
     const sweepMs = Math.min(660, Math.max(0, words.length - 1) * 110);
@@ -228,7 +228,8 @@
     let offset = 0, idx = 0;
     for (const run of runs) {
       if (run.break) {
-        label.append(document.createElement("br"));
+        // 板书上的换行不照搬：手机屏幕会自己折行，照搬会留下只有一个词的行
+        label.append(" ");
         offset++;
         continue;
       }
@@ -257,6 +258,19 @@
       const node = document.elementFromPoint(x,y)?.closest("[data-word]");
       return node && label.contains(node) ? Number(node.dataset.word) : null;
     }
+    // 拖选时：手指在哪一行就选这一行离手指最近的词；拖过行尾 = 这一行最后一个词，行间空白算最近的一行
+    function nearest(x,y) {
+      let best = null;
+      nodes.forEach((node,i) => {
+        for (const r of node.getClientRects()) {
+          const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+          const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+          const score = dy * 1000 + dx;
+          if (!best || score < best.score) best = {score, i};
+        }
+      });
+      return best ? best.i : null;
+    }
     function end(commit) {
       clearTimeout(timer);
       const gesture = drag;
@@ -282,7 +296,7 @@
         if (Math.hypot(x-drag.x,y-drag.y) > 8) end(false);
         return;
       }
-      const i = hit(x,y);
+      const i = nearest(x,y);
       if (i === null || i === drag.last) return;
       const expanding = Math.abs(i-drag.first) > Math.abs(drag.last-drag.first);
       const now = performance.now();

@@ -74,7 +74,7 @@ app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
-from .api.practice import available as practice_available, router as practice_router  # 练这句：标准示范（Google Chirp 3 HD）
+from .api.practice import router as practice_router  # 练这句：标准示范（Google Chirp 3 HD）
 app.include_router(practice_router)
 from .api import pronunciation
 app.include_router(pronunciation.router)
@@ -206,7 +206,8 @@ def status(request: Request, db: Session = Depends(get_db)):
         "accounts": config.ACCOUNTS_ENABLED,
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
-        "practice": practice_available(),
+        # 练这句：入口先不开放，发音交给发音页面；代码和发音规则（app/flow_marks.py、app/api/practice.py）保留
+        "practice": False,
     }
 
 
