@@ -30,16 +30,14 @@
       if (!forward) return;
       anims = shield.pnAnims = [...shield.querySelectorAll(".pn-ink")].map(el => {
         const css = getComputedStyle(el);
-        return el.animate([{filter:"blur(5px)",opacity:.56},{filter:"blur(0px)",opacity:1}],
+        return el.animate([{filter:"blur(5px)",opacity:.56},{filter:"none",opacity:1}],
           {duration:parseFloat(css.getPropertyValue("--pn-focus-time")) || 400,
            delay:parseFloat(css.getPropertyValue("--pn-delay")) || 0,
            easing:"cubic-bezier(.35,0,.25,1)", fill:"both"});
       });
     } else {
-      for (const a of anims) {
-        if ((a.playbackRate > 0) !== forward) a.reverse();
-        else a.play();
-      }
+      // 只在换方向时倒转；已经朝这个方向走（或走完）的不要再 play()，播完的动画 play() 会从头重放，揭开时闪一下
+      for (const a of anims) if ((a.playbackRate > 0) !== forward) a.reverse();
     }
     // 倒放到头（完全模糊）或正放到头（揭开后）都把动画收掉，交回样式表
     Promise.all(anims.map(a => a.finished)).then(() => {
