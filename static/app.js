@@ -52,7 +52,7 @@ const PAGES = {
   gaps: { title: "GAP 库", load: () => loadGaps() },
   materials: { title: "资料", load: () => loadMaterials() },
   library: { title: "库状态", load: () => loadLibrary() },
-  history: { title: "历史", load: () => loadHistory() },
+  history: { title: "历史", load: messageId => { if (messageId == null) loadHistory(); } },
   settings: { title: "设置", load: () => loadSettings() },
   export: { title: "导出", load: () => loadExportTab() },
   review: { title: "复习", load: () => loadReview() },
@@ -4925,6 +4925,7 @@ let historyRequest = 0;
 async function loadHistory() {
   const request = ++historyRequest, epoch = navigationEpoch;
   state.dayTitle = null;
+  setTopbar();
   $("#day-view").classList.add("hidden");
   $("#day-list").classList.remove("hidden");
   const days = await api("/api/sessions").catch((err) => toast(err.message, 4000));
@@ -4945,15 +4946,22 @@ async function openDay(convId, messageId = null) {
     historyRequest++;
     return convId === state.convId ? showPage("home") : switchSession(convId, "home");
   }
-  if (currentPage !== "history") showPage("history");
+  state.dayTitle = null;
+  if (currentPage !== "history") showPage("history", { messageId });
+  else setTopbar();
   const request = ++historyRequest, epoch = navigationEpoch;
-  const conv = await api(`/api/conversations/${convId}`).catch(err => {
-    if (request === historyRequest && epoch === navigationEpoch) toast(err.message,4000);
-  });
-  if (!conv || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
   $("#day-list").classList.add("hidden");
   const view = $("#day-view");
   view.classList.remove("hidden");
+  const loading = h("div", { "aria-busy": "true" });
+  view.replaceChildren(loading);
+  let conv;
+  try { conv = await withSkeleton(loading, 3, api(`/api/conversations/${convId}`)); }
+  catch (err) {
+    if (request === historyRequest && epoch === navigationEpoch) { toast(err.message, 4000); loadHistory(); }
+    return;
+  }
+  if (request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
   state.dayTitle = conv.title; // 顶栏标题就是这一天；它和功能栏里的其他页面同级，返回拉出功能栏
   setTopbar();
   view.replaceChildren(
