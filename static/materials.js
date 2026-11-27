@@ -48,7 +48,6 @@ function describeMaterialStatus(m) {
 async function loadMaterials() {
   const epoch = navigationEpoch;
   clearTimeout(mat.pollTimer);
-  if (materialSubLevel() && !parentPreview && currentPage === "materials") rememberParent(null, true);
   if (mat.current != null) return renderMaterialDetail();
   $("#mat-detail-view").classList.add("hidden");
   $("#mat-form-view").classList.toggle("hidden", !mat.formOpen);
@@ -76,7 +75,7 @@ async function loadMaterials() {
 }
 
 function openMaterial(id, seg = null) {
-  if (currentPage === "materials" && !parentPreview && !materialSubLevel()) rememberParent();
+  if (currentPage === "materials" && !materialSubLevel() && !$("#mat-list-view").classList.contains("hidden")) rememberParentScroll();
   mat.entering = mat.current !== id;
   mat.current = id;
   mat.title = "";
@@ -88,12 +87,12 @@ function openMaterial(id, seg = null) {
 // ---------- 新建 ----------
 
 $("#mat-new-btn").addEventListener("click", () => {
-  rememberParent();
+  rememberParentScroll();
   mat.formOpen = true;
   renderMaterialForm();
   loadMaterials();
   setTopbar();
-  enterSubpage();
+  presentSubpage();
 });
 
 function renderMaterialForm() {
@@ -241,7 +240,7 @@ async function renderMaterialDetail() {
   const view = $("#mat-detail-view");
   view.classList.remove("hidden");
   if (mat.title !== m.title) { mat.title = m.title; setTopbar(); }
-  if (mat.entering) { mat.entering = false; enterSubpage(); }
+  if (mat.entering) { mat.entering = false; presentSubpage(); }
 
   const ready = m.status === "ready";
   const processing = m.status === "transcribing" || m.status === "preparing";

@@ -5028,7 +5028,18 @@ async function loadSettings() {
     nativeEdgeSupported ? irisPlugin().edge().catch(() => null) : null]));
   if (!mem || epoch !== setUI.epoch || currentPage !== "settings") return;
   Object.assign(setUI, { mem, edge });
-  renderSettings();
+  if (!setUI.view) renderSettings();
+  else {
+    // A warm list may already have opened an editor while this request was in flight.
+    for (const field of document.querySelectorAll("#settings textarea[data-memory-field]")) {
+      const key = field.dataset.memoryField, value = mem[key] ?? "";
+      if (key in setUI.drafts || field.value === value) continue;
+      const { selectionStart, selectionEnd, selectionDirection, scrollTop } = field;
+      field.value = value;
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      field.scrollTop = scrollTop;
+    }
+  }
   // 安卓 App 里：显示装的是哪个版本
   if (!appVersion) irisPlugin()?.appInfo?.().then((r) => {
     if (r?.version) { appVersion = r.version; $("#app-version") && ($("#app-version").textContent = appVersionText()); }
@@ -5040,7 +5051,7 @@ function renderSettings(dir = 0) {
   const box = $("#settings");
   box.replaceChildren(view ? renderSettingsSub(view) : renderSettingsList());
   setTopbar();
-  if (dir) enterSubpage();
+  if (dir) presentSubpage();
 }
 
 function renderSettingsList() {
@@ -5132,7 +5143,7 @@ const pickIrisStyle = () => pickFrom("Iris 醒来的样子", IRIS_STYLE_INFO, ir
 const IRIS_STYLE_INFO = [["lamp", "雾中的光", "雾不收拢，深处亮起一盏光，跟着对话明暗、靠近"], ["ball", "凝成一团", "雾聚成一个球"]];
 
 function openSettingsView(view) {
-  rememberParent();
+  rememberParentScroll();
   setUI.view = view;
   renderSettings(1);
 }
@@ -5196,7 +5207,7 @@ function renderSettingsSub(view) {
   if (view === "account") return renderAccountView();
   const mem = setUI.mem;
   const field = (key, { label, hint, rows, placeholder }) => {
-    const ta = h("textarea", { class: "set-input", rows: String(rows), "aria-label": label, placeholder },
+    const ta = h("textarea", { class: "set-input", rows: String(rows), "data-memory-field": key, "aria-label": label, placeholder },
       setUI.drafts[key] ?? mem[key] ?? "");
     ta.addEventListener("input", () => {
       if (ta.value === (mem[key] ?? "")) delete setUI.drafts[key]; else setUI.drafts[key] = ta.value;
@@ -5310,7 +5321,7 @@ async function showMemVersions(key) {
 }
 
 // ===== 页面里的下一层 =====
-// 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；返回键、‹、从左往右划都退回上一层。
+// 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；系统返回键和 ‹ 都退回上一层。
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
   if (currentPage === "pronunciation") return PAGES.pronunciation?.subLevel();
@@ -5318,165 +5329,58 @@ function subLevel() {
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;
 }
-// Parent preview is inert and isolated from the live page's IDs and listeners.
-// Keep its original scroll offset. Embed only the video's cover, never a second player.
-let parentPreview = null;
-let subDrag = null, returnPending = false, finishSubMotion = null;
-let subOffset = 0;
-const subMain = $("#main");
-function rememberParent(poster = null, materialListOnly = false) {
-  resetSubNavigation();
-  if (isWide()) return;
-  const page = document.getElementById("page-" + currentPage);
-  const host = document.createElement("div");
-  host.className = "sub-parent-preview";
-  host.hidden = true;
-  host.inert = true;
-  host.setAttribute("aria-hidden", "true");
-  const root = host.attachShadow({ mode: "open" });
-  for (const link of document.querySelectorAll('link[rel=stylesheet]')) {
-    if (new URL(link.href).origin === location.origin) root.append(link.cloneNode());
-  }
-  const header = $("#topbar").cloneNode(true);
-  const copy = page.cloneNode(!materialListOnly);
-  // A material can also be opened directly from a conversation.
-  if (materialListOnly) {
-    const list = $("#mat-list-view").cloneNode(true);
-    list.classList.remove("hidden");
-    copy.append(list);
-    header.querySelector("#top-title").textContent = PAGES.materials.title;
-    header.querySelector("#menu-btn").innerHTML = MENU_ICON;
-    header.querySelector("#top-actions").replaceChildren();
-  }
-  const scroll = materialListOnly ? 0 : window.scrollY;
-  copy.querySelectorAll(".hidden, script, audio, video, iframe").forEach(el => el.remove());
-  if (poster) copy.querySelector(".pn-stage")?.append(poster);
-  copy.style.animation = "none";
-  copy.style.marginTop = -scroll + "px";
-  if (scroll > 4) header.classList.add("sub-scrolled");
-  root.append(header, copy);
-  parentPreview = { host, scroll };
-  document.body.append(host);
-}
-function paintSubOffset(x) {
-  subOffset = x;
-  subMain.style.setProperty("--sub-offset", x + "px");
-  if (parentPreview) parentPreview.host.style.clipPath = "inset(0 calc(100% - " + x + "px) 0 0)";
-}
-function clearSubMotion() {
-  finishSubMotion?.();
-  subMain.classList.remove("sub-moving");
-  subMain.style.removeProperty("--sub-offset");
-  if (parentPreview) parentPreview.host.hidden = true;
-  subOffset = 0;
+// Android owns the edge gesture and calls irisBack(). A subpage only animates
+// after navigation is committed, using the already styled, live header and page.
+let parentScroll = 0, returnPending = false;
+let subAnimations = [];
+function stopSubAnimations() {
+  for (const animation of subAnimations) animation.cancel();
+  subAnimations = [];
+  $("#main").classList.remove("sub-transition");
 }
 function resetSubNavigation() {
-  clearSubMotion();
-  parentPreview?.host.remove();
-  parentPreview = null;
-  subDrag = null;
+  stopSubAnimations();
+  parentScroll = 0;
   returnPending = false;
 }
-function startSubMotion() {
-  subMain.classList.add("sub-moving");
-  if (parentPreview) parentPreview.host.hidden = false;
-  paintSubOffset(subOffset);
+function rememberParentScroll() {
+  parentScroll = window.scrollY;
 }
-function slideSubTo(target) {
-  finishSubMotion?.();
-  const from = subOffset;
-  if (Math.abs(from - target) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    paintSubOffset(target);
-    return Promise.resolve();
-  }
-  const start = performance.now();
-  const duration = 130 + 110 * Math.min(1, Math.abs(from - target) / subMain.clientWidth);
-  return new Promise(resolve => {
-    let frame;
-    function finish() { cancelAnimationFrame(frame); finishSubMotion = null; resolve(); }
-    finishSubMotion = finish;
-    function advance(now) {
-      const t = Math.min(1, (now - start) / duration);
-      paintSubOffset(target + (from - target) * (1 - t) ** 3);
-      if (t === 1) finish();
-      else frame = requestAnimationFrame(advance);
-    }
-    frame = requestAnimationFrame(advance);
+function presentSubpage(back = false) {
+  stopSubAnimations();
+  window.scrollTo({top: back ? parentScroll : 0, behavior: "instant"});
+  if (isWide() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const main = $("#main");
+  main.classList.add("sub-transition");
+  const frames = [
+    {transform: "translateX(" + (back ? -10 : 14) + "px)", opacity: 0.9},
+    {transform: "translateX(0)", opacity: 1},
+  ];
+  const timing = {duration: back ? 150 : 180, easing: "cubic-bezier(.2,.7,.25,1)"};
+  const animations = [$("#topbar"), document.getElementById("page-" + currentPage)]
+    .map(el => el.animate(frames, timing));
+  subAnimations = animations;
+  Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+    if (subAnimations === animations) stopSubAnimations();
   });
-}
-async function enterSubpage() {
-  window.scrollTo(0, 0);
-  if (!parentPreview) return;
-  const preview = parentPreview;
-  startSubMotion();
-  paintSubOffset(subMain.clientWidth);
-  await slideSubTo(0);
-  if (parentPreview === preview && !returnPending && !subDrag?.active) clearSubMotion();
 }
 async function returnFromSubpage() {
   const sub = subLevel();
   if (!sub || returnPending) return;
   const epoch = navigationEpoch;
   returnPending = true;
-  subDrag = null;
   try {
-    if (sub.confirm) {
-      clearSubMotion();
-      if (!await sub.confirm() || epoch !== navigationEpoch) return;
-    }
-    if (parentPreview && !isWide()) {
-      startSubMotion();
-      await slideSubTo(subMain.clientWidth);
-    }
-    if (epoch !== navigationEpoch || !subLevel()) return;
-    const parentScroll = parentPreview?.scroll || 0;
-    await sub.back();
+    if (sub.confirm && !await sub.confirm()) return;
     if (epoch !== navigationEpoch) return;
-    resetSubNavigation();
-    window.scrollTo({top: parentScroll, behavior: "instant"});
+    await sub.back();
+    if (epoch === navigationEpoch) {
+      presentSubpage(true);
+      parentScroll = 0;
+    }
   } finally {
-    if (epoch === navigationEpoch) { clearSubMotion(); returnPending = false; }
+    if (epoch === navigationEpoch) returnPending = false;
   }
 }
-subMain.addEventListener("pointerdown", e => {
-  if (!subLevel() || isWide() || keyboardUp() || returnPending || !e.isPrimary || e.button !== 0 ||
-      e.target.closest("textarea,input,select,[contenteditable=true],.cat-pills,.pn-repeat,.pn-line,.pn-stage,.dialog-overlay,#app-sheet")) return;
-  subDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, time: performance.now(), speed: 0, active: false };
-}, true);
-addEventListener("pointermove", e => {
-  const drag = subDrag;
-  if (drag?.id !== e.pointerId) return;
-  const dx = e.clientX - drag.x, dy = Math.abs(e.clientY - drag.y);
-  if (!drag.active) {
-    if (Math.max(Math.abs(dx), dy) < 10) return;
-    if (dx <= dy) { subDrag = null; return; }
-    finishSubMotion?.();
-    drag.active = true;
-    drag.base = subOffset;
-    startSubMotion();
-    window.TapControl?.claim(e.pointerId);
-  }
-  const now = performance.now();
-  drag.speed = (dx - drag.dx) / Math.max(8, now - drag.time);
-  drag.dx = dx;
-  drag.time = now;
-  paintSubOffset(Math.max(0, Math.min(drag.base + dx, subMain.clientWidth)));
-});
-async function endSubDrag(e) {
-  const drag = subDrag;
-  if (drag?.id !== e.pointerId) return;
-  subDrag = null;
-  if (!drag.active) return;
-  window.TapControl?.claim(e.pointerId);
-  const fast = drag.dx > 32 && drag.speed > 0.5 && performance.now() - drag.time < 100;
-  if (e.type === "pointerup" && drag.speed >= -0.1 && (drag.dx > subMain.clientWidth / 3 || fast)) {
-    return returnFromSubpage();
-  }
-  await slideSubTo(0);
-  if (!subDrag && !returnPending && subOffset < 1) clearSubMotion();
-}
-addEventListener("pointerup", endSubDrag);
-addEventListener("pointercancel", endSubDrag);
 
 // ---------- 启动 ----------
 

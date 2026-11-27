@@ -563,12 +563,12 @@
     if (moving || inHub === toHub) return;
     moving = true;
     try {
-      if (toHub) rememberParent(video.cover ? picture(video, 640) : null);
+      if (toHub) rememberParentScroll();
       inHub = toHub;
       if (toHub) choose(groups[0]);
       else showToday();
       setTopbar();
-      if (toHub) enterSubpage();
+      if (toHub) presentSubpage();
       (toHub ? document.querySelector("#menu-btn") : page.querySelector(".pn-icon"))?.focus({preventScroll:true});
     } finally { moving = false; }
   }
