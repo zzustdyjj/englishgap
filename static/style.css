@@ -1196,6 +1196,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 #graph-layer { position: fixed; inset: 0; z-index: 45; overflow: hidden; color: var(--iris-fg);
   background: radial-gradient(circle at 50% 46%, var(--iris-glow), var(--iris-bg) 70%); transform: translate3d(100vw,0,0);
   will-change: transform; touch-action: none; user-select: none; -webkit-user-select: none; }
+body.graph-open #graph-layer { transform: none; }
 /* 两种形态：图谱画在 canvas 上；土星近景是下面一层 iframe。外层按钮、图例、日历两种形态共用 */
 #graph-saturn { position: absolute; inset: 0; display: none; }
 #graph-saturn iframe { border: 0; width: 100%; height: 100%; display: block; background: transparent; color-scheme: normal; }

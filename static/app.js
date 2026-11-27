@@ -1585,7 +1585,7 @@ function navTarget() {
   if (b.contains("drawer-open") && !isWide()) return drawerW();
   return 0;
 }
-const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), graph: $("#graph-layer"), drawer: $("#drawer"),
+const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), drawer: $("#drawer"),
   backdrop: $("#drawer-backdrop"), main: $("#main") };
 // 某个位置 x 时每个图层该是什么样。只有 transform / opacity：合成器直接挪图层，不用重新排版
 function navStyles(x) {
@@ -1597,7 +1597,6 @@ function navStyles(x) {
     [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
     [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
     [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
-    [navEls.graph, { transform: currentPage === "graph" ? "none" : `translate3d(${W}px,0,0)` }], // 图谱页：整屏一层，抽屉盖在它上面
     [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
     [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
   ];
@@ -1613,7 +1612,7 @@ function navSide(x) {
 function navApply() {
   const x = nav.x;
   if (isWide()) { // 宽屏：抽屉常驻，土星整页滑进来（CSS 管）
-    for (const el of [navEls.home, navEls.stage, navEls.graph, navEls.drawer]) el.style.transform = "";
+    for (const el of [navEls.home, navEls.stage, navEls.drawer]) el.style.transform = "";
     navEls.veil.style.opacity = 0;
     Iris.pan(0);
     return;
@@ -4977,7 +4976,10 @@ function setSwitch(label, sub, on, apply) {
 
 async function loadSettings() {
   const epoch = ++setUI.epoch;
-  setUI.view = null;
+  if (setUI.view) {
+    setUI.view = null;
+    renderSettings(); // 返回列表时立即交还标题和内容，后台刷新沿用这份列表。
+  }
   const [mem, edge] = await withSkeleton($("#settings"), 6, Promise.all([api("/api/memory").catch((err) => (toast(err.message, 4000), null)),
     nativeEdgeSupported ? irisPlugin().edge().catch(() => null) : null]));
   if (!mem || epoch !== setUI.epoch || currentPage !== "settings") return;
