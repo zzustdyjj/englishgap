@@ -71,6 +71,7 @@ function showPage(name, { back = false, messageId = null } = {}) {
   if (currentPage === "graph" && name !== "graph") { closeGraph(); graphUnmount(); }
   closeMessageTools();
   window.MessageActions?.close();
+  resetSubNavigation();
   navigationEpoch++;
   if (name !== "home") closePlusMenu();
   if (!back && currentPage && currentPage !== name) {
@@ -162,7 +163,7 @@ function toggleDrawer() {
 function closeDrawerOnNarrow() {
   if (!isWide()) document.body.classList.remove("drawer-open");
 }
-$("#menu-btn").addEventListener("click", () => (subLevel() ? subLevel().back() : toggleDrawer()));
+$("#menu-btn").addEventListener("click", () => (subLevel() ? returnFromSubpage() : toggleDrawer()));
 $("#drawer-backdrop").addEventListener("click", () => document.body.classList.remove("drawer-open"));
 document.querySelectorAll(".nav-item[data-page], .nav-gear[data-page]").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
 try { if (localStorage.getItem("drawerCollapsed") === "1") document.body.classList.add("drawer-collapsed"); } catch {}
@@ -1813,7 +1814,7 @@ window.irisBack = () => {
   if (window.MessageActions?.close()) return true;
   if (closeMessageTools()) return true;
   const b = document.body.classList;
-  const dialog = [...document.querySelectorAll(".dialog-overlay, .gl-pop")].pop();
+  const dialog = [...document.querySelectorAll(".dialog-overlay, .gl-pop, .pr-overlay")].pop();
   if (dialog) { dialog.click(); return true; } // 最上层弹窗先消费返回，与轻点其遮罩相同。
   if (closeLightbox()) return true;
   if (closeSheet()) return true; // 卡片详情盖在 GAP 视图上：先关卡片
@@ -1855,7 +1856,7 @@ $("#main").addEventListener("pointerdown", (e) => {
       || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-tabs, #gap-map")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
-const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "materials", "settings", "history", "chat"]);
+const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "pronunciation", "materials", "settings", "history", "chat"]);
 // 往左拖进土星：首页和各个页面都可以，设置页不行
 
 
@@ -1963,7 +1964,7 @@ loadDrawerHistory();
 // 页面里的下一层：历史里点开的某一天、资料详情、新建资料的表单——先退回页面本身
 function pageBack() {
   const sub = subLevel();
-  if (sub) { sub.back(); return true; }
+  if (sub) { returnFromSubpage(); return true; }
   return false;
 }
 addEventListener("message", (e) => {
@@ -5039,7 +5040,7 @@ function renderSettings(dir = 0) {
   const box = $("#settings");
   box.replaceChildren(view ? renderSettingsSub(view) : renderSettingsList());
   setTopbar();
-  if (dir) subSlide(box.firstChild, dir);
+  if (dir) enterSubpage();
 }
 
 function renderSettingsList() {
@@ -5131,11 +5132,12 @@ const pickIrisStyle = () => pickFrom("Iris 醒来的样子", IRIS_STYLE_INFO, ir
 const IRIS_STYLE_INFO = [["lamp", "雾中的光", "雾不收拢，深处亮起一盏光，跟着对话明暗、靠近"], ["ball", "凝成一团", "雾聚成一个球"]];
 
 function openSettingsView(view) {
+  rememberParent();
   setUI.view = view;
   renderSettings(1);
 }
 // 退回列表。有没保存的修改先问一句
-async function settingsBack() {
+async function confirmSettingsBack() {
   const view = setUI.view;
   if (!view) return false;
   const dirty = (MEM_FIELDS[view] || []).filter((k) => k in setUI.drafts);
@@ -5146,8 +5148,11 @@ async function settingsBack() {
     if (act === "save" && !(await saveMemory(view))) return false;
     for (const k of dirty) delete setUI.drafts[k];
   }
+  return true;
+}
+function settingsBack() {
   setUI.view = null;
-  renderSettings(-1);
+  renderSettings();
   return true;
 }
 
@@ -5309,60 +5314,169 @@ async function showMemVersions(key) {
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
   if (currentPage === "pronunciation") return PAGES.pronunciation?.subLevel();
-  if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, action: settingsTopAction() };
+  if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, confirm: (MEM_FIELDS[setUI.view] || []).some(k => k in setUI.drafts) ? confirmSettingsBack : null, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;
 }
-// 进出下一层时内容的过渡：进去从右边推进来，退回从左边回来（Material 的“同轴切换”）
-function subSlide(el, dir) {
-  window.scrollTo(0, 0);
-  if (!el || reduceMotion) return;
-  el.animate([{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: "none" }],
-    { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+// Parent preview is inert and isolated from the live page's IDs and listeners.
+// Keep its original scroll offset. Embed only the video's cover, never a second player.
+let parentPreview = null;
+let subDrag = null, returnPending = false, finishSubMotion = null;
+let subOffset = 0;
+const subMain = $("#main");
+function rememberParent(poster = null, materialListOnly = false) {
+  resetSubNavigation();
+  if (isWide()) return;
+  const page = document.getElementById("page-" + currentPage);
+  const host = document.createElement("div");
+  host.className = "sub-parent-preview";
+  host.hidden = true;
+  host.inert = true;
+  host.setAttribute("aria-hidden", "true");
+  const root = host.attachShadow({ mode: "open" });
+  for (const link of document.querySelectorAll('link[rel=stylesheet]')) {
+    if (new URL(link.href).origin === location.origin) root.append(link.cloneNode());
+  }
+  const header = $("#topbar").cloneNode(true);
+  const copy = page.cloneNode(!materialListOnly);
+  // A material can also be opened directly from a conversation.
+  if (materialListOnly) {
+    const list = $("#mat-list-view").cloneNode(true);
+    list.classList.remove("hidden");
+    copy.append(list);
+    header.querySelector("#top-title").textContent = PAGES.materials.title;
+    header.querySelector("#menu-btn").innerHTML = MENU_ICON;
+    header.querySelector("#top-actions").replaceChildren();
+  }
+  const scroll = materialListOnly ? 0 : window.scrollY;
+  copy.querySelectorAll(".hidden, script, audio, video, iframe").forEach(el => el.remove());
+  if (poster) copy.querySelector(".pn-stage")?.append(poster);
+  copy.style.animation = "none";
+  copy.style.marginTop = -scroll + "px";
+  if (scroll > 4) header.classList.add("sub-scrolled");
+  root.append(header, copy);
+  parentPreview = { host, scroll };
+  document.body.append(host);
 }
-// 从左往右划：这一层跟着手指往右退，过了三分之一（或甩一下）就退回上一层（和系统的返回手势一个意思）
-const subSwipe = { id: null };
-$("#main").addEventListener("pointerdown", (e) => {
-  if (!subLevel() || keyboardUp() || !e.isPrimary || e.button !== 0 || e.target.closest("textarea, input, select, .cat-pills")) return;
-  Object.assign(subSwipe, { id: e.pointerId, x0: e.clientX, y0: e.clientY, axis: null, dx: 0, t: performance.now(), v: 0 });
+function paintSubOffset(x) {
+  subOffset = x;
+  subMain.style.setProperty("--sub-offset", x + "px");
+  if (parentPreview) parentPreview.host.style.clipPath = "inset(0 calc(100% - " + x + "px) 0 0)";
+}
+function clearSubMotion() {
+  finishSubMotion?.();
+  subMain.classList.remove("sub-moving");
+  subMain.style.removeProperty("--sub-offset");
+  if (parentPreview) parentPreview.host.hidden = true;
+  subOffset = 0;
+}
+function resetSubNavigation() {
+  clearSubMotion();
+  parentPreview?.host.remove();
+  parentPreview = null;
+  subDrag = null;
+  returnPending = false;
+}
+function startSubMotion() {
+  subMain.classList.add("sub-moving");
+  if (parentPreview) parentPreview.host.hidden = false;
+  paintSubOffset(subOffset);
+}
+function slideSubTo(target) {
+  finishSubMotion?.();
+  const from = subOffset;
+  if (Math.abs(from - target) < 1 || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    paintSubOffset(target);
+    return Promise.resolve();
+  }
+  const start = performance.now();
+  const duration = 130 + 110 * Math.min(1, Math.abs(from - target) / subMain.clientWidth);
+  return new Promise(resolve => {
+    let frame;
+    function finish() { cancelAnimationFrame(frame); finishSubMotion = null; resolve(); }
+    finishSubMotion = finish;
+    function advance(now) {
+      const t = Math.min(1, (now - start) / duration);
+      paintSubOffset(target + (from - target) * (1 - t) ** 3);
+      if (t === 1) finish();
+      else frame = requestAnimationFrame(advance);
+    }
+    frame = requestAnimationFrame(advance);
+  });
+}
+async function enterSubpage() {
+  window.scrollTo(0, 0);
+  if (!parentPreview) return;
+  const preview = parentPreview;
+  startSubMotion();
+  paintSubOffset(subMain.clientWidth);
+  await slideSubTo(0);
+  if (parentPreview === preview && !returnPending && !subDrag?.active) clearSubMotion();
+}
+async function returnFromSubpage() {
+  const sub = subLevel();
+  if (!sub || returnPending) return;
+  const epoch = navigationEpoch;
+  returnPending = true;
+  subDrag = null;
+  try {
+    if (sub.confirm) {
+      clearSubMotion();
+      if (!await sub.confirm() || epoch !== navigationEpoch) return;
+    }
+    if (parentPreview && !isWide()) {
+      startSubMotion();
+      await slideSubTo(subMain.clientWidth);
+    }
+    if (epoch !== navigationEpoch || !subLevel()) return;
+    const parentScroll = parentPreview?.scroll || 0;
+    await sub.back();
+    if (epoch !== navigationEpoch) return;
+    resetSubNavigation();
+    window.scrollTo({top: parentScroll, behavior: "instant"});
+  } finally {
+    if (epoch === navigationEpoch) { clearSubMotion(); returnPending = false; }
+  }
+}
+subMain.addEventListener("pointerdown", e => {
+  if (!subLevel() || isWide() || keyboardUp() || returnPending || !e.isPrimary || e.button !== 0 ||
+      e.target.closest("textarea,input,select,[contenteditable=true],.cat-pills,.pn-repeat,.pn-line,.pn-stage,.dialog-overlay,#app-sheet")) return;
+  subDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, time: performance.now(), speed: 0, active: false };
 }, true);
-addEventListener("pointermove", (e) => {
-  const s = subSwipe;
-  if (s.id !== e.pointerId) return;
-  const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
-  if (!s.axis) {
-    if (Math.hypot(dx, dy) < 10) return;
-    s.axis = dx > Math.abs(dy) ? "x" : "y";
-    if (s.axis === "y") return void (s.id = null);
+addEventListener("pointermove", e => {
+  const drag = subDrag;
+  if (drag?.id !== e.pointerId) return;
+  const dx = e.clientX - drag.x, dy = Math.abs(e.clientY - drag.y);
+  if (!drag.active) {
+    if (Math.max(Math.abs(dx), dy) < 10) return;
+    if (dx <= dy) { subDrag = null; return; }
+    finishSubMotion?.();
+    drag.active = true;
+    drag.base = subOffset;
+    startSubMotion();
+    window.TapControl?.claim(e.pointerId);
   }
   const now = performance.now();
-  s.v = (Math.max(0, dx) - s.dx) / Math.max(8, now - s.t);
-  s.dx = Math.max(0, dx); s.t = now;
-  const page = $(`#page-${currentPage}`);
-  page.style.transform = `translateX(${s.dx}px)`;
-  page.style.opacity = String(1 - Math.min(0.6, s.dx / innerWidth));
+  drag.speed = (dx - drag.dx) / Math.max(8, now - drag.time);
+  drag.dx = dx;
+  drag.time = now;
+  paintSubOffset(Math.max(0, Math.min(drag.base + dx, subMain.clientWidth)));
 });
-const endSubSwipe = async (e) => {
-  const s = subSwipe;
-  if (s.id !== e.pointerId) return;
-  s.id = null;
-  if (s.axis !== "x") return;
+async function endSubDrag(e) {
+  const drag = subDrag;
+  if (drag?.id !== e.pointerId) return;
+  subDrag = null;
+  if (!drag.active) return;
   window.TapControl?.claim(e.pointerId);
-  const page = $(`#page-${currentPage}`);
-  const from = { transform: page.style.transform, opacity: page.style.opacity };
-  const reset = () => { page.style.transform = page.style.opacity = ""; };
-  const snapBack = () => page.animate([from, { transform: "none", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" }).finished.then(reset);
-  if (!(e.type === "pointerup" && (s.dx > innerWidth / 3 || s.v > 0.5))) return snapBack();
-  const sub = subLevel();
-  // 先让这一层顺着手势滑出去，再换成上一层（上一层从左边回来）
-  await page.animate([from, { transform: `translateX(${innerWidth * 0.4}px)`, opacity: 0 }], { duration: 140, easing: "ease-in", fill: "forwards" }).finished;
-  const done = await sub?.back();
-  page.getAnimations().forEach((a) => a.cancel());
-  if (done === false) { Object.assign(page.style, from); return snapBack(); } // 选了“继续编辑”
-  reset();
-};
-addEventListener("pointerup", endSubSwipe);
-addEventListener("pointercancel", endSubSwipe);
+  const fast = drag.dx > 32 && drag.speed > 0.5 && performance.now() - drag.time < 100;
+  if (e.type === "pointerup" && drag.speed >= -0.1 && (drag.dx > subMain.clientWidth / 3 || fast)) {
+    return returnFromSubpage();
+  }
+  await slideSubTo(0);
+  if (!subDrag && !returnPending && subOffset < 1) clearSubMotion();
+}
+addEventListener("pointerup", endSubDrag);
+addEventListener("pointercancel", endSubDrag);
 
 // ---------- 启动 ----------
 

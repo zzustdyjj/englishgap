@@ -562,21 +562,13 @@
   async function changeView(toHub) {
     if (moving || inHub === toHub) return;
     moving = true;
-    const dir = toHub ? 1 : -1;
-    const id = request;
     try {
-      // A back swipe already animates the outgoing page under the finger.
-      if (!reduceMotion && !page.style.transform) {
-        await page.animate([{transform:"none",opacity:1},
-          {transform:"translateX(" + (-dir * 26) + "px)",opacity:0}],
-          {duration:100,easing:"ease-in"}).finished;
-      }
-      if (id !== request || page.classList.contains("hidden")) return;
+      if (toHub) rememberParent(video.cover ? picture(video, 640) : null);
       inHub = toHub;
       if (toHub) choose(groups[0]);
       else showToday();
       setTopbar();
-      subSlide(page, dir);
+      if (toHub) enterSubpage();
       (toHub ? document.querySelector("#menu-btn") : page.querySelector(".pn-icon"))?.focus({preventScroll:true});
     } finally { moving = false; }
   }

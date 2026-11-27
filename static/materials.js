@@ -6,24 +6,29 @@ const mat = { current: null, title: "", formOpen: false, scrollTo: null, pollTim
 // 资料页里的下一层：资料详情、新建资料（顶栏变返回、标题换成这一层，见 app.js 的 subLevel）
 function materialSubLevel() {
   if (mat.current != null) return { title: mat.title || "资料", back: closeMaterial };
-  if (mat.formOpen) return { title: "新建资料", back: closeMaterialForm };
+  if (mat.formOpen) return { title: "新建资料", back: closeMaterialForm, confirm: materialDraftFilled() ? confirmMaterialBack : null };
   return null;
 }
 function closeMaterial() {
   mat.current = null;
   loadMaterials();
   setTopbar();
-  subSlide($("#mat-list-view"), -1);
   return true;
 }
-async function closeMaterialForm() {
-  const typed = [...$("#mat-form").querySelectorAll("input, textarea")].some((el) => el.type === "file" ? el.files.length : el.value.trim());
-  if (typed && !(await chooseDialog("放弃这份资料？填的内容不会保存", [{ label: "放弃", value: true, class: "btn-danger" }, { label: "继续填写", value: null }]))) return false;
+function materialDraftFilled() {
+  return [...$("#mat-form").querySelectorAll("input, textarea")]
+    .some(el => el.type === "file" ? el.files.length : el.value.trim());
+}
+async function confirmMaterialBack() {
+  return !!await chooseDialog("放弃这份资料？填的内容不会保存", [
+    { label: "放弃", value: true, class: "btn-danger" }, { label: "继续填写", value: null }
+  ]);
+}
+function closeMaterialForm() {
   mat.formOpen = false;
   $("#mat-form").replaceChildren();
   loadMaterials();
   setTopbar();
-  subSlide($("#mat-list-view"), -1);
   return true;
 }
 const MAT_STATUS = { transcribing: "转写中", preparing: "AI 备课中", ready: "已备好", failed: "出错了" };
@@ -43,6 +48,7 @@ function describeMaterialStatus(m) {
 async function loadMaterials() {
   const epoch = navigationEpoch;
   clearTimeout(mat.pollTimer);
+  if (materialSubLevel() && !parentPreview && currentPage === "materials") rememberParent(null, true);
   if (mat.current != null) return renderMaterialDetail();
   $("#mat-detail-view").classList.add("hidden");
   $("#mat-form-view").classList.toggle("hidden", !mat.formOpen);
@@ -70,6 +76,7 @@ async function loadMaterials() {
 }
 
 function openMaterial(id, seg = null) {
+  if (currentPage === "materials" && !parentPreview && !materialSubLevel()) rememberParent();
   mat.entering = mat.current !== id;
   mat.current = id;
   mat.title = "";
@@ -81,11 +88,12 @@ function openMaterial(id, seg = null) {
 // ---------- 新建 ----------
 
 $("#mat-new-btn").addEventListener("click", () => {
+  rememberParent();
   mat.formOpen = true;
   renderMaterialForm();
   loadMaterials();
   setTopbar();
-  subSlide($("#mat-form-view"), 1);
+  enterSubpage();
 });
 
 function renderMaterialForm() {
@@ -165,7 +173,7 @@ function renderMaterialForm() {
 
   $("#mat-form").replaceChildren(h("div", { class: "card mat-new" },
     title, source, link, tabs, body,
-    h("div", { class: "actions" }, submit, h("button", { onclick: () => closeMaterialForm() }, "取消"))));
+    h("div", { class: "actions" }, submit, h("button", { onclick: () => returnFromSubpage() }, "取消"))));
 }
 
 // 照片先缩小到长边 2000 像素以内再上传：省流量，抄文字也够清楚
@@ -222,17 +230,18 @@ async function renderMaterialDetail() {
   try {
     m = await api(`/api/materials/${id}`);
   } catch (err) {
-    mat.current = null;
+    if (mat.current !== id || currentPage !== "materials") return;
+    resetSubNavigation();
     toast(err.message);
-    return loadMaterials();
+    return closeMaterial();
   }
-  if (mat.current !== id) return;
+  if (mat.current !== id || currentPage !== "materials") return;
   $("#mat-list-view").classList.add("hidden");
   $("#mat-form-view").classList.add("hidden");
   const view = $("#mat-detail-view");
   view.classList.remove("hidden");
   if (mat.title !== m.title) { mat.title = m.title; setTopbar(); }
-  if (mat.entering) { mat.entering = false; subSlide(view, 1); }
+  if (mat.entering) { mat.entering = false; enterSubpage(); }
 
   const ready = m.status === "ready";
   const processing = m.status === "transcribing" || m.status === "preparing";
@@ -301,5 +310,5 @@ async function deleteMaterial(m) {
     [{ label: "删除", value: true, class: "btn-danger" }, { label: "取消", value: null }]))) return;
   await api(`/api/materials/${m.id}`, { method: "DELETE" });
   toast("已删除");
-  closeMaterial();
+  if (mat.current === m.id && currentPage === "materials") returnFromSubpage();
 }

@@ -24,7 +24,7 @@
     if (press?.id !== e.pointerId) return;
     const p = press; press = null;
     if (Math.hypot(e.clientX-p.x,e.clientY-p.y) >= 10) p.moved = true;
-    pending = {id:e.pointerId,x:e.clientX,y:e.clientY,at:performance.now()};
+    pending = {id:e.pointerId,x:e.clientX,y:e.clientY,at:performance.now(),control:p.control};
     // 只接管明确的按钮点按。空白处保留原生 click，拖动或取消则屏蔽该手势的尾随 click。
     if (!p.control && !p.moved && !cancelled) pending = null;
     if (!cancelled && !p.moved && p.control?.isConnected && !p.control.matches(':disabled, [aria-disabled="true"]')) p.control.click();
@@ -32,6 +32,13 @@
   }
   document.addEventListener('pointerup',e=>finish(e,false),true);
   document.addEventListener('pointercancel',e=>finish(e,true),true);
+  // Android may synthesize a mouse press on a newly revealed text field after the
+  // original button already navigated at pointerup. A fresh physical tap clears pending.
+  document.addEventListener('mousedown',e=>{
+    if (pending?.control && e.sourceCapabilities?.firesTouchEvents &&
+        e.target.matches('input,textarea,select,[contenteditable=true]') &&
+        Math.hypot(e.clientX-pending.x,e.clientY-pending.y)<12) e.preventDefault();
+  },true);
   document.addEventListener('click',e=>{
     if (!pending || !e.isTrusted || e.detail === 0) return;
     const same = e.pointerId > 0 ? e.pointerId === pending.id : Math.hypot(e.clientX-pending.x,e.clientY-pending.y)<12;
