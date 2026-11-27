@@ -20,7 +20,7 @@
   } catch {}
   const holdMs = 820;
   const revealKey = storageKey + ".revealed";
-  const revealVersion = 5;
+  const revealVersion = 6;
   let revealedLesson, openedLines = new Set(), pendingGate, gateTimer;
   // 揭开：按住时每个词按自己的时差从模糊变清晰；没按够就松手，同一段动画从当前位置原样倒放回模糊；再按住从当前位置接着往清晰走
   function sweep(shield, forward) {
