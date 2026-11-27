@@ -70,3 +70,18 @@ def test_checks_block_only_misread_boards():
 
 def test_tidy_keeps_starts_moving_forward():
     assert T.tidy([[1.0, 1.2], [0.9, 1.3], [1.4, 1.41]]) == [[1.0, 1.2], [1.0, 1.3], [1.4, 1.43]]
+
+
+def test_contractions_and_split_words_988():
+    """988: the board says "We're unpacking my", the transcript heard "We are unpack ing my"."""
+    times, how = T.find_words(["We’re", "unpacking", "my", "carry"],
+                              heard(("We", 1.56, 1.72), ("are", 1.72, 1.96), ("unpack", 1.96, 2.48),
+                                    ("ing", 2.48, 3.28), ("my", 3.28, 4.8), ("carry", 4.8, 5.0)))
+    assert how == ["spelling", "spelling", "same", "same"]
+    assert times[0] == [1.56, 1.96] and times[1] == [1.96, 3.28]
+
+
+def test_unheard_words_take_the_transcript_words_left_between_neighbours():
+    times, how = T.find_words(["so", "Philip", "hi"],
+                              heard(("so", 1.0, 1.2), ("Felipe", 1.3, 1.9), ("hi", 2.0, 2.2)))
+    assert how[1] == "filled" and times[1] == [1.3, 1.9]

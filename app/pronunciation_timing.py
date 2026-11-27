@@ -89,45 +89,64 @@ def english(transcript, a, b):
     return [w for w in transcript if re.search(r"[A-Za-z0-9]", w["t"]) and a <= (w["b"] + w["e"]) / 2 <= b and norm(w["t"])]
 
 
+CONTRACTIONS = [("n't", " not"), ("'re", " are"), ("'ve", " have"), ("'ll", " will"), ("'m", " am"),
+                 ("'d", " would"), ("'d", " had"), ("'s", " is"), ("'s", " has")]
+SPOKEN = {"gonna": "goingto", "wanna": "wantto", "gotta": "gotto", "can't": "cannot", "won't": "willnot",
+          "kinda": "kindof", "lemme": "letme", "gimme": "giveme", "dunno": "dontknow"}
+
+
+def forms(word):
+    """Ways the transcript may write a board word: we're ~ we are, unpacking ~ unpack ing (joined later)."""
+    w = word.lower().replace("’", "'")
+    out = {norm(w)}
+    if w in SPOKEN:
+        out.add(SPOKEN[w])
+    for short, full in CONTRACTIONS:
+        if w.endswith(short):
+            out.add(norm(w[:-len(short)] + full))
+    return out
+
+
 def find_words(board, heard):
     """Time each board word from the transcript words heard in the same part of the source.
 
     Returns (times, how): times[k] = [start, end] or None; how[k] in same / spelling / filled / shared / None.
-    Same spelling -> its time. Different spelling, same letters (housemaid ~ house maid, 13 ~ thirteen) -> joined.
-    Not heard (written on the board, said differently) -> the gap between its found neighbours."""
+    Same spelling -> its time. Different spelling (we're ~ we are, unpacking ~ unpack ing, 13 ~ thirteen) -> the
+    joined transcript words. Not heard as written -> the transcript words left between its found neighbours, or
+    the gap between the neighbours when there are none."""
     A, B = [norm(w) for w in board], [norm(w["t"]) for w in heard]
-    times, how = [None] * len(A), [None] * len(A)
+    F = [forms(w) for w in board]
+    times, how, used = [None] * len(A), [None] * len(A), [None] * len(A)  # used[k] = (first, last) heard index
     for op, i1, i2, j1, j2 in SequenceMatcher(None, A, B, autojunk=False).get_opcodes():
         if op == "equal":
             for k in range(i2 - i1):
                 times[i1 + k] = [heard[j1 + k]["b"], heard[j1 + k]["e"]]
-                how[i1 + k] = "same"
+                how[i1 + k], used[i1 + k] = "same", (j1 + k, j1 + k)
         elif op == "replace":
             i, j = i1, j1
             while i < i2 and j < j2:
                 hit = None
-                for n in (1, 2, 3):
-                    if j + n <= j2 and A[i] == "".join(B[j:j + n]):
-                        hit = (1, n)
-                        break
-                    if i + n <= i2 and "".join(A[i:i + n]) == B[j]:
-                        hit = (n, 1)
+                for start in range(j, min(j2, j + 4)):  # the transcript may have an extra word or two first
+                    for n in (1, 2, 3):
+                        if start + n <= j2 and "".join(B[start:start + n]) in F[i]:
+                            hit = (start, 1, n)
+                            break
+                        if i + n <= i2 and n > 1 and "".join(A[i:i + n]) == B[start]:
+                            hit = (start, n, 1)
+                            break
+                    if hit:
                         break
                 if not hit:
-                    ahead = next((n for n in range(1, 4) if j + n < j2 and A[i] == B[j + n]), None)
-                    if ahead:
-                        j += ahead
-                    else:
-                        i += 1
+                    i += 1
                     continue
-                na, nb = hit
-                b0, b1 = heard[j]["b"], heard[j + nb - 1]["e"]
+                start, na, nb = hit
+                b0, b1 = heard[start]["b"], heard[start + nb - 1]["e"]
                 total = sum(len(A[i + y]) for y in range(na)) or 1
                 for x in range(na):
                     before = sum(len(A[i + y]) for y in range(x))
                     times[i + x] = [b0 + (b1 - b0) * before / total, b0 + (b1 - b0) * (before + len(A[i + x])) / total]
-                    how[i + x] = "spelling"
-                i, j = i + na, j + nb
+                    how[i + x], used[i + x] = "spelling", (start, start + nb - 1)
+                i, j = i + na, start + nb
     k = 0
     while k < len(A):
         if times[k]:
@@ -138,8 +157,14 @@ def find_words(board, heard):
             j += 1
         if k == 0 and j == len(A):
             break  # nothing found at all
-        left = times[k - 1][1] if k else times[j][0] - 0.3 * (j - k)
-        right = times[j][0] if j < len(A) else left + 0.3 * (j - k)
+        # transcript words nobody took between the neighbours: these words were most likely said there
+        lo = used[k - 1][1] + 1 if k else max(0, used[j][0] - (j - k) - 1)
+        hi = used[j][0] - 1 if j < len(A) else min(len(heard) - 1, used[k - 1][1] + (j - k) + 1)
+        if lo <= hi:
+            left, right = heard[lo]["b"], heard[hi]["e"]
+        else:
+            left = times[k - 1][1] if k else times[j][0] - 0.3 * (j - k)
+            right = times[j][0] if j < len(A) else left + 0.3 * (j - k)
         if right - left >= 0.05 * (j - k):
             total = sum(max(1, len(A[x])) for x in range(k, j))
             t = left
