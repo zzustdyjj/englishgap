@@ -666,8 +666,12 @@ details.extra[open] > :not(summary) + :not(summary) { padding-top: 6px; }
         --accent-line: color-mix(in srgb, var(--iris-c2) 45%, transparent); }
 body:not(.on-home) { background: radial-gradient(130% 70% at 50% -12%, var(--iris-glow), var(--iris-bg) 62%) fixed; color: var(--iris-fg); }
 body:not(.on-home) .muted, body:not(.on-home) .sub { color: var(--iris-muted); }
-#topbar { background: color-mix(in srgb, var(--iris-bg) 72%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-          border-bottom: 1px solid color-mix(in srgb, var(--iris-line) 60%, transparent); }
+/* 顶栏：页面在最上面时完全透明、和页面连成一片；内容滚到它下面才变成毛玻璃，下沿一道柔和的渐隐（不用分界线） */
+#topbar { background: transparent; transition: background-color .25s ease, backdrop-filter .25s ease, -webkit-backdrop-filter .25s ease; }
+#topbar::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 18px; pointer-events: none; opacity: 0;
+  background: linear-gradient(color-mix(in srgb, var(--iris-bg) 55%, transparent), transparent); transition: opacity .25s ease; }
+body.page-scrolled #topbar { background: color-mix(in srgb, var(--iris-bg) 72%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+body.page-scrolled #topbar::after { opacity: 1; }
 #topbar .title, #top-title { font: 600 20px/1.3 var(--serif); letter-spacing: .08em; }
 .page { padding: 14px 18px 48px; }
 .page h2, .page h3 { font-family: var(--serif); font-weight: 600; letter-spacing: .04em; }
@@ -1223,7 +1227,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
   body.graph-open #graph-layer { transform: none; visibility: visible; transition: transform .55s cubic-bezier(.22,.8,.24,1); }
 }
 /* 图谱左边缘：往右划拉出功能栏 */
-.gm-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 48px; z-index: 4; touch-action: none; }
+.gm-edge { position: absolute; left: 0; top: calc(var(--sat) + 64px); bottom: 0; width: 48px; z-index: 4; touch-action: none; }  /* 从顶栏下面开始：别盖住左上角 ☰ */
 /* 首页左上角的菜单按钮（别的页面在顶栏里） */
 .home-menu { position: absolute; z-index: 6; top: calc(var(--sat, 0px) + 10px); left: 10px; width: 44px; height: 44px; padding: 0; border: 0;
   border-radius: 50%; background: transparent; color: var(--iris-fg); opacity: .6; display: flex; align-items: center; justify-content: center; }

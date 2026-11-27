@@ -64,6 +64,7 @@ let currentPage = null, navigationEpoch = 0;
 const navStack = [];
 
 function showPage(name, { back = false, messageId = null } = {}) {
+  requestAnimationFrame(() => requestAnimationFrame(syncTopbar));  // 换了页面，顶栏按新页面的滚动位置显示
   if (currentPage === "gaps" && name !== "gaps") gapBranchFilter = null;
   if (currentPage === "graph" && name !== "graph") { closeGraph(); graphUnmount(); }
   closeMessageTools();
@@ -119,8 +120,15 @@ $("#top-title").addEventListener("click", () => {
   if (currentPage === "chat" && !subLevel() && state.convId != null) renameSession(state.convId, state.title);
 });
 
+// 顶栏：内容滚到它下面时才显出毛玻璃和下沿的渐隐（见 style.css 的 page-scrolled）
+const syncTopbar = () => document.body.classList.toggle("page-scrolled", (document.scrollingElement?.scrollTop || 0) > 4);
+addEventListener("scroll", syncTopbar, { passive: true });
+syncTopbar();
 const isWide = () => matchMedia("(min-width: 900px)").matches;
+// 正在打字（输入框有焦点、输入法开着）：左边缘划动不拉功能栏；点 ☰ 打开时先收起输入法
+const typing = () => !!document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable="true"]');
 function toggleDrawer() {
+  if (!isWide() && !document.body.classList.contains("drawer-open") && typing()) document.activeElement.blur();
   if (isWide()) {
     document.body.classList.toggle("drawer-collapsed");
     try { localStorage.setItem("drawerCollapsed", document.body.classList.contains("drawer-collapsed") ? "1" : ""); } catch {}
@@ -1722,7 +1730,7 @@ function dragEnd() {
 const EDGE_PX = 48;
 $("#home-menu").addEventListener("click", () => toggleDrawer());
 $("#home").addEventListener("pointerdown", (e) => {
-  if (currentPage !== "home" || e.clientX > EDGE_PX || e.target.closest(".home-controls, .sheet, #home-menu")) return;
+  if (currentPage !== "home" || e.clientX > EDGE_PX || typing() || e.target.closest(".home-controls, .sheet, #home-menu")) return;
   if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
 });
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
@@ -1812,7 +1820,7 @@ window.irisBack = () => {
 };
 // 页面上从左边缘往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
 $("#main").addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || e.clientX > EDGE_PX || isWide() || document.body.classList.contains("drawer-open") || subLevel()
+  if (currentPage === "home" || e.clientX > EDGE_PX || isWide() || typing() || document.body.classList.contains("drawer-open") || subLevel()
       || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-tabs, #gap-map")) return;
   if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
 });
@@ -2363,7 +2371,11 @@ function readingPosition(box, selector, home) {
   }
   function update() {
     frame=0;if(!visible()) {show();return;}
-    if(following) surface.scrollTop=surface.scrollHeight;
+    // 区域变矮了（弹出输入法）：之前看到最后的，继续看到最后；点消息时定住的那段上边距只对原来的高度有效，收掉
+    // （定住上边距 = 内容原本不满一屏、全都看得见，也算看到最后）
+    const shrank=viewport&&size()<viewport-1, wasAtEnd=height-top-viewport<65||!!frozen;
+    if(shrank&&frozen){frozen.style.marginTop='';frozen=null;}
+    if(following||(shrank&&wasAtEnd)) surface.scrollTop=surface.scrollHeight;
     else if(anchor?.isConnected) surface.scrollTop+=anchor.getBoundingClientRect().top-edge()-offset;
     else surface.scrollTop=top;
     remember();show();
