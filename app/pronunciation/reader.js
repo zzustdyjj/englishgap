@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=10"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=guide2"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -10,7 +10,39 @@
   const page = h("section", {id:"page-pronunciation", class:"page hidden"});
   document.querySelector("#page-grouped-review").before(page);
   let groups, group, video, stage, list, more, count, request = 0;
-  let today, dailyLevel, audio, activeButton, drills, poll;
+  let today, audio, replayButton, drills, poll;
+  const gapKey = storageKey + ".loopGapTenths";
+  const maxGapTenths = 30;
+  let looping = false, gapTenths = 1, loopButton, lastClip, replayTimer, endedAt, playbackId = 0;
+  try {
+    const stored = Number(localStorage.getItem(gapKey));
+    if (Number.isInteger(stored) && stored >= 1 && stored <= maxGapTenths) gapTenths = stored;
+  } catch {}
+  const holdMs = 820;
+  const revealKey = storageKey + ".revealed";
+  const revealVersion = 3;
+  let revealedLesson, openedLines = new Set(), pendingGate, gateTimer;
+  function loadReveals() {
+    const id = today.day + "/" + today.video.bvid;
+    if (id === revealedLesson) return;
+    revealedLesson = id;
+    openedLines = new Set();
+    try {
+      const record = JSON.parse(localStorage.getItem(revealKey));
+      if (record?.version === revealVersion && record.id === id && Array.isArray(record.lines)) openedLines = new Set(record.lines);
+    } catch {}
+  }
+  function disarmGate() {
+    clearTimeout(gateTimer);
+    pendingGate?.parentElement?.classList.remove("pn-holding");
+    pendingGate = null;
+  }
+  document.addEventListener("pointerdown", e => {
+    if (pendingGate && (!e.isPrimary || !pendingGate.contains(e.target))) disarmGate();
+  }, true);
+  window.addEventListener("scroll", () => { if (pendingGate) disarmGate(); }, {capture:true, passive:true});
+  window.addEventListener("blur", disarmGate);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) disarmGate(); });
   const playerOrigin = "https://player.bilibili.com";
   const mobilePlayerOrigin = "https://www.bilibili.com";
   const mediaChannel = "saturn-pron-video-v1";
@@ -41,7 +73,7 @@
       if (pauseReply) tell("pause", pauseReply.id);
       return;
     }
-    if (m.type === "play" || m.type === "playing") stopDemo();
+    if (m.type === "play" || m.type === "playing") stopLoop();
     if (Number.isFinite(m.position) && m.duration > 0 && m.position <= m.duration && m.position >= 0) {
       try {
         const key = storageKey + "." + m.bvid;
@@ -62,13 +94,22 @@
     });
   }
   let inHub = false, moving = false;
-  const levels = ["Easy", "Normal", "Hard"];
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
   const button = (label, click, attrs = {}) => h("button", {type:"button", onclick:click, ...attrs}, label);
   const time = seconds => Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2,"0");
-  const picture = (v, width) => h("img", {src:v.cover + "@" + width + "w.webp",
-    alt:"", loading:width > 200 ? "eager" : "lazy", referrerpolicy:"no-referrer"});
+  function picture(v, width) {
+    const img = h("img", {alt:"", loading:"lazy", referrerpolicy:"no-referrer"});
+    if (v.cover) {
+      const url = new URL(v.cover, "https://www.bilibili.com");
+      url.protocol = "https:";
+      const thumb = new URL(url);
+      thumb.pathname += "@" + width + "w.webp";
+      img.addEventListener("error", () => { img.src = url.href; }, {once:true});
+      img.src = thumb.href;
+    }
+    return img;
+  }
   function remember() {
     saved.level = group.level;
     saved[group.level] = video.bvid;
@@ -94,166 +135,377 @@
     stage.scrollIntoView({block:"nearest"});
   }
   function stopDemo() {
+    playbackId++;
+    clearTimeout(replayTimer);
+    endedAt = null;
     if (audio) {
       audio.onended = audio.onerror = null;
       audio.pause();
       audio = null;
     }
-    if (activeButton) {
-      activeButton.textContent = "▶";
-      activeButton.setAttribute("aria-pressed","false");
-      activeButton = null;
-    }
   }
-  function boardText(line) {
-    if (!line.runs?.length) return h("span", {lang:"en"}, line.text);
-    const label = h("span", {class:"pn-board-text", lang:"en"});
-    for (const run of line.runs) {
+  function updateLoopButton() {
+    if (!loopButton) return;
+    loopButton.setAttribute("aria-pressed", String(looping));
+    const seconds = (gapTenths / 10).toFixed(1);
+    loopButton.setAttribute("aria-label", "循环跟读，间隔 " + seconds + " 秒");
+    loopButton.querySelector("span").textContent = seconds + "s";
+  }
+  function stopLoop() {
+    looping = false;
+    stopDemo();
+    updateLoopButton();
+  }
+  function scheduleRepeat() {
+    clearTimeout(replayTimer);
+    if (!looping || !audio || endedAt == null) return;
+    const id = playbackId;
+    replayTimer = setTimeout(() => {
+      if (id !== playbackId || !looping) return;
+      endedAt = null;
+      audio.currentTime = 0;
+      audio.play().catch(() => { if (id === playbackId) stopLoop(); });
+    }, Math.max(0, gapTenths * 100 - (performance.now() - endedAt)));
+  }
+  function repeatControl() {
+    let press, slid = false;
+    const arrows = svgIcon('<path d="M3.5 11V9a4 4 0 0 1 4-4H19m-3-3 3 3-3 3M20.5 13v2a4 4 0 0 1-4 4H5m3 3-3-3 3-3"/>');
+    const el = loopButton = button([arrows,h("span",{})], () => {
+      if (slid) return;
+      if (looping) { stopLoop(); return; }
+      looping = true;
+      updateLoopButton();
+      if (!audio && lastClip) lastClip.start();
+    }, {class:"pn-repeat"});
+    function setGap(value) {
+      const next = Math.max(1,Math.min(maxGapTenths,value));
+      if (next === gapTenths) return;
+      gapTenths = next;
+      try { localStorage.setItem(gapKey,String(next)); } catch {}
+      updateLoopButton();
+      haptic("tick");
+      scheduleRepeat();
+    }
+    el.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      slid = false;
+      press = {id:e.pointerId, y:e.clientY, gap:gapTenths};
+      el.classList.add("pn-adjusting");
+      el.setPointerCapture(e.pointerId);
+    };
+    el.onpointermove = e => {
+      if (press?.id !== e.pointerId) return;
+      const dy = press.y - e.clientY;
+      if (Math.abs(dy) >= 10) slid = true;
+      if (slid) setGap(press.gap + Math.round(dy/8));
+    };
+    el.onlostpointercapture = el.onpointerup = () => { press = null; el.classList.remove("pn-adjusting"); };
+    el.onpointercancel = () => { el.onpointerup(); slid = true; };
+    el.onkeydown = e => {
+      slid = false;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      setGap(gapTenths + (e.key === "ArrowUp" ? 1 : -1));
+    };
+    updateLoopButton();
+    return el;
+  }
+  function wordText(line, playRange) {
+    const label = h("span", {class:"pn-board-text pn-selectable", lang:"en"});
+    const runs = line.runs?.length ? line.runs : [{text:line.text}];
+    const source = runs.map(run => run.break ? "\n" : run.text).join("");
+    const words = Array.from(source.matchAll(/[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)*/g));
+    // Follow written word order across both authored and wrapped lines.
+    const sweepMs = Math.min(660, Math.max(0, words.length - 1) * 110);
+    label.style.setProperty("--pn-focus-time", (holdMs + 140 - sweepMs) + "ms");
+    function ink(i, attrs = {}, part = null) {
+      const span = h("span", {class:"pn-ink", ...attrs}, part);
+      const pos = Math.max(0, i) / Math.max(1, words.length - 1);
+      span.style.setProperty("--pn-delay", Math.round(pos * sweepMs) + "ms");
+      return span;
+    }
+    const nodes = words.map((word, i) => ink(i, {"data-word":String(i)}));
+    let offset = 0, idx = 0;
+    for (const run of runs) {
       if (run.break) {
         label.append(document.createElement("br"));
+        offset++;
         continue;
       }
-      let part = document.createTextNode(run.text);
-      for (const tag of [...(run.marks || [])].reverse()) {
-        if (["small", "s", "u"].includes(tag)) part = h(tag, {}, part);
+      const limit = offset + run.text.length;
+      while (offset < limit) {
+        while (idx < words.length && offset >= words[idx].index + words[idx][0].length) idx++;
+        const word = words[idx];
+        const inside = word && offset >= word.index;
+        const end = Math.min(limit, word ? word.index + (inside ? word[0].length : 0) : limit);
+        let part = document.createTextNode(source.slice(offset, end));
+        for (const tag of [...(run.marks || [])].reverse()) {
+          if (["small","u","s"].includes(tag)) part = h(tag, {}, part);
+        }
+        if (inside) {
+          if (!nodes[idx].parentNode) label.append(nodes[idx]);
+          nodes[idx].append(part);
+        } else label.append(source.slice(offset,end).trim() ? ink(idx-1,{},part) : part);
+        offset = end;
       }
-      label.append(part);
     }
-    return label;
+    function highlight(first,last, className = "pn-selected") {
+      nodes.forEach((node,i) => node.classList.toggle(className, i >= first && i <= last));
+    }
+    let drag = null, timer;
+    function hit(x,y) {
+      const node = document.elementFromPoint(x,y)?.closest("[data-word]");
+      return node && label.contains(node) ? Number(node.dataset.word) : null;
+    }
+    function end(commit) {
+      clearTimeout(timer);
+      const gesture = drag;
+      drag = null;
+      if (!gesture) return;
+      if (gesture.selecting) highlight(-1,-1,"pn-drag-word");
+      if (commit) playRange(Math.min(gesture.first,gesture.last),Math.max(gesture.first,gesture.last));
+    }
+    function begin(x,y,mouse) {
+      end(false);
+      const i = hit(x,y);
+      if (i === null || !line.word_count) return;
+      drag = {x,y,first:i,last:i,selecting:mouse,lastTick:0,mouse};
+      if (!mouse) timer = setTimeout(() => {
+        if (!drag || !label.isConnected || page.classList.contains("hidden")) return;
+        drag.selecting = true;
+        highlight(i,i,"pn-drag-word");
+      }, 200);
+    }
+    function move(x,y) {
+      if (!drag) return;
+      if (!drag.selecting) {
+        if (Math.hypot(x-drag.x,y-drag.y) > 8) end(false);
+        return;
+      }
+      const i = hit(x,y);
+      if (i === null || i === drag.last) return;
+      const expanding = Math.abs(i-drag.first) > Math.abs(drag.last-drag.first);
+      const now = performance.now();
+      if (expanding && !drag.mouse && now-drag.lastTick >= 85) {
+        haptic("tick");
+        drag.lastTick = now;
+      }
+      drag.last = i;
+      highlight(Math.min(drag.first,drag.last),Math.max(drag.first,drag.last),"pn-drag-word");
+    }
+    // Allow a normal swipe to scroll. Only a deliberate hold claims touch movement.
+    label.addEventListener("touchstart", e => {
+      if (e.touches.length !== 1) { end(false); return; }
+      begin(e.touches[0].clientX,e.touches[0].clientY,false);
+    }, {passive:true});
+    label.addEventListener("touchmove", e => {
+      if (e.touches.length !== 1 || !e.cancelable) { end(false); return; }
+      if (drag?.selecting) e.preventDefault();
+      move(e.touches[0].clientX,e.touches[0].clientY);
+    }, {passive:false});
+    label.addEventListener("touchend", e => {
+      if (!drag) return;
+      if (e.cancelable) e.preventDefault();
+      end(e.touches.length === 0);
+    }, {passive:false});
+    label.addEventListener("touchcancel", () => end(false));
+    label.onpointerdown = e => {
+      // The drawer starts its drag on a bubbling pointerdown near the left edge.
+      // Keep this gesture here, while allowing ordinary vertical scrolling.
+      e.stopPropagation();
+      if (e.pointerType === "touch" || e.button !== 0) return;
+      begin(e.clientX,e.clientY,true);
+      if (drag) label.setPointerCapture(e.pointerId);
+    };
+    label.onpointermove = e => { if (e.pointerType !== "touch") move(e.clientX,e.clientY); };
+    label.onpointerup = e => { if (e.pointerType !== "touch") end(true); };
+    label.onpointercancel = e => { if (e.pointerType !== "touch") end(false); };
+    label.oncontextmenu = label.onselectstart = e => e.preventDefault();
+    return {label, highlight};
   }
+
   function renderLines(lines, waiting = false, status) {
+    disarmGate();
+    loadReveals();
     drills.replaceChildren();
     if (!lines.length && !waiting && !["no_boards","needs_review"].includes(status)) return;
-    drills.append(h("h4",{},"逐句跟读"));
+    const header = h("header",{class:"pn-drill-head"},h("h4",{},"逐句跟读"));
+    if (lines.some(line => line.word_count > 0)) {
+      replayButton = button(svgIcon('<path d="M7 4.8a1 1 0 0 1 1.5-.86l11.3 7.2a1 1 0 0 1 0 1.72l-11.3 7.2A1 1 0 0 1 7 19.2Z"/>'), () => {
+        stopLoop();
+        lastClip?.start();
+      }, {class:"pn-replay","aria-label":"播放选中片段一次",disabled:""});
+      header.append(h("div",{class:"pn-transport"},replayButton,repeatControl()));
+    }
+    drills.append(header);
     if (!lines.length) {
       drills.append(h("p",{class:"pn-notice"},status === "no_boards"
         ? "这集没有识别到原片讲解板书，可以直接看视频跟读。"
-        : status === "needs_review" ? "跟读原句待核对，可以先跟着视频练习。" : "示范音频准备中，可以先看原片。"));
+        : status === "needs_review" ? "跟读原句待核对，可以先跟着视频练习。" : "原声音频准备中，可以先看原片。"));
       return;
     }
     for (const [index, line] of lines.entries()) {
-      const btn = button("▶", async () => {
-        const wasPlaying = activeButton === btn;
+      const words = wordText(line, play);
+      function play(first,last) {
+        if (!line.word_count) return;
+        const url = line.original + "/" + first + "/" + last;
+        if (lastClip?.url !== url || lastClip.words !== words) {
+          lastClip?.words.highlight(-1,-1);
+          const player = new Audio(url);
+          lastClip = {url, words, start:() => startPlayback(player)};
+          words.highlight(first,last);
+          replayButton.disabled = false;
+        }
+        lastClip.start();
+      }
+      async function startPlayback(current) {
         stopDemo();
-        if (wasPlaying) return;
-        const current = audio = new Audio(line.audio);
-        activeButton = btn;
-        btn.textContent = "■";
-        btn.setAttribute("aria-pressed","true");
-        current.onended = () => { if (audio === current) stopDemo(); };
-        const fail = () => {
-          if (audio !== current) return;
-          stopDemo(); toast("示范音频加载失败，请重试");
+        const id = playbackId;
+        audio = current;
+        current.currentTime = 0;
+        current.onended = () => {
+          if (id !== playbackId) return;
+          if (!looping) { stopDemo(); return; }
+          endedAt = performance.now();
+          scheduleRepeat();
         };
-        current.onerror = fail;
+        current.onerror = () => {
+          if (id === playbackId) { stopLoop(); toast("原声加载失败，请重试"); }
+        };
         const paused = await pauseVideo();
-        if (audio !== current) return;
+        if (id !== playbackId) return;
         if (!paused && window.Capacitor?.isNativePlatform?.()) {
-          stopDemo();
-          toast("未连接视频控件，请在设置中检查更新后重试");
-          return;
+          stopLoop(); toast("请先暂停上方视频，再播放原声"); return;
         }
         if (!paused) {
-          const ok = await chooseDialog("请先暂停上方视频，再播放这句示范。", [
-            {label:"取消",value:false},{label:"已暂停，播放示范",value:true}], {title:"逐句跟读"});
-          if (audio !== current) return;
-          if (!ok) { stopDemo(); return; }
+          const ok = await chooseDialog("请先暂停上方视频，再播放原声。", [
+            {label:"取消",value:false},{label:"已暂停，播放原声",value:true}],{title:"原声跟读"});
+          if (id !== playbackId) return;
+          if (!ok) { stopLoop(); return; }
         }
-        current.play().catch(fail);
-      }, {class:"pn-demo","aria-label":"播放示范 " + line.text,"aria-pressed":"false"});
-      const row = h("div",{class:"pn-line", inert:"", "aria-hidden":"true"},boardText(line),btn);
-      const label = "查看第 " + (index + 1) + " 句";
-      const gate = button(h("span",{},label), async () => {
-        if (gate.disabled) return;
-        gate.disabled = true;
-        const open = await chooseDialog("打开后会看到这句英文原文。", [
-          {label:"先听视频",value:false},{label:"打开这句",value:true}],{title:label + "？"});
-        gate.disabled = false;
-        if (!gate.isConnected || page.classList.contains("hidden")) return;
-        if (!open) { gate.focus({preventScroll:true}); return; }
-        gate.remove();
-        row.removeAttribute("inert");
-        row.removeAttribute("aria-hidden");
-        btn.focus({preventScroll:true});
-      },{class:"pn-reveal"});
-      drills.append(h("div",{class:"pn-shield"},row,gate));
+        if (current.error) current.load();
+        current.play().catch(() => { if (id === playbackId) {stopLoop(); toast("原声播放失败，请重试");} });
+      }
+      const key = index + "/" + line.text;
+      const open = openedLines.has(key);
+      const row = h("div",{class:"pn-line", inert:open ? null : "", "aria-hidden":open ? null : "true", tabindex:"-1"},words.label);
+      const shield = h("div",{class:"pn-shield"},row);
+      drills.append(shield);
+      if (open) continue;
+      const gate = h("button",{type:"button",class:"pn-reveal","aria-label":"长按揭开第 "+(index+1)+" 句"});
+      let origin;
+      function cancel() {
+        if (pendingGate === gate) disarmGate();
+        origin = null;
+      }
+      function start() {
+        disarmGate();
+        pendingGate = gate;
+        shield.classList.add("pn-holding");
+        gateTimer = setTimeout(() => {
+          const keyboard = !origin;
+          disarmGate();
+          if (!gate.isConnected || page.classList.contains("hidden") || document.hidden) return;
+          openedLines.add(key);
+          shield.classList.add("pn-revealed");
+          try { localStorage.setItem(revealKey, JSON.stringify({version:revealVersion,id:revealedLesson,lines:[...openedLines]})); } catch {}
+          gate.remove();
+          row.removeAttribute("inert");
+          row.removeAttribute("aria-hidden");
+          if (keyboard) row.focus({preventScroll:true});
+        }, holdMs);
+      }
+      gate.onpointerdown = e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.stopPropagation();
+        origin = {x:e.clientX,y:e.clientY};
+        gate.setPointerCapture(e.pointerId);
+        start();
+      };
+      gate.onpointermove = e => {
+        if (origin && Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>10) cancel();
+      };
+      gate.onpointerup = gate.onpointercancel = gate.onlostpointercapture = gate.onblur = cancel;
+      gate.oncontextmenu = e => e.preventDefault();
+      gate.onkeydown = e => {
+        if (e.key === "Escape") cancel();
+        if (e.key !== " " && e.key !== "Enter") return;
+        e.preventDefault();
+        if (!e.repeat) { origin = null; start(); }
+      };
+      gate.onkeyup = cancel;
+      shield.append(gate);
     }
   }
   function playerNodes() {
     stage = h("div",{class:"pn-stage"});
-    return [stage, h("div",{class:"pn-byline"}, h("span",{},"BigShot英语"),
-      h("a",{class:"pn-source", target:"_blank", rel:"noopener noreferrer"}, "B 站原片 ↗")),
+    return [stage, h("div",{class:"pn-byline"},"英语老师Lee"),
       h("h3",{class:"pn-current"})];
-  }
-  function levelSelector() {
-    const labels = levels.map(level => h("span",{},level));
-    const track = h("div",{class:"pn-scale","aria-hidden":"true"},labels);
-    const slider = h("input",{type:"range",min:"0",max:"2",step:"1",
-      value:levels.indexOf(dailyLevel),"aria-label":"视频难度"});
-    function mark() {
-      const index = Number(slider.value);
-      slider.setAttribute("aria-valuetext",levels[index]);
-      track.style.setProperty("--position",index);
-      labels.forEach((label,i) => label.classList.toggle("selected",i === index));
-    }
-    mark();
-    slider.oninput = mark;
-    slider.onchange = () => {
-      dailyLevel = levels[Number(slider.value)];
-      saved.daily = {day:today.day, level:dailyLevel};
-      try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch {}
-      showToday();
-      page.querySelector(".pn-selector input").focus({preventScroll:true});
-    };
-    return h("div",{class:"pn-selector"},track,slider);
   }
   function explain(event) {
     const trigger = event.currentTarget;
-    const content = h("div",{},
-      h("p",{},"先听原片，想核对哪句就打开哪句，再点 ▶ 听示范、跟读。"),
-      h("p",{},"每天三个难度各选一集做跟读。左右滑动切档。"),
-      h("p",{},"想自己选一集，点右上角的四格图标，三个难度的完整合集都在里面。"));
-    chooseDialog(content,[{label:"知道了", value:true}],{title:"发音怎么练"}).then(() => trigger.focus());
+    const step = (label, text) => h("p",{class:"pn-guide-step"},h("strong",{},label),text);
+    const content = h("div",{class:"pn-guide"},
+      h("p",{},"这是一个独立的板块，用于纠正你的英文发音。"),
+      h("p",{},"跟着视频里的老师学发音，开口读、跟着练就行。这里的练习不计入 GAP，你也不用做笔记。"),
+      h("h3",{},"功能讲解"),
+      step("先听原片","点视频播放，先听一遍，再看老师逐句讲解。"),
+      step("揭开一句","按住下方模糊的句子，直到它变清晰。每次只揭开这一句。"),
+      step("挑一段跟读","轻点一个词，或长按后拖过几个连续的词。松手听原声，再模仿它的轻重和节奏。"),
+      step("重听或循环","选中的词会保持高亮。点 ▶ 重听一遍。点双箭头循环，再点停止。按住双箭头可看间隔，上滑延长、下滑缩短，范围是 0.1 到 3 秒。"),
+      step("回看往期","点右上角四格图标进入合集。上过的课标有日期，返回今日视频后，已经揭开的句子仍然可见。"),
+      h("p",{class:"pn-guide-closing"},"每天只看一个视频，十分钟左右。",h("br"),"坚持三个月，会有神奇的事情发生。"));
+    chooseDialog(content,[{label:"知道了", value:true}],{title:"发音专题训练"}).then(() => trigger.focus());
   }
   function toolbar() {
     const icon = (name, path, click) => button(svgIcon(path),click,
       {class:"pn-icon","aria-label":name,title:name});
     return h("header",{class:"pn-controls"},
       h("time",{dateTime:today.day},today.day.slice(5).replace("-","/")),
-      levelSelector(), h("div",{class:"pn-tools"},
+      h("div",{class:"pn-tools"},
         icon("Hub · 视频合集",'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',browse),
         icon("使用说明",'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.5"/>',explain)));
   }
   function showToday() {
     leave();
-    video = today.levels[dailyLevel];
+    video = today.video;
+    if (!video) {
+      page.replaceChildren(h("p", {class:"pn-notice"}, "今日视频准备中…"));
+      poll = setTimeout(load, 15000);
+      return;
+    }
     drills = h("section",{class:"pn-drills"});
     page.replaceChildren(toolbar(), ...playerNodes(), drills);
     mountPlayer(); updateCaption();
-    const lines = today.practice[dailyLevel];
-    renderLines(lines, true, today.status?.[dailyLevel]);
+    const lines = today.lines;
+    renderLines(lines, true, today.status);
     const id = request;
-    if (!lines.length && !["no_boards","needs_review"].includes(today.status?.[dailyLevel])) {
-      const refresh = async () => {
-        try {
-          const fresh = await api(base + "/today");
-          if (request !== id) return;
-          if (fresh.day !== today.day) { today = fresh; dailyLevel = today.level; showToday(); return; }
-          today = fresh;
-          if (today.practice[dailyLevel].length || ["no_boards","needs_review"].includes(today.status?.[dailyLevel])) {
-            renderLines(today.practice[dailyLevel], false, today.status?.[dailyLevel]); return;
-          }
-        } catch {}
-        if (request === id) poll = setTimeout(refresh, 60000);
-      };
-      poll = setTimeout(refresh, 60000);
+    function delay() {
+      const pending = !today.lines.length && !["no_boards","needs_review"].includes(today.status);
+      return 1000 * Math.min(today.refresh_after || 120, pending ? 60 : Infinity);
     }
+    async function refresh() {
+      try {
+        const fresh = await api(base + "/feed/today");
+        if (request !== id) return;
+        if (fresh.day !== today.day || fresh.video?.bvid !== today.video?.bvid) {
+          today = fresh; showToday(); return;
+        }
+        const changed = fresh.status !== today.status || fresh.lines.length !== today.lines.length;
+        today = fresh;
+        if (changed) renderLines(today.lines, false, today.status);
+        poll = setTimeout(refresh, delay());
+      } catch { if (request === id) poll = setTimeout(refresh, 60000); }
+    }
+    poll = setTimeout(refresh, delay());
   }
   async function browse() {
+    stopLoop();
     const id = ++request;
     try {
-      const data = groups || await api(base + "/videos");
+      const data = groups || await api(base + "/feed/videos");
       if (request !== id) return;
+      if (!data[0]?.episodes?.length) { toast("还没有可浏览的视频"); return; }
       groups = data;
       await changeView(true);
     } catch { if (id === request) { toast("合集加载失败，请重试"); showToday(); } }
@@ -272,7 +524,7 @@
       }
       if (id !== request || page.classList.contains("hidden")) return;
       inHub = toHub;
-      if (toHub) choose(groups.find(g => g.level === dailyLevel) || groups[0]);
+      if (toHub) choose(groups[0]);
       else showToday();
       setTopbar();
       subSlide(page, dir);
@@ -281,8 +533,6 @@
   }
   function updateCaption() {
     page.querySelector(".pn-current").textContent = video.title;
-    const link = page.querySelector(".pn-source");
-    link.href = "https://www.bilibili.com/video/" + video.bvid + "/";
   }
   function addRows(to) {
     const end = Math.min(to, group.episodes.length);
@@ -305,23 +555,26 @@
     list = h("div",{class:"pn-list"});
     more = button("显示更多", () => addRows(count + 30), {class:"pn-more"});
     count = 0;
-    page.replaceChildren(h("nav",{class:"pn-levels","aria-label":"视频难度"},groups.map(t =>
-        button(t.level,() => { if (t.level !== group.level) choose(t); },{"aria-pressed":String(t.level === group.level)}))),
-      ...playerNodes(), h("div",{class:"pn-directory"},
+    page.replaceChildren(...playerNodes(), h("div",{class:"pn-directory"},
         h("h4",{},g.label),h("span",{},g.episodes.length + " 集")), list, more);
     mountPlayer();
     updateCaption();
     addRows(30);
   }
   function leave() {
+    disarmGate();
     request++;
-    stopDemo();
+    stopLoop();
+    lastClip = null;
+    replayButton = null;
+    loopButton = null;
     clearTimeout(poll);
     dropFrame();
   }
   new MutationObserver(() => { if (page.classList.contains("hidden")) leave(); })
     .observe(page,{attributes:true,attributeFilter:["class"]});
   window.addEventListener("pagehide", leave);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopLoop(); });
   async function load() {
     inHub = false;
     setTopbar();
@@ -331,10 +584,10 @@
     const id = ++request;
     page.textContent = "正在打开今日视频…";
     try {
-      const data = await api(base + "/today");
+      const data = await api(base + "/feed/today");
       if (id !== request || page.classList.contains("hidden")) return;
       today = data;
-      dailyLevel = saved.daily?.day === today.day && levels.includes(saved.daily.level) ? saved.daily.level : today.level;
+      groups = null;
       showToday();
     } catch {
       if (id === request) page.replaceChildren(button("课程加载失败，点此重试", load));

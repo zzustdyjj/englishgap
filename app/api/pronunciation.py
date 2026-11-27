@@ -1,13 +1,13 @@
 """Daily pronunciation reader, private preview for the authenticated owner."""
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
-from .. import config, daily, daily_pronunciation as video_daily
+from .. import config, daily, daily_pronunciation as video_daily, lee_pronunciation as feed
 
 ROOT = config.BASE_DIR / "app" / "pronunciation"
 START = date(2026, 11, 26)
@@ -80,6 +80,88 @@ def today_video():
             "status": {key: result["status"] for key, result in prepared.items()}}
 
 
+@router.get("/feed/today")
+def feed_today():
+    now = datetime.now(feed.BEIJING)
+    day = daily.day_key(now)
+    next_cutover = daily.day_start(now).replace(tzinfo=now.tzinfo) + timedelta(days=1)
+    refresh_after = max(1, int((next_cutover - now).total_seconds()) + 1)
+    assigned = feed.assignments(through=day)
+    video = assigned.get(day)
+    days = {v["bvid"]: key for key, v in assigned.items()}
+    if not video:
+        refresh_after = min(refresh_after, 120)
+        previous = [key for key in assigned if key < day]
+        if not previous:
+            return {"day": day, "video": None, "lines": [], "status": "unprepared", "lesson_days": days,
+                    "refresh_after": refresh_after}
+        day = max(previous)
+        video = assigned[day]
+    bvid = video["bvid"]
+    doc = feed.read(video_daily.folder(bvid) / "original-v1.json", {})
+    result = {"status": doc.get("status", "unprepared"), "lines": [
+        {"text": r["text"], "runs": r.get("runs", []), "word_count": len(r["times"]),
+         "board_image": f"/api/pronunciation/board/{bvid}/{i}" if "sample_second" in r else None,
+         "annotations": r.get("annotations", []), "original": f"/api/pronunciation/original/{bvid}/{i}"} for i, r in enumerate(doc.get("lines", []))]}
+    return {"day": day, "video": video, **result, "lesson_days": days, "refresh_after": refresh_after}
+
+
+@router.get("/board/{bvid}/{line}")
+def board_image(bvid: str, line: int):
+    try:
+        dest = video_daily.folder(bvid)
+    except ValueError:
+        raise HTTPException(404)
+    lines = feed.read(dest / "original-v1.json", {}).get("lines", [])
+    if not 0 <= line < len(lines) or "sample_second" not in lines[line]:
+        raise HTTPException(404)
+    image = dest / f"hydrogen-8s-{lines[line]['sample_second']:.2f}.png"
+    if not image.is_file():
+        raise HTTPException(404)
+    return FileResponse(image, media_type="image/png")
+
+
+@router.get("/original/{bvid}/{line}/{first}/{last}")
+def original_clip(bvid: str, line: int, first: int, last: int):
+    import io
+    import wave
+    try:
+        dest = video_daily.folder(bvid)
+    except ValueError:
+        raise HTTPException(404)
+    track = feed.read(dest / "original-v1.json", {})
+    lines = track.get("lines", [])
+    if not 0 <= line < len(lines):
+        raise HTTPException(404)
+    times = lines[line]["times"]
+    if not 0 <= first <= last < len(times):
+        raise HTTPException(404)
+    with wave.open(str(dest / "original-v1.wav"), "rb") as source:
+        rate = source.getframerate()
+        start = round(rate * times[first][0])
+        stop = min(source.getnframes(), round(rate * times[last][1]))
+        if not 0 <= start < stop:
+            raise HTTPException(404)
+        source.setpos(start)
+        data = source.readframes(stop - start)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as output:
+            output.setparams(source.getparams())
+            output.writeframes(data)
+    return Response(buf.getvalue(), media_type="audio/wav")
+
+
+
+
+
+@router.get("/feed/videos")
+def feed_videos():
+    recent = feed.read(feed.root() / "catalog.json", [])
+    day = daily.day_key(datetime.now(feed.BEIJING))
+    unique = {v["bvid"]: v for v in [*recent, *feed.assignments(through=day).values()]}
+    return [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
+
+
 @router.get("/prepared/{bvid}")
 def prepared(bvid: str):
     try:
@@ -101,7 +183,8 @@ def demo_audio(bvid: str, index: int, source: str = "legacy"):
 
 @router.get("/reader.js")
 def reader_script():
-    return FileResponse(ROOT / "reader.js", media_type="application/javascript")
+    return FileResponse(ROOT / "reader.js", media_type="application/javascript",
+                        headers={"Cache-Control": "private, no-cache"})
 
 
 @router.get("/android-release")

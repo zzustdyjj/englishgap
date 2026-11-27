@@ -120,13 +120,15 @@ def prepare_video(day, bvid):
 
 
 def start():
-    if os.getenv("ENGLISHGAP_CHANNEL") != "first001" or not config.ACCOUNTS_ENABLED or not google_tts.enabled():
+    if os.getenv("ENGLISHGAP_CHANNEL") != "first001" or not config.ACCOUNTS_ENABLED:
         return
+    from . import lee_pronunciation
+
     def worker():
         with tenant.scope("owner"):
             while True:
                 try:
-                    prepare(daily.day_key())
+                    lee_pronunciation.prepare()
                 except Exception as exc:
                     log.warning("Daily pronunciation preparation failed: %s", type(exc).__name__)
                 time.sleep(120)
