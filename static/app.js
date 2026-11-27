@@ -136,6 +136,19 @@ function keyboardUp() {
   return !!view && view.scale === 1 && innerHeight - view.height - view.offsetTop > 100;
 }
 const typing = () => keyboardUp() && !!document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable="true"]');
+// Capacitor 把 IME 盖在文档上方，浏览器自己的 focus 滚动不知道这块区域。
+function keepFormFieldVisible() {
+  const kb = parseFloat(document.documentElement.style.getPropertyValue("--kb")) || 0;
+  const field = document.activeElement;
+  if (!kb || !field?.matches(":is(#page-materials, #page-settings) :is(input, textarea)")) return;
+  const rect = field.getBoundingClientRect();
+  const bottom = innerHeight - kb - 8, top = $("#topbar").getBoundingClientRect().bottom + 8;
+  if (rect.bottom > bottom) window.scrollBy({ top: rect.bottom - bottom, behavior: "instant" });
+  else if (rect.top < top) window.scrollBy({ top: rect.top - top, behavior: "instant" });
+}
+document.addEventListener("focusin", keepFormFieldVisible);
+addEventListener("resize", keepFormFieldVisible);
+new MutationObserver(keepFormFieldVisible).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
 function toggleDrawer() {
   if (!isWide() && !document.body.classList.contains("drawer-open") && typing()) document.activeElement.blur();
   if (isWide()) {
@@ -1593,18 +1606,20 @@ function navTarget() {
   return 0;
 }
 const navEls = { home: $("#home"), stage: $("#iris-stage"), veil: $("#home-veil"), drawer: $("#drawer"),
-  backdrop: $("#drawer-backdrop"), main: $("#main") };
+  shade: $("#drawer-shade"), backdrop: $("#drawer-backdrop"), main: $("#main") };
 // 某个位置 x 时每个图层该是什么样。只有 transform / opacity：合成器直接挪图层，不用重新排版
 function navStyles(x) {
   const W = innerWidth, dw = drawerW();
   const hx = Math.min(0, x); // 只有去右边那一层时页面才跟着走；拉功能栏时页面不动，功能栏盖上来
+  const drawerEdge = Math.min(dw, Math.max(0, x));
   const move = (px) => (px ? `translate3d(${px}px,0,0)` : "");
   return [
     [navEls.home, { transform: move(hx) }],
     [navEls.main, { transform: currentPage !== "home" ? move(hx) : "" }], // 页面上往左拖进土星：页面也跟着走
     [navEls.stage, { transform: move(-hx) }], // 雾不跟着前景走，在里面自己挪三成
     [navEls.backdrop, { opacity: x > 0 ? Math.min(1, x / dw).toFixed(3) : "" }],
-    [navEls.drawer, { transform: `translate3d(${Math.min(dw, Math.max(0, x)) - dw}px,0,0)` }],
+    [navEls.drawer, { transform: `translate3d(${drawerEdge - dw}px,0,0)` }],
+    [navEls.shade, { transform: move(drawerEdge), opacity: (drawerEdge / dw).toFixed(3) }],
     [navEls.veil, { opacity: (x < 0 ? 0.72 * Math.min(1, -x / W) : 0).toFixed(3) }],
   ];
 }
