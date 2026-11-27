@@ -116,11 +116,32 @@ def find_source(f: np.ndarray, dur: float) -> dict:
             cands[L] = (lo, hi, float(sim[lo:hi].mean()) if hi > lo else 0)
     if not cands:
         return {"found": False, "probes": probes}
-    L, (lo, hi, m) = max(cands.items(), key=lambda kv: (round((kv[1][1] - kv[1][0]) / (2 * FPS)), kv[0]))
+    # 片尾：原素材带字幕完整放一遍（偶尔剪辑失误放两遍），后面只剩几秒总结页和主讲人的一句结束语。
+    # 所以取「几乎完整」（至少最长那处的 85%）的匹配里最靠后的一处。不能只取最长的：原素材后面紧接着的
+    # 东西如果和它相似（第 974 期），匹配会多延伸一截，反而比真正的完整回放还长。
+    longest = max(v[1] - v[0] for v in cands.values())
+    full = {k: v for k, v in cands.items() if v[1] - v[0] >= 0.85 * longest}
+    L = max(full)
+    lo, hi, m = full[L]
+    s0, s1, e0, e1 = lo / FPS, hi / FPS, (lo + L) / FPS, (hi + L) / FPS
+    checks = {
+        "tail_after_ending": round(dur - e1, 2),          # 片尾完整回放之后只该剩几秒结束语
+        "source_starts_at": round(s0, 2),                 # 原素材该从视频开头不远处开始
+        "length": round(s1 - s0, 2),
+        "full_plays_at_end": len(full),                   # 片尾完整放了几遍（正常 1 遍）
+    }
+    problems = []
+    if checks["tail_after_ending"] > 15:
+        problems.append("片尾完整回放之后还有很长一段：可能没找到真正的最后一遍")
+    if checks["source_starts_at"] > 20:
+        problems.append("原素材开始得太晚：开头可能不是原素材")
+    if not 8 <= checks["length"] <= 90:
+        problems.append("原素材长度不合常理")
     return {"found": True, "lag": round(L / FPS, 3), "probes": probes,
             "candidates": [{"lag": round(k / FPS, 2), "covers": round((v[1] - v[0]) / FPS, 2)} for k, v in sorted(cands.items())],
-            "source": [round(lo / FPS, 2), round(hi / FPS, 2)], "length": round((hi - lo) / FPS, 2),
-            "ending_replay": [round((lo + L) / FPS, 2), round((hi + L) / FPS, 2)], "source_sim": round(m, 3)}
+            "source": [round(s0, 2), round(s1, 2)], "length": round(s1 - s0, 2),
+            "ending_replay": [round(e0, 2), round(e1, 2)], "source_sim": round(m, 3),
+            "checks": checks, "problems": problems}
 
 
 def groups(replays: list[dict], strong=0.85) -> list[dict]:
