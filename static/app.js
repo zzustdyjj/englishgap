@@ -142,7 +142,8 @@ function keepFormFieldVisible() {
   const field = document.activeElement;
   if (!kb || !field?.matches(":is(#page-materials, #page-settings) :is(input, textarea)")) return;
   const rect = field.getBoundingClientRect();
-  const bottom = innerHeight - kb - 8, top = $("#topbar").getBoundingClientRect().bottom + 8;
+  const bottom = document.documentElement.clientHeight - kb - 8;
+  const top = $("#topbar").getBoundingClientRect().bottom + 8;
   if (rect.bottom > bottom) window.scrollBy({ top: rect.bottom - bottom, behavior: "instant" });
   else if (rect.top < top) window.scrollBy({ top: rect.top - top, behavior: "instant" });
 }

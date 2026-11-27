@@ -696,6 +696,7 @@ body.page-scrolled #topbar::before { opacity: 1; }
 .list li { padding: 14px 16px; margin-bottom: 10px; transition: transform .15s, background .2s; }
 .list li:active { transform: scale(.985); }
 #mat-list { overflow-wrap: anywhere; }
+#page-materials, #page-settings { overflow-x: clip; }
 #page-materials:focus-within::after, #page-settings:focus-within::after {
   content: ""; display: block; height: var(--kb, 0px); pointer-events: none;
 }
