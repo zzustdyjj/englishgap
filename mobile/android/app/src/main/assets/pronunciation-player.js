@@ -1,6 +1,6 @@
 // Only exchanges playback state with the Saturn parent. No native interface is exposed.
 (() => {
-  const parentOrigin = "https://47.96.26.185:8000";
+  const parentOrigin = "https://121.196.34.4:8000";
   const params = new URLSearchParams(location.search);
   const bvid = params.get("bvid");
   const mobile = location.origin === "https://www.bilibili.com" && location.pathname === "/blackboard/webplayer/mbplayer.html";

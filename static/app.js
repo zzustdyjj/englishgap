@@ -101,8 +101,13 @@ function showPage(name, { back = false, messageId = null } = {}) {
 const showTab = (name) => showPage(name === "learn" ? "chat" : name);
 
 // 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
+let drawerEdgeEnabled;
 function setTopbar() {
   const sub = subLevel(); // 页面里的下一层：左上角变成返回，标题是这一层的名字
+  if (drawerEdgeEnabled !== !sub && window.Capacitor?.isNativePlatform?.()) {
+    drawerEdgeEnabled = !sub;
+    window.Capacitor.Plugins?.Iris?.setDrawerEdge?.({ enabled: drawerEdgeEnabled }).catch(() => {});
+  }
   $("#top-title").textContent = sub ? sub.title : currentPage === "chat" ? (state.title || "今天")
     : currentPage === "history" && state.dayTitle ? state.dayTitle : PAGES[currentPage]?.title || "Iris";
   $("#top-title").classList.toggle("renamable", currentPage === "chat" && !sub);

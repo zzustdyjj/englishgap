@@ -3,7 +3,7 @@
   "appName": "Saturn English",
   "webDir": "www",
   "server": {
-    "url": "https://47.96.26.185:8000",
+    "url": "https://121.196.34.4:8000",
     "cleartext": false,
     "errorPath": "offline.html"
   },

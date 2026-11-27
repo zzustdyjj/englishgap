@@ -27,6 +27,24 @@ import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
     static volatile boolean visible;
+    private boolean drawerEdgeEnabled = true;
+
+    void setDrawerEdgeEnabled(boolean enabled) {
+        drawerEdgeEnabled = enabled;
+        updateDrawerEdge(getBridge().getWebView());
+    }
+
+    private void updateDrawerEdge(WebView view) {
+        if (!drawerEdgeEnabled) {
+            ViewCompat.setSystemGestureExclusionRects(view, java.util.Collections.emptyList());
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int band = Math.min(view.getHeight(), (int) (200 * density));
+        int y = (view.getHeight() - band) / 2;
+        ViewCompat.setSystemGestureExclusionRects(view, java.util.Collections.singletonList(
+                new Rect(0, y, (int) (40 * density), y + band)));
+    }
 
     /** 状态栏、底部导航条的高度（dp）：网页按它留白，内容铺满全屏但不被挡住。 */
     static volatile float insetTop = 0, insetBottom = 0;
@@ -55,7 +73,7 @@ public class MainActivity extends BridgeActivity {
             }
         }
         getBridge().addWebViewListener(new WebViewListener(){
-            @Override public void onPageStarted(WebView view){IrisPlugin.resetConversation(MainActivity.this);}
+            @Override public void onPageStarted(WebView view){drawerEdgeEnabled = true; updateDrawerEdge(view); IrisPlugin.resetConversation(MainActivity.this);}
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){IrisPlugin.resetConversation(MainActivity.this);return false;}
         });
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
@@ -75,11 +93,7 @@ public class MainActivity extends BridgeActivity {
         });
         // 手势导航下，从屏幕左边缘往右划是系统“返回”，网页收不到，拉不出功能栏。
         // 左边缘中间这一段让给 App：从这里划进来就是拉抽屉（系统每条边最多让出 200dp）
-        webView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            float d = getResources().getDisplayMetrics().density;
-            int band = (int) (200 * d), y = (bottom - top - band) / 2;
-            ViewCompat.setSystemGestureExclusionRects(v, java.util.Collections.singletonList(new Rect(0, y, (int) (40 * d), y + band)));
-        });
+        webView.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> updateDrawerEdge(webView));
         ShareInbox.accept(this, getIntent()); // 从别的应用"分享到 Iris English"打开的
         // 系统返回（左右边缘往里划）：交给网页——先收抽屉、关土星、回到 Iris；网页说“已经在最外面了”，就退到后台（不关掉，对话不断）
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

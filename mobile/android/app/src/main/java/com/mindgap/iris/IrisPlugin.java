@@ -44,6 +44,14 @@ public class IrisPlugin extends Plugin {
     }
     @Override protected void handleOnDestroy(){resetConversation(getContext());instance=null;super.handleOnDestroy();}
 
+    @PluginMethod public void setDrawerEdge(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", true);
+        getActivity().runOnUiThread(() -> {
+            ((MainActivity) getActivity()).setDrawerEdgeEnabled(enabled);
+            call.resolve();
+        });
+    }
+
     @PluginMethod public void edgeListening(PluginCall call){edgeListening=true;call.resolve();}
     static void edgeArrived(){if(instance!=null)instance.notifyListeners("edge",new JSObject(),true);}
     static void cancelEdge(int id){cancelEdge(id,null);}

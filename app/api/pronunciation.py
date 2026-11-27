@@ -11,7 +11,7 @@ from .. import config, daily, daily_pronunciation as video_daily, lee_pronunciat
 
 ROOT = config.BASE_DIR / "app" / "pronunciation"
 START = date(2026, 11, 26)
-ANDROID_VERSION = "1.0.11"
+ANDROID_VERSION = "1.0.13"
 ANDROID_PACKAGE = ROOT / "android" / f"SaturnEnglish-{ANDROID_VERSION}.apk"
 
 
