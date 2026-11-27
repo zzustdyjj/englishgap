@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=blur6"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=blur6b"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});

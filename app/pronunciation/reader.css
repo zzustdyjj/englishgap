@@ -71,7 +71,7 @@
 .pn-drills:has(.pn-drag-word) .pn-selected:not(.pn-drag-word) {background:transparent}
 
 @media (prefers-reduced-motion:reduce) {
-  .pn-holding .pn-line[inert] .pn-ink {filter:blur(8px);opacity:.62;transition:opacity .14s}
+  .pn-holding .pn-line[inert] .pn-ink {filter:blur(6px);opacity:.62;transition:opacity .14s}
   .pn-revealed .pn-line .pn-ink {transition:opacity .14s}
 }
 .dialog:has(.pn-guide) {display:flex;flex-direction:column;max-height:84dvh}
