@@ -15,7 +15,7 @@ def run(*args):
     return subprocess.check_output(args,text=True,stderr=subprocess.STDOUT).strip()
 
 
-def switch(channel, target):
+def switch(channel, target, backup=False):
     assert channel in ('first001','mma')
     folder=BASE/'channels'/channel
     target=Path(target).resolve()
@@ -31,8 +31,9 @@ def switch(channel, target):
         pending.symlink_to(path);pending.replace(current)
     with (BASE/'release-switch.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        backup=run(str(BASE/'bin/backup.sh'))
-        print('DATA_BACKUP',backup.splitlines()[0],flush=True)
+        # 开发通道换代码不动数据：默认不备份（每晚 04:30 有整份备份）。重大改动加 --backup，只备份数据库（几秒）
+        if backup:
+            print('DATA_BACKUP',run(str(BASE/'bin/backup_db.sh')).splitlines()[0],flush=True)
         try:
             point(target);run('systemctl','restart',service)
             for attempt in range(60):
@@ -54,4 +55,6 @@ def switch(channel, target):
             point(previous);run('systemctl','restart',service);raise
 
 
-if __name__=='__main__': switch(*sys.argv[1:])
+if __name__=='__main__':
+    args=[a for a in sys.argv[1:] if a!='--backup']
+    switch(*args,backup='--backup' in sys.argv[1:])
