@@ -63,6 +63,8 @@ let currentPage = null, navigationEpoch = 0;
 // 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
 const navStack = [];
 
+const MENU_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+const MENU_BACK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 function showPage(name, { back = false, messageId = null } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(syncTopbar));  // 换了页面，顶栏按新页面的滚动位置显示
   if (currentPage === "gaps" && name !== "gaps") gapBranchFilter = null;
@@ -104,7 +106,7 @@ function setTopbar() {
     : currentPage === "history" && state.dayTitle ? state.dayTitle : PAGES[currentPage]?.title || "Iris";
   $("#top-title").classList.toggle("renamable", currentPage === "chat" && !sub);
   $("#top-title").title = currentPage === "chat" && !sub ? "点一下改名" : "";
-  $("#menu-btn").textContent = sub ? "‹" : "☰";
+  $("#menu-btn").innerHTML = sub ? MENU_BACK_ICON : MENU_ICON;
   $("#menu-btn").setAttribute("aria-label", sub ? "返回" : "菜单");
   $("#menu-btn").classList.toggle("back", !!sub);
   const actions = [];
@@ -125,8 +127,15 @@ const syncTopbar = () => document.body.classList.toggle("page-scrolled", (docume
 addEventListener("scroll", syncTopbar, { passive: true });
 syncTopbar();
 const isWide = () => matchMedia("(min-width: 900px)").matches;
-// 正在打字（输入框有焦点、输入法开着）：左边缘划动不拉功能栏；点 ☰ 打开时先收起输入法
-const typing = () => !!document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable="true"]');
+// 输入法弹起时（输入框有焦点、键盘在屏幕上）：左边缘划动不拉功能栏；点 ☰ 打开时先收起输入法。
+// 只是焦点还在输入框、键盘已经收起，照样能划。键盘高度：安卓 App 写在 <html> 的 --kb 上，网页版看可视区域被顶矮了多少
+function keyboardUp() {
+  const native = parseFloat(document.documentElement.style.getPropertyValue("--kb")) || 0;
+  if (native > 0) return true;
+  const view = window.visualViewport;
+  return !!view && view.scale === 1 && innerHeight - view.height - view.offsetTop > 100;
+}
+const typing = () => keyboardUp() && !!document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range]), textarea, [contenteditable="true"]');
 function toggleDrawer() {
   if (!isWide() && !document.body.classList.contains("drawer-open") && typing()) document.activeElement.blur();
   if (isWide()) {

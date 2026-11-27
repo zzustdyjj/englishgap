@@ -892,7 +892,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .set-input { display: block; width: 100%; box-sizing: border-box; padding: 14px 16px; border-radius: 18px; resize: vertical;
   font: 15px/1.65 system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif; background: var(--glass); }
 .set-hint { margin: 8px 6px 0; font-size: 12.5px; line-height: 1.5; color: var(--iris-muted); }
-#menu-btn.back { font-size: 30px; line-height: 1; padding-top: 0; }
+
 .top-save { color: var(--iris-c2); font-weight: 600; }
 .sheet-title { margin: 0 0 14px; text-align: center; font: 600 18px/1.3 var(--serif); letter-spacing: .06em; }
 .set-version { padding: 12px 4px; border-bottom: 1px solid var(--iris-line); }
@@ -1231,15 +1231,19 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 /* 图谱左边缘：往右划拉出功能栏 */
 .gm-edge { position: absolute; left: 0; top: calc(var(--sat) + 64px); bottom: 0; width: 48px; z-index: 4; touch-action: none; }  /* 从顶栏下面开始：别盖住左上角 ☰ */
 /* 首页左上角的菜单按钮（别的页面在顶栏里） */
-.home-menu { position: absolute; z-index: 6; top: calc(var(--sat, 0px) + 10px); left: 10px; width: 44px; height: 44px; padding: 0; border: 0;
-  border-radius: 50%; background: transparent; color: var(--iris-fg); opacity: .6; display: flex; align-items: center; justify-content: center; }
-.home-menu svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.home-menu { position: absolute; z-index: 6; top: calc(var(--sat, 0px) + 4px); left: 8px; width: 44px; height: 44px; padding: 0; border: 0;
+  border-radius: 50%; background: transparent; color: var(--iris-fg); opacity: .8; display: flex; align-items: center; justify-content: center; }
+/* 三处的 ☰ 一模一样：首页、各页面顶栏、图谱。44 的按钮、22 的图标、1.6 的线、八成亮；都在顶部往下 26（顶栏中线）、左边 8 */
+.home-menu svg, #menu-btn svg, .gm-icon.gm-menu-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; }
+#menu-btn { width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; opacity: .8; color: var(--iris-fg); }
+.gm-icon.gm-menu-btn { opacity: .8; }
 .home-menu:active { background: var(--iris-line); }
 @media (min-width: 900px) { .home-menu { display: none; } }
 .gm-canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: grab; }
 .gm-canvas:active { cursor: grabbing; }
 /* 顶部：中间一行淡淡的当前筛选，右上日历和视图（同土星） */
-.gm-top { position: absolute; top: calc(var(--sat) + 10px); left: 12px; right: 12px; display: flex; align-items: center; z-index: 3; pointer-events: none; }
+.gm-top { position: absolute; top: calc(var(--sat) + 4px); left: 8px; right: 8px; display: flex; align-items: center; z-index: 3; pointer-events: none; }
 .gm-icons-left { flex: none; }  /* 只有 ☰：标题多占点地方，日期和类别显示得下 */
 .gm-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gm-title { flex: 1; text-align: center; font: 500 13px/1.4 var(--font-ui, system-ui); letter-spacing: .12em; color: var(--iris-muted); }
