@@ -666,12 +666,14 @@ details.extra[open] > :not(summary) + :not(summary) { padding-top: 6px; }
         --accent-line: color-mix(in srgb, var(--iris-c2) 45%, transparent); }
 body:not(.on-home) { background: radial-gradient(130% 70% at 50% -12%, var(--iris-glow), var(--iris-bg) 62%) fixed; color: var(--iris-fg); }
 body:not(.on-home) .muted, body:not(.on-home) .sub { color: var(--iris-muted); }
-/* 顶栏：页面在最上面时完全透明、和页面连成一片；内容滚到它下面才变成毛玻璃，下沿一道柔和的渐隐（不用分界线） */
-#topbar { background: transparent; transition: background-color .25s ease, backdrop-filter .25s ease, -webkit-backdrop-filter .25s ease; }
-#topbar::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 18px; pointer-events: none; opacity: 0;
-  background: linear-gradient(color-mix(in srgb, var(--iris-bg) 55%, transparent), transparent); transition: opacity .25s ease; }
-body.page-scrolled #topbar { background: color-mix(in srgb, var(--iris-bg) 72%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
-body.page-scrolled #topbar::after { opacity: 1; }
+/* 顶栏：页面在最上面时完全透明、和页面连成一片；内容滚到它下面才显出毛玻璃。
+   毛玻璃是一层伪元素，比顶栏多出 22px、往下渐隐到透明：没有分界线，也没有硬边 */
+#topbar { background: transparent; }
+#topbar::before { content: ""; position: absolute; inset: 0 0 -22px 0; z-index: -1; pointer-events: none; opacity: 0;
+  background: color-mix(in srgb, var(--iris-bg) 70%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 30px), transparent); mask-image: linear-gradient(#000 calc(100% - 30px), transparent);
+  transition: opacity .25s ease; }
+body.page-scrolled #topbar::before { opacity: 1; }
 #topbar .title, #top-title { font: 600 20px/1.3 var(--serif); letter-spacing: .08em; }
 .page { padding: 14px 18px 48px; }
 .page h2, .page h3 { font-family: var(--serif); font-weight: 600; letter-spacing: .04em; }
