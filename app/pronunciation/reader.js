@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=pick1"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=guide2"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -11,7 +11,6 @@
   document.querySelector("#page-grouped-review").before(page);
   let groups, group, video, stage, list, more, count, request = 0;
   let today, audio, replayButton, drills, poll;
-  let episodes = [], picked = null;  // 验收：预先做好的几期，主页面右上角可以选期
   const gapKey = storageKey + ".loopGapTenths";
   const maxGapTenths = 30;
   let looping = false, gapTenths = 1, loopButton, lastClip, replayTimer, endedAt, playbackId = 0;
@@ -461,11 +460,8 @@
   function toolbar() {
     const icon = (name, path, click) => button(svgIcon(path),click,
       {class:"pn-icon","aria-label":name,title:name});
-    const pick = episodes.length ? h("select",{class:"pn-pick","aria-label":"选期",onchange:e => pickEpisode(e.target.value)},
-      h("option",{value:""},"今日"),
-      ...episodes.map(v => h("option",{value:v.bvid,selected:picked?.bvid === v.bvid ? "" : null},"第 " + v.ep + " 期"))) : null;
     return h("header",{class:"pn-controls"},
-      h("time",{dateTime:today.day},today.day.slice(5).replace("-","/")), pick,
+      h("time",{dateTime:today.day},today.day.slice(5).replace("-","/")),
       h("div",{class:"pn-tools"},
         icon("Hub · 视频合集",'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',browse),
         icon("使用说明",'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.5"/>',explain)));
@@ -484,7 +480,6 @@
     const lines = today.lines;
     renderLines(lines, true, today.status);
     const id = request;
-    if (picked) return;  // 选了某一期：不要被今日视频的刷新换回去
     function delay() {
       const pending = !today.lines.length && !["no_boards","needs_review"].includes(today.status);
       return 1000 * Math.min(today.refresh_after || 120, pending ? 60 : Infinity);
@@ -580,20 +575,6 @@
     .observe(page,{attributes:true,attributeFilter:["class"]});
   window.addEventListener("pagehide", leave);
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopLoop(); });
-  async function pickEpisode(bvid) {
-    if (!bvid) { picked = null; load(); return; }
-    const v = episodes.find(x => x.bvid === bvid);
-    if (!v) return;
-    stopLoop();
-    const id = ++request;
-    try {
-      const data = await api(base + "/feed/lesson/" + bvid);
-      if (id !== request) return;
-      picked = v;
-      today = {...today, video:v, lines:data.lines, status:data.status};
-      showToday();
-    } catch { if (id === request) toast("这一期加载失败，请重试"); }
-  }
   async function load() {
     inHub = false;
     setTopbar();
@@ -603,11 +584,9 @@
     const id = ++request;
     page.textContent = "正在打开今日视频…";
     try {
-      const [data, list] = await Promise.all([api(base + "/feed/today"), api(base + "/feed/preview").catch(() => [])]);
+      const data = await api(base + "/feed/today");
       if (id !== request || page.classList.contains("hidden")) return;
       today = data;
-      episodes = list;
-      picked = null;
       groups = null;
       showToday();
     } catch {

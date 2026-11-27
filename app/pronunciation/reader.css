@@ -82,6 +82,3 @@
 .pn-guide-step strong {display:block;margin-bottom:2px;color:var(--primary);color:color-mix(in srgb,var(--primary) 75%,var(--text));font-weight:650}
 .dialog .pn-guide .pn-guide-closing {border-top:1px solid var(--border);margin:16px 0 0;padding:12px 0 2px;font-weight:550}
 .pn-guide + .dialog-actions {margin-top:8px}
-
-/* 验收：选期 */
-#page-pronunciation .pn-pick {height:32px;max-width:120px;padding:0 26px 0 12px;border-radius:16px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:13px;font-variant-numeric:tabular-nums}

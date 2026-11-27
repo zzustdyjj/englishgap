@@ -100,30 +100,17 @@ def feed_today():
     return {"day": day, "video": video, **lesson(video["bvid"]), "lesson_days": days, "refresh_after": refresh_after}
 
 
-def lesson(bvid, preview=False):
-    """The reader's view of one prepared episode. The daily feed only shows ready lessons' lines; the preview
-    (owner acceptance) also shows lessons that need review, with what is wrong."""
+def lesson(bvid):
+    """The reader's view of one prepared episode; only a ready lesson shows its lines."""
     doc = feed.read(video_daily.folder(bvid) / "original-v1.json", {})
     status = doc.get("status", "unprepared")
-    rows = doc.get("lines", []) if status == "ready" or preview else []
+    rows = doc.get("lines", []) if status == "ready" else []
     lines = [{"text": r["text"], "runs": r.get("runs", []),
               "word_count": len(r["times"]) if r.get("times") and all(r["times"]) else 0,
               "board_image": f"/api/pronunciation/board/{bvid}/{i}" if r.get("image") else None,
-              "annotations": r.get("annotations", []), "problems": r.get("problems", []), "notes": r.get("notes", []) if preview else [],
+              "annotations": r.get("annotations", []),
               "original": f"/api/pronunciation/original/{bvid}/{i}"} for i, r in enumerate(rows)]
-    out = {"status": status, "lines": lines}
-    if preview:
-        out["problems"] = doc.get("problems", []) or ([doc["reason"]] if doc.get("reason") else [])
-    return out
-
-
-@router.get("/feed/lesson/{bvid}")
-def feed_lesson(bvid: str):
-    try:
-        video_daily.folder(bvid)
-    except ValueError:
-        raise HTTPException(404)
-    return lesson(bvid, preview=True)
+    return {"status": status, "lines": lines}
 
 
 @router.get("/board/{bvid}/{line}")
@@ -183,13 +170,6 @@ def feed_videos():
     day = daily.day_key(datetime.now(feed.BEIJING))
     unique = {v["bvid"]: v for v in [*recent, *feed.assignments(through=day).values()]}
     return [{"level": "Lee", "label": feed.LABEL, "episodes": list(unique.values())}]
-
-
-@router.get("/feed/preview")
-def feed_preview():
-    """验收：批量预先做好的几期（scripts/pronunciation_preview_batch.py），主页面可以选期查看。"""
-    return [{k: v.get(k) for k in ("bvid", "ep", "title", "cover", "seconds", "published", "status")}
-            for v in feed.read(feed.root() / "preview.json", [])]
 
 
 @router.get("/prepared/{bvid}")
