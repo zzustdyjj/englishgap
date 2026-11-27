@@ -42,8 +42,9 @@
 .pn-line {padding:16px 2px}
 .pn-shield {position:relative;border-bottom:1px solid var(--border)}
 .pn-line[inert] {user-select:none;pointer-events:none}
-.pn-line[inert] .pn-ink {filter:blur(6px);opacity:.52;transition:filter .16s ease-out,opacity .16s ease-out}
-.pn-holding .pn-line .pn-ink,.pn-revealed .pn-line .pn-ink {filter:none;opacity:1;transition:filter var(--pn-focus-time) cubic-bezier(.35,0,.25,1) var(--pn-delay),opacity var(--pn-focus-time) ease-out var(--pn-delay)}
+.pn-line[inert] .pn-ink {filter:blur(5px);opacity:.56}
+.pn-revealed .pn-line .pn-ink {filter:none;opacity:1}
+/* 按住与松手的过程由 reader.js 的 sweep() 用动画接口驱动：变清晰、倒放回模糊都是同一段动画 */
 #page-pronunciation .pn-reveal {position:absolute;inset:0;width:100%;border:0;background:transparent;overflow:hidden;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
 .pn-notice {color:var(--muted);font-size:14px}
 .pn-controls {display:flex;align-items:center;gap:8px;margin:0 0 12px}
@@ -71,7 +72,8 @@
 .pn-drills:has(.pn-drag-word) .pn-selected:not(.pn-drag-word) {background:transparent}
 
 @media (prefers-reduced-motion:reduce) {
-  .pn-holding .pn-line[inert] .pn-ink {filter:blur(6px);opacity:.62;transition:opacity .14s}
+  .pn-line[inert] .pn-ink {transition:opacity .14s}
+  .pn-holding .pn-line[inert] .pn-ink {opacity:.72}
   .pn-revealed .pn-line .pn-ink {transition:opacity .14s}
 }
 .dialog:has(.pn-guide) {display:flex;flex-direction:column;max-height:84dvh}

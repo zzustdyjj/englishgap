@@ -1,7 +1,7 @@
 (() => {
   const base = "/api/pronunciation";
   const storageKey = "pronunciation.bigshot.first001.v1";
-  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=blur6b"});
+  const style = h("link", {rel:"stylesheet", href:base + "/reader.css?v=blur5r"});
   document.head.append(style);
   const nav = h("button", {class:"nav-item", type:"button", "data-page":"pronunciation",
     onclick:() => showPage("pronunciation")});
@@ -20,8 +20,39 @@
   } catch {}
   const holdMs = 820;
   const revealKey = storageKey + ".revealed";
-  const revealVersion = 4;
+  const revealVersion = 5;
   let revealedLesson, openedLines = new Set(), pendingGate, gateTimer;
+  // 揭开：按住时每个词按自己的时差从模糊变清晰；没按够就松手，同一段动画从当前位置原样倒放回模糊；再按住从当前位置接着往清晰走
+  function sweep(shield, forward) {
+    if (reduceMotion) return;
+    let anims = shield.pnAnims;
+    if (!anims) {
+      if (!forward) return;
+      anims = shield.pnAnims = [...shield.querySelectorAll(".pn-ink")].map(el => {
+        const css = getComputedStyle(el);
+        return el.animate([{filter:"blur(5px)",opacity:.56},{filter:"blur(0px)",opacity:1}],
+          {duration:parseFloat(css.getPropertyValue("--pn-focus-time")) || 400,
+           delay:parseFloat(css.getPropertyValue("--pn-delay")) || 0,
+           easing:"cubic-bezier(.35,0,.25,1)", fill:"both"});
+      });
+    } else {
+      for (const a of anims) {
+        if ((a.playbackRate > 0) !== forward) a.reverse();
+        else a.play();
+      }
+    }
+    // 倒放到头（完全模糊）或正放到头（揭开后）都把动画收掉，交回样式表
+    Promise.all(anims.map(a => a.finished)).then(() => {
+      if (shield.pnAnims !== anims || (anims[0].playbackRate > 0) !== forward) return;
+      if (forward && !shield.classList.contains("pn-revealed")) return;
+      anims.forEach(a => a.cancel());
+      shield.pnAnims = null;
+    }, () => {});
+  }
+  function elapsed(shield) {
+    const a = shield.pnAnims?.[0];
+    return a ? Math.max(0, Number(a.currentTime) || 0) : 0;
+  }
   function loadReveals() {
     const id = today.day + "/" + today.video.bvid;
     if (id === revealedLesson) return;
@@ -32,9 +63,11 @@
       if (record?.version === revealVersion && record.id === id && Array.isArray(record.lines)) openedLines = new Set(record.lines);
     } catch {}
   }
-  function disarmGate() {
+  function disarmGate(rewind = true) {
     clearTimeout(gateTimer);
-    pendingGate?.parentElement?.classList.remove("pn-holding");
+    const shield = pendingGate?.parentElement;
+    shield?.classList.remove("pn-holding");
+    if (shield && rewind) sweep(shield, false);
     pendingGate = null;
   }
   document.addEventListener("pointerdown", e => {
@@ -416,18 +449,20 @@
         disarmGate();
         pendingGate = gate;
         shield.classList.add("pn-holding");
+        sweep(shield, true);
         gateTimer = setTimeout(() => {
           const keyboard = !origin;
-          disarmGate();
+          disarmGate(false);
           if (!gate.isConnected || page.classList.contains("hidden") || document.hidden) return;
           openedLines.add(key);
           shield.classList.add("pn-revealed");
+          sweep(shield, true);  // 让剩下的词放完，结束后把动画交回样式表
           try { localStorage.setItem(revealKey, JSON.stringify({version:revealVersion,id:revealedLesson,lines:[...openedLines]})); } catch {}
           gate.remove();
           row.removeAttribute("inert");
           row.removeAttribute("aria-hidden");
           if (keyboard) row.focus({preventScroll:true});
-        }, holdMs);
+        }, Math.max(0, holdMs - elapsed(shield)));
       }
       gate.onpointerdown = e => {
         if (!e.isPrimary || e.button !== 0) return;
