@@ -1,4 +1,4 @@
-from app.lee_pronunciation import BoardRuns, capture_times
+from app.lee_pronunciation import BoardRuns, board_plan
 
 import pytest
 
@@ -71,14 +71,15 @@ def test_retry_reserved_video_and_release_only_ready_lessons(tmp_path, monkeypat
             assert response["status"] == "ready" and response["lines"][0]["word_count"] == 1
 
 
-def test_fixed_offset_for_overlapping_clips_and_final_recap():
-    def span(source, replay, seconds):
-        return dict(source=source, replay=replay, seconds=seconds)
-    spans = [span(1.05, 48.5, 11), span(1.4, 150.5, 2), span(55.35, 157, 3.5),
-             span(12.1, 162.5, 8.5), span(11.9, 260.5, 14), span(32.6, 282.5, 9),
-             span(26.25, 362, 21), span(1.3, 384.5, 46)]
-    assert capture_times(spans, 437) == [67.5, 179, 299.5]
-    assert capture_times([], 437) == []
+def test_board_plan_from_audio_skeleton():
+    """第 991 期实测的骨架：两块板书；最后一组紧挨片尾回放，不算板书。"""
+    skeleton = {"source": {"found": True, "source": [1.32, 51.12], "ending_replay": [300.44, 350.24]},
+                "groups": [{"video": [51.12, 65.12], "new_source": [2.2, 16.2]},
+                           {"video": [150.87, 199.94], "new_source": [26.92, 51.09]},
+                           {"video": [290.0, 299.9], "new_source": [40.0, 51.0]}]}
+    assert board_plan(skeleton) == [{"second": 66.62, "source": [1.32, 16.2]},
+                                    {"second": 201.44, "source": [16.2, 51.09]}]
+    assert board_plan({"source": {"found": False}}) == []
 
 
 def test_board_runs_keep_letter_marks_and_line_breaks():
@@ -93,7 +94,7 @@ def test_visual_rows_cache_model_response_and_keep_extra_marks(tmp_path, monkeyp
     from app import lee_pronunciation as feed
 
     image = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + (1280).to_bytes(4, "big") + (720).to_bytes(4, "big")
-    (tmp_path / "hydrogen-8s-10.00.png").write_bytes(image)
+    (tmp_path / "board-10.00.png").write_bytes(image)
     calls = []
     def recognize(frame):
         calls.append(frame)

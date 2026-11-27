@@ -22,8 +22,10 @@ AUTHOR = 131058159
 LABEL = "英语老师Lee"
 MODEL = "gemini-4-hydrogen"
 PROMPT = Path(__file__).with_name("pronunciation") / "board_prompt.txt"
-BOARD_SOURCE = "hydrogen-fixed8-original-v1-720p"
-WAIT = 8
+BOARD_SOURCE = "skeleton-v2-hydrogen"
+BOARD_DELAY = 1.5  # 一组重放结束后多久截板书：+1 秒画面已是板书，老师的手写标记要到 +3 秒以后才出现
+ENDING_GAP = 2.0  # 离片尾完整回放这么近的一组是「再完整听一遍」的引子，后面没有新板书
+SKELETON = "lee-skeleton-v2.json"
 BOARD_MIN_HEIGHT = 720
 BOARD_PREFERRED_HEIGHT = 1080
 BEIJING = timezone(timedelta(hours=8))
@@ -102,25 +104,27 @@ def select_from_catalog(used, page_url, get_page):
         page += 1
 
 
-def capture_times(spans, duration):
-    first = next((s["replay"] for s in spans if s["source"] < 3 and s["seconds"] >= 4), None)
-    if first is None:
+def board_plan(skeleton):
+    """声音骨架（scripts/pronunciation_skeleton.py）→ 每块板书在哪一秒截图、讲的是原素材哪一段。
+
+    骨架：片头、片尾各完整放一遍原素材（source / ending_replay）；中间连着放的重放合成一组（groups），
+    组里最后放的那一段是这次新讲的内容。除了紧挨片尾回放的最后一组，每组结束后就是一块板书。
+    原句范围：从上一块板书讲到的地方，到这一组新讲的末尾（原素材时间）。"""
+    src = skeleton.get("source") or {}
+    if not src.get("found"):
         return []
-    closing = next((s["replay"] for s in spans if s["source"] < 3 and
-                    s["seconds"] > first * .8 and s["replay"] > first * 2), duration)
-    groups = []
-    for s in spans:
-        if s["source"] >= first or not first <= s["replay"] < closing:
+    s0, s1 = src["source"]
+    ending = src["ending_replay"][0]
+    plan, prev = [], s0
+    for g in skeleton.get("groups") or []:
+        if ending - g["video"][1] <= ENDING_GAP:
             continue
-        if groups:
-            prev = groups[-1]
-            gap = s["replay"] - prev["replay"] - prev["seconds"]
-            drift = (s["replay"] - prev["replay"]) - (s["source"] - prev["source"])
-            if s["source"] >= prev["source"] and gap <= 15 and abs(drift) <= 5:
-                groups[-1] = s
-                continue
-        groups.append(s)
-    return [end + WAIT for s in groups if (end := s["replay"] + s["seconds"]) + WAIT < closing]
+        end = min(s1, g["new_source"][1])
+        if end <= prev + 1:
+            continue
+        plan.append({"second": round(g["video"][1] + BOARD_DELAY, 2), "source": [round(prev, 2), round(end, 2)]})
+        prev = end
+    return plan
 
 
 class BoardRuns(HTMLParser):
@@ -247,7 +251,7 @@ def board_frame_height(path):
 
 def capture_board_frames(work, movie, ff, seconds, minimum):
     for sec in seconds:
-        frame = work / f"hydrogen-8s-{sec:.2f}.png"
+        frame = work / f"board-{sec:.2f}.png"
         frame.unlink(missing_ok=True)
         subprocess.run([*ff, "-y", "-ss", str(sec), "-i", str(movie), "-frames:v", "1",
                         "-threads", "1", str(frame)], check=True, timeout=90)
@@ -256,7 +260,7 @@ def capture_board_frames(work, movie, ff, seconds, minimum):
 
 
 def read_boards(dest, work, streams, ff, seconds, play_url):
-    missing = [sec for sec in seconds if board_frame_height(dest/f"hydrogen-8s-{sec:.2f}.png") < BOARD_MIN_HEIGHT]
+    missing = [sec for sec in seconds if board_frame_height(dest/f"board-{sec:.2f}.png") < BOARD_MIN_HEIGHT]
     if missing:
         movie = work / "video"
         for height, url in board_sources(streams, play_url):
@@ -270,14 +274,14 @@ def read_boards(dest, work, streams, ff, seconds, play_url):
         else:
             raise ValueError("No playable 720p or better stream for pronunciation boards")
         for sec in missing:
-            stem = f"hydrogen-8s-{sec:.2f}"
+            stem = f"board-{sec:.2f}"
             (dest / (stem + ".json")).unlink(missing_ok=True)
             (work / (stem + ".png")).replace(dest / (stem + ".png"))
-        log.info("Pronunciation captured new boards at %sp", board_frame_height(dest/f"hydrogen-8s-{missing[0]:.2f}.png"))
+        log.info("Pronunciation captured new boards at %sp", board_frame_height(dest/f"board-{missing[0]:.2f}.png"))
     rows = []
     seen = set()
     for sec in seconds:
-        stem = f"hydrogen-8s-{sec:.2f}"
+        stem = f"board-{sec:.2f}"
         cache = dest / (stem + ".json")
         image = dest / (stem + ".png")
         if not cache.is_file():
@@ -332,49 +336,52 @@ def build(video):
             raise OSError("No downloadable original audio stream")
         wav = work / "mono.wav"
         subprocess.run([*ff, "-i", str(movie), "-ar", "16000", "-ac", "1", str(wav)], check=True, timeout=240)
-        scan_path = dest / "lee-audio-spans.json"
-        if not scan_path.exists():
-            scan = subprocess.check_output([*command, str(scripts/"pronunciation_audio_scan.py"), str(wav)],
-                                           timeout=900, env=env)
-            write_json(scan_path, json.loads(scan))
-        spans = read(scan_path)
-        anchor = next((s for s in spans if s["source"] < 3 and s["seconds"] >= 4), None)
-        if not anchor:
-            raise LessonNeedsReview("no_opening_repeat")
-        opening_end = anchor["replay"] - anchor["source"]
-        if not 1 < opening_end <= view["duration"]:
-            raise LessonNeedsReview("invalid_opening")
-        with_audio = work / "playback.wav"
-        subprocess.run([*ff, "-i", str(movie), "-t", str(opening_end), "-ac", "1", "-ar", "44100",
-                        str(with_audio)], check=True, timeout=120)
-        rows = read_boards(dest, work, streams, ff, capture_times(spans, view["duration"]), play_url)
+        # 声音骨架：完整原素材在哪、每组重放之后哪一秒是板书（全在本机算，不调模型）
+        skel_path = dest / SKELETON
+        if not skel_path.exists():
+            out = work / "skeleton"
+            subprocess.run([*command, str(scripts/"pronunciation_skeleton.py"), str(wav), str(out)],
+                           check=True, timeout=900, env=env, stdout=subprocess.DEVNULL)
+            write_json(skel_path, read(out/"skeleton.json"))
+        skeleton = read(skel_path)
+        if not (skeleton.get("source") or {}).get("found"):
+            raise LessonNeedsReview("no_full_source")
+        s0, s1 = skeleton["source"]["source"]
+        plan = board_plan(skeleton)
+        if not plan:
+            raise LessonNeedsReview("no_board")
+        # 手机上点词播放的原声：完整原素材这一段（44.1 kHz）；对齐用同一段的 16 kHz，时间都从这段开头算
+        with_audio, source16 = work / "playback.wav", work / "source16.wav"
+        cut = ["-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}"]
+        subprocess.run([*ff, *cut, "-i", str(movie), "-ac", "1", "-ar", "44100", str(with_audio)], check=True, timeout=120)
+        subprocess.run([*ff, *cut, "-i", str(movie), "-ac", "1", "-ar", "16000", str(source16)], check=True, timeout=120)
+        rows = read_boards(dest, work, streams, ff, [b["second"] for b in plan], play_url)
+        window = {b["second"]: b["source"] for b in plan}
         align_py = os.getenv("PRONUNCIATION_ALIGN_PYTHON", "/opt/englishgap/tools/pronunciation-align-v1/bin/python")
-        def timestamps(parts):
+        # 每块板书只和它讲的那段原声对齐（前后各多给 1.5 秒），一块对不上不影响别的
+        parts = []
+        for row in rows:
+            a0, a1 = window[row["sample_second"]]
+            parts.append({"text": row["text"], "start": max(0.0, a0 - s0 - 1.5), "end": min(s1 - s0, a1 - s0 + 1.5)})
+        times = []
+        if parts:
             write_json(work/"text.json", parts)
             subprocess.run(["nice", "-n", "12", align_py, str(scripts/"pronunciation_word_align.py"),
-                            str(wav), str(work/"text.json"), str(work/"times.json")],
+                            str(source16), str(work/"text.json"), str(work/"times.json")],
                            check=True, env=env, timeout=300)
-            return read(work/"times.json")
-        times = None
-        if rows:
-            joined = " ".join(r["text"] for r in rows)
-            full = timestamps([{"text": joined, "start": 0, "end": opening_end}])[0]
-            if full:
-                times = []
-                offset = 0
-                for row in rows:
-                    count = len(WORD.findall(row["text"]))
-                    times.append(full[offset:offset+count])
-                    offset += count
+            times = read(work/"times.json")
+        length = s1 - s0
         cards = []
-        for row, bounds in zip(rows, times or [[] for _ in rows]):
+        for row, bounds in zip(rows, times or [None for _ in rows]):
             valid = (bounds and len(bounds) == len(WORD.findall(row["text"])) and
-                     all(0 <= a < b <= opening_end for a, b in bounds))
+                     all(0 <= a < b <= length + 0.01 for a, b in bounds))
             cards.append({**row, "times": bounds if valid else []})
         with_audio.replace(dest/"original-v1.wav")
-        ready = cards and all(row["times"] for row in cards)
+        # 合格：骨架里的每块板书都读出了字（一块没少），每块都对上了原声
+        ready = bool(cards) and len(cards) == len(plan) and all(row["times"] for row in cards)
         write_json(dest/"original-v1.json", {"lines": cards, "board_source": BOARD_SOURCE,
-                                              "status": "ready" if ready else "needs_review"})
+                                              "status": "ready" if ready else "needs_review",
+                                              "source": [s0, s1], "boards_expected": len(plan)})
 
 
 def preparation_slot(now):
