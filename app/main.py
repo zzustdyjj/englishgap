@@ -206,7 +206,7 @@ def status(request: Request, db: Session = Depends(get_db)):
         "accounts": config.ACCOUNTS_ENABLED,
         "username": request.state.account["username"] if config.ACCOUNTS_ENABLED else None,
         "account_id": request.state.account["id"] if config.ACCOUNTS_ENABLED else None,
-        "practice": practice_available() and not pronunciation.enabled(request),
+        "practice": practice_available(),
     }
 
 
