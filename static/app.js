@@ -1159,7 +1159,7 @@ const playbackIdle = () => new Promise((resolve) => (isIdle() ? resolve() : spee
 
 // 重播一条 AI 语音回复；rate < 1 为慢速
 function replayMessage(m, rate = 1) {
-  if(state.status.unified_audio&&!m.audio_url){toast('这条消息没有原声',1800);return Promise.resolve();}
+  // 没有原声的回复（不在通话时打字的回答）：用 TTS 朗读
   unlockAudio();
   stopPlayback();
   const turn = ++speech.turn;
@@ -2345,7 +2345,7 @@ function showMessageTools(bubble){
       try{
         if(state.status.unified_audio){
           if(line.dataset.audioUrl)await replayMessage({audio_url:line.dataset.audioUrl});
-          else toast('这条消息没有原声',1800);
+          else await readAloud(line.dataset.raw||raw); // 打字的回答没有原声：TTS 朗读
         }else await readAloud(line.dataset.raw||raw);
       }catch{toast('朗读失败，请重试');}
       finally{if(messagePlayback===playback){messagePlayback=null;refreshMessageReadButton();}}
@@ -3026,7 +3026,7 @@ function liveVoiceEvent(ev) {
     for(const owner of liveTurns.values())owner.planActive=false;
     stopPlayback();
     const turn=++speech.turn;
-    const userEl=appendMessage({role:'user',text:''});
+    const userEl=appendMessage({role:'user',text:'',image_urls:ev.user?.image_urls||[]});
     const heard=h('span',{},ev.text);userEl.append(heard);
     if(ev.user){userEl.dataset.messageId=ev.user.id;userEl.dataset.role='user';userEl.dataset.raw=ev.text;}
     const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'正在回答…'));
@@ -3491,6 +3491,20 @@ $("#hc-input").addEventListener("keydown", (e) => {
 });
 $("#home-bar").addEventListener("submit", (e) => { e.preventDefault(); haptic("tick"); homeSend(); });
 
+// 通话中带截图：先把这句和截图存成消息，再让通话会话把图发进这通电话
+async function sendCallImages(text, refs) {
+  const convId = state.convId;
+  try {
+    const form = new FormData();
+    form.append("text", text);
+    refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
+    const res = await api(`/api/conversations/${convId}/call-input`, { method: "POST", body: form });
+    if (!liveVoice.typed(text, res.message.id)) toast("通话连接中断了，截图已保存，请重新开启通话后再问", 5000);
+  } catch (err) {
+    toast(err.message || "截图没能发出去，请重试", 5000);
+  }
+}
+
 async function homeSend() {
   if (hc.mode !== "message" || hc.take) return;
   const text = $("#hc-input").value.trim();
@@ -3500,11 +3514,15 @@ async function homeSend() {
   const refs = hc.refs.splice(0), spoken = !!(state.awake && hf.on);
   hc.dictated = false;
   $("#hc-input").value = "";
-  // 通话中打字（不带截图）：直接发进这通电话，由通话里的 Iris 用声音回答；通话不断、上下文都在这通电话里
-  if (!refs.length && state.awake && hf.on && liveVoice?.ready && liveConv === state.convId && text.length <= 4000
-      && liveVoice.typed(text)) {
+  // 通话中打字或带截图：直接发进这通电话，由通话里的 Iris 用声音回答；通话不断、上下文都在这通电话里
+  const inCall = state.awake && hf.on && liveVoice?.ready && liveConv === state.convId && text.length <= 4000;
+  if (inCall && !refs.length && liveVoice.typed(text)) {
     renderRefs(); autoGrow(); closeComposer();
     return;
+  }
+  if (inCall && refs.length) {
+    renderRefs(); autoGrow(); closeComposer();
+    return sendCallImages(text, refs);
   }
   const videoLink=!refs.length&&VIDEO_LINK.test(text);
   // Mark the request busy before clearing attachment UI or unmuting the composer;
@@ -4886,7 +4904,6 @@ function stopReading() {
 }
 
 async function readAloud(text, btn) {
-  if(state.status.unified_audio){toast('这段文字没有可播放的原声',1800);return;}
   unlockAudio();
   if (reading) {
     const same = reading.btn && reading.btn === btn;
@@ -4988,6 +5005,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
   images.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
   if (audio) form.append("audio", audio, "speech.wav");
   if (!check) form.append("check", "false");
+  if (spoken) form.append("voice", "true"); // 通话中发的：用实时模型出原声；不在通话时用文字模型
   if (Listen.pos() != null) form.append("pos", String(Listen.pos())); // 精听：停在哪
   if (Listen.state()) form.append("listen", Listen.state()); // 视频窗展开 / 收起着
   let reply = "", completed = false, reportedError = false;

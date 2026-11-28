@@ -56,7 +56,7 @@ def test_submitted_text_saves_original_audio(monkeypatch):
     monkeypatch.setenv('VOICE_UNIFIED_OUTPUT','on')
     monkeypatch.setattr(omni,'stream',fake_stream);monkeypatch.setattr(omni,'stream_context',fake_stream)
     cid=new_conv()
-    response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'cold means what?'})
+    response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'cold means what?','voice':'true'})
     assert response.status_code==200
     with SessionLocal() as db:
         msgs=db.query(Message).filter_by(conversation_id=cid).order_by(Message.id).all()
@@ -71,7 +71,7 @@ def test_failed_audio_is_not_cached(monkeypatch):
         raise omni.OutputError('failed')
     monkeypatch.setattr(omni,'stream',fail);monkeypatch.setattr(omni,'stream_context',fail)
     cid=new_conv()
-    response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test'})
+    response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test','voice':'true'})
     assert 'error' in response.text
     with SessionLocal() as db:
         m=db.query(Message).filter_by(conversation_id=cid,role='assistant').one()
@@ -90,7 +90,7 @@ def test_deleted_input_cannot_receive_answer(monkeypatch):
         yield 'pcm',bytes(200)
         yield 'complete',None
     monkeypatch.setattr(omni,'stream',changed);monkeypatch.setattr(omni,'stream_context',changed)
-    client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test'})
+    client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test','voice':'true'})
     with SessionLocal() as db:assert db.query(Message).filter_by(conversation_id=cid,role='assistant').count()==0
 
 

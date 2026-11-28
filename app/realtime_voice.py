@@ -366,28 +366,60 @@ class Bridge:
         instructions += RULES+'\n当前客户端实际正在播报：'+json.dumps(self.playback_active)
         return instructions
 
-    async def typed_turn(self, text):
+    async def typed_turn(self, text, message_id=None):
         """通话中打字：存成用户消息，作为一条用户消息放进这通电话的会话，接着让通话里的 Iris 回答。
+        带截图时，前端先把图上传存成消息（message_id），这里把图也发进会话。
         和说出来的一轮走同一条回答、保存、学习标签的路，只是不经过语音识别和接话判断。"""
         if self.current and not self.current.done:
             await self.settle(self.current)
         turn=Turn('typed-'+uuid.uuid4().hex,self.received)
-        turn.typed=True;turn.transcript=text;turn.input_started=True
+        turn.typed=True;turn.input_started=True
         turn.stopped=time.monotonic();turn.end=self.received
         self.turns[turn.item]=turn;self.current=turn
         def save():
             with SessionLocal() as db:
                 conv=self.api._get_conv(db,self.conv_id)
-                msg=Message(conversation_id=conv.id,role='user',text=text)
-                db.add(msg);self.api._set_title(conv,text);db.commit()
-                return self.api.message_out(msg)
-        turn.user=await asyncio.to_thread(save)
+                if message_id is not None:
+                    msg=db.get(Message,message_id)
+                    if (msg is None or msg.deleted_at is not None or msg.conversation_id!=conv.id or msg.role!='user'
+                            or message_id in self.call_messages):return None,[]
+                else:
+                    msg=Message(conversation_id=conv.id,role='user',text=text)
+                    db.add(msg);self.api._set_title(conv,text);db.commit()
+                return self.api.message_out(msg),[config.UPLOAD_DIR/p for p in msg.images]
+        turn.user,images=await asyncio.to_thread(save)
+        if turn.user is None:
+            await self.settle(turn,'turn_error','这条消息没能发进通话，请再发一次',abandon_input=True);return
+        text=turn.user.get('text') or text
+        turn.transcript=text
         self.call_messages.add(turn.user['id'])
         self.history_upto=max(self.history_upto,turn.user['id'])
         turn.user_ready.set()
-        self.trace('typed_saved',turn)
+        self.trace('typed_saved',turn,images=len(images))
         await self.send('typed_start',turn,text=text,user=turn.user)
-        from .omni_output import item_event
+        from .omni_output import item_event,jpeg_bytes
+        if images:
+            # 实时会话收图要先有一小段音频事件：200 毫秒的静音（协议需要，不是麦克风的声音）
+            pictures=[]
+            for p in images[:3]:
+                try:pictures.append(await asyncio.to_thread(lambda:jpeg_bytes(p.read_bytes())))
+                except Exception:continue
+            if pictures:
+                # 开着自动断句（VAD）时这段静音会被吃掉、提交时报“没有音频”，整通电话就断了：
+                # 塞图这一下先关掉自动断句，提交完再打开（麦克风此时是暂停的）
+                vad={**self.endpoint_policy.provider_config(),'create_response':False,'interrupt_response':False}
+                send=lambda event:asyncio.wait_for(self.cloud.send(json.dumps(event)),10)
+                await send({'type':'session.update','session':{'turn_detection':None}})
+                await send({'type':'input_audio_buffer.clear'})
+                await send({'type':'input_audio_buffer.append','audio':base64.b64encode(bytes(6400)).decode()})
+                for i,data in enumerate(pictures):
+                    if i:await asyncio.sleep(1)
+                    await send({'type':'input_image_buffer.append','image':base64.b64encode(data).decode()})
+                await send({'type':'input_audio_buffer.commit'})
+                await send({'type':'session.update','session':{'turn_detection':vad}})
+            from .chat_context import describe_images
+            self.api._pool.submit(describe_images,turn.user['id'])
+            text=(text or '请看这张截图')+''.join(f'（附图{i+1}）' for i in range(len(pictures)))
         await asyncio.wait_for(self.cloud.send(item_event({'role':'user','text':text})),10)
         if correct.needs_check(text):
             job=asyncio.create_task(self.correction(turn,self.context,spoken=False))
@@ -685,7 +717,10 @@ class Bridge:
         while True:
             event=json.loads(await self.cloud.recv()); kind=event.get('type')
             if await self.handle_input_event(event):continue
-            if kind=='error': raise RuntimeError('provider_error')
+            if kind=='error':
+                err=event.get('error') or {}  # 只记错误代码和简短说明，不记请求内容
+                log.warning('provider error code=%s type=%s message=%s',str(err.get('code'))[:40],str(err.get('type'))[:40],str(err.get('message'))[:160])
+                raise RuntimeError('provider_error')
             if kind=='session.updated':
                 applied=event.get('session',{}).get('turn_detection') or {}
                 self.trace('provider_mode',vad=applied.get('type'))
@@ -829,10 +864,11 @@ class Bridge:
                 if len(text)>16000: raise ValueError('Control message too large')
                 control=json.loads(text)
                 if control.get('type')=='typed':
-                    # 通话中打字：直接发进这通电话，由通话里的 Iris 回答
-                    value=control.get('text')
-                    if not isinstance(value,str) or not value.strip() or len(value)>4000: raise ValueError('Invalid typed message')
-                    self.task(self.typed_turn(value.strip()))
+                    # 通话中打字（或带截图）：直接发进这通电话，由通话里的 Iris 回答
+                    value=control.get('text') or '';message_id=control.get('message_id')
+                    if (not isinstance(value,str) or len(value)>4000 or (message_id is not None and type(message_id) is not int)
+                            or (not value.strip() and message_id is None)): raise ValueError('Invalid typed message')
+                    self.task(self.typed_turn(value.strip(),message_id))
                     continue
                 if await self.handle_browser_control(control):continue
                 if control.get('type') == 'playback_state':

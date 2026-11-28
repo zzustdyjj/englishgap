@@ -63,7 +63,7 @@
       acknowledge(value){send(JSON.stringify({type:'tutor_ack',...value}))},
       intentAcknowledge(value){return send(JSON.stringify({type:'intent_ack',...value}))},
       messageDeleted(id){return send(JSON.stringify({type:'message_deleted',message_id:id}))},
-      typed(text){return send(JSON.stringify({type:'typed',text}))}, // 通话中打字：直接发进这通电话
+      typed(text,message_id=null){return send(JSON.stringify({type:'typed',text,...(message_id?{message_id}:{})}))}, // 通话中打字（或带截图）：直接发进这通电话
       metric(value){send(JSON.stringify({type:'playback_event',...value}))},
       playbackState(value){return send(JSON.stringify({type:'playback_state',...value}))},
       frame(buffer){

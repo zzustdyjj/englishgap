@@ -85,8 +85,22 @@ def test_realtime_failure_falls_back_to_text_answer(monkeypatch):
         yield
     monkeypatch.setattr(omni, 'stream_context', broken)
     cid = new_conv()
-    response = client.post(f'/api/conversations/{cid}/messages/stream', data={'text': 'cold 什么意思'})
+    response = client.post(f'/api/conversations/{cid}/messages/stream', data={'text': 'cold 什么意思', 'voice': 'true'})
     assert response.status_code == 200 and '"type": "error"' not in response.text
+    with SessionLocal() as db:
+        answer = db.query(Message).filter_by(conversation_id=cid, role='assistant').one()
+        assert answer.text and answer.audio_path is None
+
+
+def test_typing_outside_a_call_uses_the_text_model(monkeypatch):
+    monkeypatch.setenv('VOICE_UNIFIED_OUTPUT', 'on')
+    def must_not_run(ctx):
+        raise AssertionError('不在通话时打字不应调用实时模型')
+        yield
+    monkeypatch.setattr(omni, 'stream_context', must_not_run)
+    cid = new_conv()
+    response = client.post(f'/api/conversations/{cid}/messages/stream', data={'text': 'quaint 什么意思'})
+    assert response.status_code == 200 and 'native_audio' not in response.text and '"type": "error"' not in response.text
     with SessionLocal() as db:
         answer = db.query(Message).filter_by(conversation_id=cid, role='assistant').one()
         assert answer.text and answer.audio_path is None

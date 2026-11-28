@@ -52,8 +52,8 @@ def _user_text(m, attach_images: bool) -> str:
     if fixes := correct.summary(m.correction):
         parts.append(f"（系统已在这句上标出：{fixes}）")
     if m.images and not attach_images:
-        note = "（这里附过截图，原图已不再附上，请参考当时的问答"
-        note += f"；图里的文字：{m.image_text[:2000]}）" if m.image_text else "）"
+        note = "（这里附过截图，原图已不再附上"
+        note += f"。当时记下的截图内容：{m.image_text[:2000]}）" if m.image_text else "，请参考当时的问答）"
         parts.append(note)
     return "\n".join(p for p in parts if p)
 
@@ -103,6 +103,44 @@ def _item(m) -> dict:
 def items_after(conv, after_id: int, skip: set) -> list:
     """通话进行中：记录里新增的、不是这通电话自己产生的消息（比如通话中打字的一问一答），按顺序追加进会话。"""
     return [_item(m) for m in _records(conv) if m.id > after_id and m.id not in skip]
+
+
+IMAGE_NOTE_SYSTEM = """你帮英语老师记下学生发来的截图，供之后的对话参考（之后原图不会再附上，只剩你记下的这段）。
+每张图写三行，有几张图写几组（图1、图2……）。示例：
+图1：手机聊天截图，朋友约周末吃饭
+图里的英文：Let's grab dinner this weekend?
+标记：无
+
+第一行一句话说明这是什么（应用、网页、书页、聊天记录、试卷等）和主要内容；
+第二行把图里的英文一字不改地抄下来，英文很多时优先抄标题、被圈出或高亮的部分和完整句子，最多 600 字符，没有英文写“无”；
+第三行写圈出、划线、高亮的字，没有写“无”。只写看到的，不猜测，不讲解，不翻译。"""
+
+
+def describe_images(message_id: int):
+    """用户一发图，后台就给图记一段描述（内容 + 图里的英文），存进这条消息。
+    以后不管打字还是通话，Iris 都能从这段描述知道那张图大概是什么（原图只在当前这句附上）。"""
+    import logging
+    from .db import SessionLocal
+    from .llm import complete, image_part
+    from .models import Message
+    with SessionLocal() as db:
+        m = db.get(Message, message_id)
+        if m is None or not m.images or m.image_text:
+            return
+        paths = [config.UPLOAD_DIR / p for p in m.images if image_ok(config.UPLOAD_DIR / p)]
+    if not paths:
+        return
+    try:
+        note = complete([{"role": "system", "content": IMAGE_NOTE_SYSTEM},
+                         {"role": "user", "content": [image_part(p) for p in paths]}]).strip()
+    except Exception as e:
+        logging.getLogger(__name__).warning("image note failed message=%s type=%s", message_id, type(e).__name__)
+        return
+    with SessionLocal() as db:
+        m = db.get(Message, message_id)
+        if m is not None and not m.image_text and note:
+            m.image_text = note[:4000]
+            db.commit()
 
 
 def as_messages(ctx: Context) -> list[dict]:

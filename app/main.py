@@ -539,6 +539,18 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
+@app.post("/api/conversations/{conv_id}/call-input")
+def save_call_input(conv_id: int, text: str = Form(""), images: list[UploadFile] | None = File(None),
+                    db: Session = Depends(get_db)):
+    """通话中带截图：先把这句和截图存成用户消息，前端再让通话会话（按 message_id）把图发进这通电话、由通话里的 Iris 回答。"""
+    conv = _get_conv(db, conv_id)
+    if not images:
+        raise HTTPException(400, "请选择截图")
+    user_msg = _add_user_message(db, conv, text, None, more=images)
+    db.commit()
+    return {"message": message_out(user_msg)}
+
+
 @app.post("/api/conversations/{conv_id}/messages/stream")
 def send_message_stream(
     conv_id: int,
@@ -549,6 +561,7 @@ def send_message_stream(
     check: bool = Form(True),  # 点改正自动发出的追问不用再纠错
     pos: float | None = Form(None),  # 精听时进度条停在哪（秒）
     listen: str | None = Form(None),  # 视频窗：open:资料号 展开 | mini:资料号 收起成细条 | 不发 = 关了
+    in_call: bool = Form(False, alias="voice"),  # 通话中发的（带截图、或通话还没连上）：用实时模型出原声；不在通话时用文字模型
     db: Session = Depends(get_db),
 ):
     """发一条消息（文字、截图、语音输入可以一起发），回复边生成边返回（Server-Sent Events）。
@@ -566,7 +579,9 @@ def send_message_stream(
         # 重做后的对话：人设 + 关于我（我写的）+ 这个对话的全部原话（一条条消息），不叠其他规则
         from . import chat_context
         history = chat_context.for_message(db, _get_conv(db, conv_id))
-        return StreamingResponse(omni_output.message_events(sys.modules[__name__],conv_id,user_msg.id,history,check),
+        if user_msg.images:  # 发了图：后台记一段描述，以后打字、通话都用得上
+            _pool.submit(chat_context.describe_images, user_msg.id)
+        return StreamingResponse(omni_output.message_events(sys.modules[__name__],conv_id,user_msg.id,history,check,voice_reply=in_call),
                                  media_type='text/event-stream',headers={'Cache-Control':'no-cache'})
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
     user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
@@ -1628,7 +1643,7 @@ def text_to_speech(body: TTSIn):
                 return {"audio_url": _image_url(google_tts.synthesize(body.text, body.rate)), "rate_applied": True}
             except google_tts.GoogleTTSError as e:
                 logging.getLogger(__name__).warning("google tts failed: %s", e)
-    if omni_output.enabled() and not body.always:return {'audio_url':None}
+    # 没有原声的回复（不在通话时打字的回答）：点了才用 TTS 朗读（2026-11-29）
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text or not tts.enabled():
         return {"audio_url": None}
@@ -1643,9 +1658,8 @@ def text_to_speech(body: TTSIn):
 
 @app.post("/api/tts/stream")
 def text_to_speech_stream(body: TTSIn):
-    from . import omni_output
-    if omni_output.enabled():raise HTTPException(400,'请播放消息原声；旧消息不补生成声音')
     """「朗读」：边合成边返回声音，约半秒出声；合成完存起来，同样的文字再读直接播文件。
+    有原声的回复直接播原声；没有原声的（不在通话时打字的回答、旧消息）用它朗读。
     事件：cached（已经合成过，给文件地址）或若干 pcm（一小段 24kHz 单声道 16 位，base64）→ done；出错时为 error。"""
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text:

@@ -65,3 +65,37 @@ def test_call_start_loads_history_then_marker():
         await b.sync_history()
         assert b.cloud.sent == []
     asyncio.run(run())
+
+
+def test_screenshot_in_call_goes_into_the_session_with_vad_paused(monkeypatch):
+    import io
+    from PIL import Image
+    from fastapi.testclient import TestClient
+    from test_flow import client
+    from app.realtime_voice_intent import IntentBridge
+    from app import chat_context
+    monkeypatch.setattr(chat_context, 'describe_images', lambda message_id: None)
+    cid = new_conv()
+    buf = io.BytesIO(); Image.new('RGB', (40, 20), 'white').save(buf, format='PNG')
+    saved = client.post(f'/api/conversations/{cid}/call-input', data={'text': '图里这个词？'},
+                        files={'images': ('a.png', buf.getvalue(), 'image/png')})
+    assert saved.status_code == 200
+    mid = saved.json()['message']['id']
+    async def run():
+        b = IntentBridge(Browser(), main, cid, 'legacy', None)
+        b.cloud = Cloud(); b.context = ''; b.judge = Judge('wait'); b.instructions = '规则'; b.paused = True
+        await b.typed_turn('图里这个词？', mid)
+        kinds = [e['type'] for e in b.cloud.sent]
+        updates = [e['session'].get('turn_detection', 'unset') for e in b.cloud.sent if e['type'] == 'session.update' and 'turn_detection' in e['session']]
+        assert updates[0] is None and updates[1] and updates[1]['create_response'] is False  # 塞图时关掉自动断句，之后恢复
+        assert kinds.index('input_image_buffer.append') < kinds.index('input_audio_buffer.commit') < kinds.index('conversation.item.create')
+        item = next(e for e in b.cloud.sent if e['type'] == 'conversation.item.create')
+        assert item['item']['content'][0]['text'].startswith('图里这个词？') and '附图1' in item['item']['content'][0]['text']
+        assert mid in b.call_messages
+        # 同一条消息不能再发一次
+        await b.typed_turn('', mid)
+        assert any(e['type'] == 'turn_error' for e in b.browser.events)
+        b.closed = True
+        for t in b.jobs: t.cancel()
+        await asyncio.gather(*b.jobs, return_exceptions=True)
+    asyncio.run(run())

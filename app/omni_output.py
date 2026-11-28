@@ -172,7 +172,7 @@ def collect(history):
     return ''.join(text),voice.write_wav(bytes(audio),24000)
 
 
-def message_events(api,conv_id,user_id,history,check):
+def message_events(api,conv_id,user_id,history,check,voice_reply=True):
     """SSE response ownership is tied to saved input revision, never latest message.
     history：重做后的对话传 chat_context.Context；旧调用方式传 OpenAI 格式的列表。"""
     from .db import SessionLocal
@@ -198,10 +198,13 @@ def message_events(api,conv_id,user_id,history,check):
                 u.correction=fix;db.commit()
                 return fix
     task=api._pool.submit(correction) if check and correct.needs_check(original) else None
-    parts=[];audio=bytearray();complete=False;fix_sent=False;answer=None
+    parts=[];audio=bytearray();complete=False;complete_text=False;fix_sent=False;answer=None
+    # voice_reply=False：不在通话时打字，由普通版文字模型回答（有缓存、不生成没人听的声音），点了再用 TTS 朗读
+    text_reply=bool(ctx) and not voice_reply
     try:
-        fallback=False
-        try:
+        fallback=text_reply
+        if not text_reply:
+          try:
             yield api._sse({'type':'native_audio'})
             for kind,value in (stream_context(ctx) if ctx else stream(history)):
                 with SessionLocal() as db:
@@ -216,18 +219,24 @@ def message_events(api,conv_id,user_id,history,check):
                 elif kind=='pcm':
                     audio.extend(value);yield api._sse({'type':'pcm','rate':24000,'data':base64.b64encode(value).decode()})
                 elif kind=='complete':complete=True
-        except OutputError as error:
+          except OutputError as error:
             fallback=bool(ctx) and not parts and str(error)!='input_changed'
             if not fallback:
                 yield api._sse({'type':'error','detail':'声音或回答未完整返回，已保留收到的文字，请重试。'})
         if fallback:
-            # 实时模型没答出来：同一份上下文交给普通文字模型，保证还能聊下去（这一条没有声音）
-            log.warning('omni_output fallback=text conv=%s',conv_id)
+            # 普通版文字模型回答：不在通话时的打字；或实时模型一个字都没答出来时兜底（这一条没有原声）
+            if not text_reply:log.warning('omni_output fallback=text conv=%s',conv_id)
             try:
                 for delta in llm.stream(as_messages(ctx)):
                     with SessionLocal() as db:
                         if not current(db):break
+                    if task and task.done() and not fix_sent:
+                        fix_sent=True
+                        try:fix=task.result()
+                        except Exception:fix=None
+                        if fix:yield api._sse({'type':'correction','text':original,'correction':fix})
                     parts.append(delta);yield api._sse({'type':'delta','text':delta})
+                complete_text=True
             except llm.LLMError:
                 yield api._sse({'type':'error','detail':'Iris 暂时没能回答，请稍后重试。'})
     finally:
@@ -249,7 +258,7 @@ def message_events(api,conv_id,user_id,history,check):
         if complete:
             from .tutor.coaching_observer import schedule
             schedule(user_id,answer_id)
-        if complete and learning_notes.enabled():
+        if (complete or complete_text) and learning_notes.enabled():
             try:result=learning_notes.generate(user_id,answer_id)
             except Exception:result=None
             if result:yield api._sse({'type':'learning_note','message':result})
