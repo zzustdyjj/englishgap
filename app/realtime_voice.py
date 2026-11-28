@@ -226,6 +226,13 @@ class Bridge:
         turn.response_requested=True;turn.response_done=False;turn.response_id=None
         self.response_owner=turn;self.response_requested_at=time.monotonic()
         self.trace('response_requested',turn)
+        # 正在重读历史（比如通话中刚打字问完）：先等它读完再回答，最多 2 秒，免得用旧的上下文
+        if self.context_job is not None and not self.context_job.done():
+            try:await asyncio.wait_for(asyncio.shield(self.context_job),2)
+            except Exception:self.trace('context_wait_timeout',turn)
+            if turn.cancelled or self.current is not turn:
+                self.response_owner=None;self.response_requested_at=None
+                await self.request_response();return
         # Also clear a previous multi-segment annotation on a new single turn.
         self.context_revision+=1
         await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
