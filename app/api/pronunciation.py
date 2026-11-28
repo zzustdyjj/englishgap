@@ -17,8 +17,8 @@ ANDROID_PACKAGE = ROOT / "android" / f"SaturnEnglish-{ANDROID_VERSION}.apk"
 
 def enabled(request: Request):
     account = getattr(request.state, "account", None) or {}
-    return (os.getenv("ENGLISHGAP_CHANNEL") == "first001" and config.ACCOUNTS_ENABLED
-            and account.get("id") == "owner" and account.get("username") == "first001")
+    # 所有登录的人都能用；课程是大家共用的一份（由 first001 通道的后台每天准备好）
+    return config.ACCOUNTS_ENABLED and bool(account.get("id"))
 
 
 def require_preview(request: Request):
@@ -188,7 +188,7 @@ def demo_audio(bvid: str, index: int, source: str = "legacy"):
         raise HTTPException(404)
     if not lesson or not 0 <= index < len(lesson["audio"]):
         raise HTTPException(404)
-    return FileResponse(config.UPLOAD_DIR / lesson["audio"][index], media_type="audio/mpeg")
+    return FileResponse(config.STORAGE_ROOT / "uploads" / lesson["audio"][index], media_type="audio/mpeg")
 
 
 @router.get("/reader.js")

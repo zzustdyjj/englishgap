@@ -35,7 +35,7 @@ def level_choices(day):
 def folder(bvid):
     if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid):
         raise ValueError("Invalid video ID")
-    return config.DATA_DIR / "pronunciation-daily" / bvid
+    return config.STORAGE_ROOT / "pronunciation-daily" / bvid
 
 
 def write_json(path, data):
@@ -55,7 +55,7 @@ def read_lesson(bvid, source="confirmed"):
 
 def prepare(day):
     choices = level_choices(day)
-    history = config.DATA_DIR / "pronunciation-daily" / "days"
+    history = config.STORAGE_ROOT / "pronunciation-daily" / "days"
     history.mkdir(parents=True, exist_ok=True)
     record = history / (day + ".json")
     if not record.exists():
@@ -77,7 +77,7 @@ def prepare(day):
 
 
 def lesson_days(day, choices):
-    history = config.DATA_DIR / "pronunciation-daily" / "days"
+    history = config.STORAGE_ROOT / "pronunciation-daily" / "days"
     dates = {}
     for record in sorted(history.glob("????-??-??.json")):
         if record.stem <= day:

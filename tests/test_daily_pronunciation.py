@@ -3,7 +3,7 @@ from datetime import timedelta
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypatch, tmp_path):
+def test_lessons_open_to_every_signed_in_account(monkeypatch, tmp_path):
     from app.api import pronunciation as pn
     app = FastAPI()
     identity = {"id": "owner", "username": "first001"}
@@ -27,16 +27,12 @@ def test_menu_and_all_lesson_resources_require_owner_on_preview_channel(monkeypa
     assert c.get("/api/pronunciation/audio/last-percent/123").status_code == 404
     for name in ["cheng", "mma", "sunny", "new-user"]:
         identity.update(id="another", username=name)
-        for path in paths:
-            assert c.get("/api/pronunciation/" + path + "?username=first001").status_code == 404
-    identity.clear()
-    assert c.get("/api/pronunciation/course").status_code == 404
-    identity.update(id="owner", username="first001")
+        assert c.get("/api/pronunciation/course").status_code == 200
     for channel in ["mma", "stable"]:
         monkeypatch.setenv("ENGLISHGAP_CHANNEL", channel)
-        assert c.get("/api/pronunciation/course").status_code == 404
-        assert c.get("/api/pronunciation/today").status_code == 404
-        assert c.get("/api/pronunciation/prepared/BV1JV4y1j7md").status_code == 404
+        assert c.get("/api/pronunciation/course").status_code == 200
+    identity.clear()
+    assert c.get("/api/pronunciation/course").status_code == 404
 
 
 def test_marked_cards_use_their_own_audio(monkeypatch, tmp_path):

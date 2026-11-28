@@ -43,7 +43,7 @@ class LessonNeedsReview(ValueError):
 
 
 def root():
-    return config.DATA_DIR / "pronunciation-daily" / "lee-feed-v1"
+    return config.STORAGE_ROOT / "pronunciation-daily" / "lee-feed-v1"  # 共用的课程，不分账号
 
 
 def read(path, default=None):
