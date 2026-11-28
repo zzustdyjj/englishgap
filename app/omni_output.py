@@ -55,7 +55,11 @@ def prepare(history):
                 if p.get('type')=='text': parts.append(p['text'])
                 elif p.get('type')=='image_url':
                     if i==image_turn:
-                        images.append(image_bytes(p['image_url']['url']))
+                        try:data=image_bytes(p['image_url']['url'])
+                        except OutputError:raise
+                        except Exception:
+                            parts.append('（这张图片打不开，没有附上；请用户换成截图或 JPG 重新发）');continue
+                        images.append(data)
                         parts.append(f'（附图{len(images)}）')
                     else: parts.append('（旧图未附上，不是本轮正在看的图片，不据此猜测新图内容）')
                 elif p.get('type')=='input_audio':

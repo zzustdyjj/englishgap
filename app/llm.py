@@ -4,6 +4,7 @@ import base64
 import json
 import mimetypes
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from . import config
@@ -17,7 +18,32 @@ def is_mock() -> bool:
     return config.LLM_MODEL == "mock"
 
 
+BROKEN_IMAGE_TEXT = "（这里有一张图片打不开，可能格式不支持或文件已损坏，没有附上。需要时请用户换成截图或 JPG 重新发。）"
+
+
+@lru_cache(maxsize=256)
+def _image_ok(path: str, size: int, mtime: float) -> bool:
+    from PIL import Image
+    try:
+        with Image.open(path):  # 认得出格式就行（HEIC 等认不出的会在这里失败）
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def image_ok(path: Path) -> bool:
+    """能被正常解码的图片才发给模型；一张坏图不能让之后整段对话都报错。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    return _image_ok(str(path), st.st_size, st.st_mtime)
+
+
 def image_part(path: Path) -> dict:
+    if not image_ok(path):
+        return {"type": "text", "text": BROKEN_IMAGE_TEXT}
     mime = mimetypes.guess_type(path.name)[0] or "image/png"
     data = base64.b64encode(path.read_bytes()).decode()
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}

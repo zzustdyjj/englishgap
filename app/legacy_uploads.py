@@ -15,8 +15,12 @@ def save_image(image, prefix=''):
     ext = TYPES.get(image.content_type or '')
     if ext is None:
         raise HTTPException(400, '只支持 PNG / JPEG / WebP / GIF 图片')
+    data = image.file.read()
+    from .uploads import decodable
+    if not decodable(data):
+        raise HTTPException(400, '这张图片打不开（可能是 HEIC 等格式），请换成截图或 JPG 再发')
     name = f'{prefix}{uuid.uuid4().hex}{ext}'
-    (config.UPLOAD_DIR / name).write_bytes(image.file.read())
+    (config.UPLOAD_DIR / name).write_bytes(data)
     return name
 
 
@@ -31,7 +35,8 @@ def save_images(images, limit, prefix=''):
     for img in images:
         ext = TYPES.get(img.content_type or '')
         data = img.file.read(MAX_BYTES + 1)
-        if ext is None or len(data) > MAX_BYTES:
+        from .uploads import decodable
+        if ext is None or len(data) > MAX_BYTES or not decodable(data):
             for name in paths:
                 (config.UPLOAD_DIR / name).unlink(missing_ok=True)
             raise HTTPException(400, '只支持 10MB 以内的 PNG / JPEG / WebP / GIF 图片')

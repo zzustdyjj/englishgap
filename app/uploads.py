@@ -19,6 +19,8 @@ def save_image(image: UploadFile, prefix: str = '') -> str:
         raise HTTPException(400, "图片内容为空")
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(400, "图片太大，每张最多 10 MB")
+    if not decodable(data):
+        raise HTTPException(400, "这张图片打不开（可能是 HEIC 等格式），请换成截图或 JPG 再发")
     name = f"{prefix}{uuid.uuid4().hex}{ext}"
     path = config.UPLOAD_DIR / name
     try:
@@ -27,6 +29,17 @@ def save_image(image: UploadFile, prefix: str = '') -> str:
         path.unlink(missing_ok=True)
         raise
     return name
+
+
+def decodable(data: bytes) -> bool:
+    import io
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(data)):  # 认得出格式就行（HEIC 等认不出的会在这里失败）
+            pass
+        return True
+    except Exception:
+        return False
 
 
 def save_images(images: list[UploadFile | None], limit: int, prefix: str = '') -> list[str]:
