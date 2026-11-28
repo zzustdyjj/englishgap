@@ -3447,6 +3447,9 @@ const leaveIdleComposer = () => {
       && $("#plus-menu").classList.contains("pm-closed")) closeComposer();
 };
 $("#hc-input").addEventListener("blur", () => setTimeout(leaveIdleComposer, 200));
+// 输入框里的 ＋ 和 🎙 不抢输入框的焦点：通话中点右边的“打字”时，手机补发的那次按下正好落在 🎙 上，
+// 会把焦点抢走、输入框刚弹出就收起；打字时点这两个钮也不该让键盘收起
+for (const id of ["#hc-mic", "#plus-btn"]) $(id).addEventListener("mousedown", (e) => e.preventDefault());
 
 // 输入栏多高，对话流的底边就在它上面
 new ResizeObserver(() => {
