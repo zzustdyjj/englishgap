@@ -70,7 +70,8 @@ def display_note(db,m):
 
 def analyze(payload, model=None):
     import httpx
-    model=model or os.getenv('LEARNING_NOTES_MODEL','qwen-flash')
+    # 和纠错、英文版用同一个模型（2026-11-29 统一）；配置里写了 LEARNING_NOTES_MODEL 才另用别的
+    model=model or os.getenv('LEARNING_NOTES_MODEL') or config.LLM_MODEL.split('/',1)[-1]
     started=time.monotonic()
     # Isolated short request: do not inherit Omni-specific extra_body or retry policy.
     with httpx.Client(timeout=8) as client:
