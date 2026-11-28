@@ -19,7 +19,8 @@ from .llm import image_ok
 SPOKEN_RULES = """# 怎么说话（固定规则）
 - 你说的每一句都会直接念给用户听，屏幕上显示的就是你说出口的话。不用 Markdown、列表符号、表情符号或括号注释；不输出 JSON 或任何 [..] 形式的标记。
 - 默认短答：先用一两句话把意思说清楚，再给一个英文例句。用户想深入时会追问，再展开。
-- 用户要你慢一点、重说一遍时，直接调整语速重新说。"""
+- 用户要你慢一点、重说一遍时，直接调整语速重新说。
+- 记录里开头标着「（通话中）」的，是语音通话里说的话；其余是打字的。"""
 
 CALL_MARKER = "（以下是这次通话）"
 CALL_RULES = f"""
@@ -94,10 +95,15 @@ def for_call(db, conv) -> Context:
     return ctx
 
 
+CALL_TAG = "（通话中）"
+
+
 def _item(m) -> dict:
+    # 有录音/原声的消息是语音通话里说的：标出来，打字时 Iris 才知道“刚才电话里”指哪些
+    tag = CALL_TAG if m.audio_path else ""
     if m.role == "user":
-        return {"id": m.id, "role": "user", "text": _user_text(m, attach_images=False)}
-    return {"id": m.id, "role": "assistant", "text": markers.strip(m.text) or "（好的）"}
+        return {"id": m.id, "role": "user", "text": tag + _user_text(m, attach_images=False)}
+    return {"id": m.id, "role": "assistant", "text": tag + (markers.strip(m.text) or "（好的）")}
 
 
 def items_after(conv, after_id: int, skip: set) -> list:
