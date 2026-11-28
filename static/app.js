@@ -1591,7 +1591,7 @@ $("#call-btn").addEventListener("click", () => {
   wakeIris();
 });
 // 通话中点 ⌨：先停下听，打字（可以加截图），发完接着听
-$("#call-type").addEventListener("click", () => { haptic("tick"); openComposer({focus:true}); });
+$("#call-type").addEventListener("click", () => { haptic("tick"); openComposer({focus:true, placeholder:"通话中 · 打字给 Iris"}); });
 
 // ---------- 首页：Iris ----------
 
