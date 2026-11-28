@@ -560,7 +560,7 @@ async function playClip(mk) {
 
 // 错误：红线划掉、补上正确的；不地道：蓝色波浪线，后面给出地道说法；语音里说的中文：划掉，换成英文
 function renderCorrected(text, correction) {
-  const edits = correction?.edits || [];
+  const edits = (correction?.edits || []).filter((e) => e.type !== "zh"); // 中文不算错，不划掉
   const en = englishOf(text, correction);
   if (!edits.length) return [text, ...en];
   const out = [];
@@ -574,21 +574,12 @@ function renderCorrected(text, correction) {
   return [...out.filter((x) => x !== ""), ...en];
 }
 
-// 这条消息的英文版：常驻显示在消息下面（和消息本身已经一样就不重复显示），「练这句」和播放都用它
+// 这条消息的英文版：消息里有中文（纯中文、中英夹杂）才显示在消息下面；纯英文只在原句上标改正。「练这句」和播放都用它
 function englishOf(text, correction) {
   const english = correction?.english;
   if (!english) return [];
-  let fixed = "", pos = 0;
-  for (const e of correction.edits || []) {
-    if (e.start < pos) continue;
-    fixed += text.slice(pos, e.start) + (e.type === "style" ? e.original : e.replacement);
-    pos = e.end;
-  }
-  fixed += text.slice(pos);
-  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const same = !/[㐀-鿿]/.test(fixed) && norm(fixed) === norm(english);
   return [h("span", { class: "practice-en", hidden: "", "data-en": english }),
-    ...(same ? [] : [h("span", { class: "user-en", lang: "en" }, english)])];
+    ...(/[㐀-鿿]/.test(text) ? [h("span", { class: "user-en", lang: "en" }, english)] : [])];
 }
 // 以前的消息还没有英文版：滑到眼前时补一次
 const englishFill = { tried: new Set(), queue: [], busy: 0, io: null, timer: 0 };
@@ -5032,6 +5023,8 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         if (!unified) setSending(false); // 回答完了就能接着说；迟到的纠错照样会补上
         if(unified){
           setSending(false);
+          // 通话中打字问的：答完马上让通话那边重读历史，接下来开口说“再举个例子”也接得上
+          if(state.awake&&liveVoice?.ready)liveVoice.context({pos:Listen.pos(),listen:Listen.state()});
           if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
           void playbackIdle().then(()=>{
             if(owns() && callIntent===voiceIntent && hc.mode==="call" && hc.pausedHf && !hc.refs.length && !document.body.classList.contains('composing')){

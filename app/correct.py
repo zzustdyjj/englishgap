@@ -1,8 +1,9 @@
 """纠错：把用户英文里的错误和不地道之处直接标在原句上，不讲解。
 
 和回答同时进行：模型给出要改的片段（从原句原样复制）和改法，程序在原句里找到位置存下来，
-前端据此画线——错误用红线划掉并补上正确的，不地道用蓝色波浪线并给出地道说法；语音里说的中文划掉、写上英文。
-另外给出 english：表达用户意思的一句完整、正确的英文，用来「练这句」。
+前端据此画线——错误用红线划掉并补上正确的，不地道用蓝色波浪线并给出地道说法。中文不算错，不划。
+另外给出 english：表达用户意思的一句完整、正确的英文。消息里有中文（纯中文、中英夹杂）时显示在消息下面；
+纯英文的消息只在原句上标改正。
 用户追问某处改正时，提炼 GAP 会把它当作强证据。
 """
 
@@ -27,23 +28,33 @@ def needs_check(text: str | None, spoken: bool = False) -> bool:
 
 def check(text: str | None, context: str | None = None, spoken: bool = False) -> dict | None:
     """返回 {"edits": [...], "english": "完整的英文句子"}（没问题时 edits 为空）；不需要检查或模型出错时返回 None。
-    spoken：语音输入，中文部分也换成英文（type=zh），前端划掉中文、写上英文。"""
+    spoken：语音转写的文字，提醒模型别把识别误差当成学习者的错。"""
     if not needs_check(text, spoken):
         return None
     prompt = (f"上一句 AI 说的话（只作上下文，不检查）：\n{context[:400]}\n\n" if context else "") + f"学习者的消息：\n{text}"
     system = CORRECT_SYSTEM + ("\n\n" + CORRECT_SPOKEN if spoken else "")
-    try:
-        data = llm.parse_json(llm.complete([
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ]))
-    except llm.LLMError:
-        return None
-    out = {"edits": locate(text, data.get("edits"), spoken)}
-    english = str(data.get("english") or "").strip()
-    if english and not _CJK.search(english):
-        out["english"] = english[:1000]
+    has_zh = bool(_CJK.search(text))
+    out, messages = None, [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    for _ in range(2):  # 调用失败、JSON 坏了、有中文却没给出英文：再试一次
+        try:
+            raw = llm.complete(messages)
+            data = llm.parse_json(raw)
+        except llm.LLMError:
+            continue
+        if has_zh and (not str(data.get("english") or "").strip() or _CJK.search(str(data.get("english")))):
+            messages = messages[:2] + [{"role": "assistant", "content": raw}, {"role": "user", "content":
+                       "english 是空的或者里面还有中文。english 必须是完整的英文，中文部分（包括引号里要问的词）都译成英文。重新输出完整 JSON。"}]
+        out = {"edits": locate(text, data.get("edits"))}
+        english = str(data.get("english") or "").strip()
+        if english and not _CJK.search(english):
+            out["english"] = english[:1000]
+        if out.get("english") or not has_zh:
+            break
     return out
+
+
+def _letters(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
 
 def _pattern(s: str) -> str:
@@ -73,12 +84,13 @@ def locate(text: str, edits, spoken: bool = False) -> list[dict]:
             continue
         original = str(e.get("original") or "").strip()
         replacement = str(e.get("replacement") or "").strip()
-        kind = e.get("type") if e.get("type") in ("style", "zh") else "error"
-        if kind == "zh" and not spoken:
-            continue
-        if kind != "zh" and sum(x["type"] != "zh" for x in out) >= MAX_EDITS:
+        # 只标英文里的问题：中文不是错误，不划掉（整条英文放在 english 里）
+        kind = "style" if e.get("type") == "style" else "error"
+        if e.get("type") == "zh" or _CJK.search(original) or _CJK.search(replacement) or len(out) >= MAX_EDITS:
             continue
         if not original or not replacement or original == replacement or (kind == "style" and styles >= MAX_STYLE):
+            continue
+        if _letters(original) == _letters(replacement):  # 只动了标点、引号、大小写：聊天里不算错
             continue
         span = _find(text, original, [(x["start"], x["end"]) for x in out], pos)
         if span is None:  # 模型没有原样复制，找不到位置就不标

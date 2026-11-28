@@ -28,14 +28,14 @@ def _model(monkeypatch, reply):
     return seen
 
 
-def test_spoken_chinese_becomes_english(monkeypatch):
+def test_spoken_chinese_is_not_struck_out(monkeypatch):
+    # 说的和打的一样：中文不划掉，只标英文里的错；整句英文放在 english，显示在消息下面
     seen = _model(monkeypatch, REPLY)
     out = correct.check("我昨天 go to the park", None, spoken=True)
-    assert [e["type"] for e in out["edits"]] == ["zh", "error"]
-    assert out["edits"][0]["start"] == 0 and out["edits"][0]["replacement"] == "Yesterday I"
+    assert [e["type"] for e in out["edits"]] == ["error"]
     assert out["english"] == "Yesterday I went to the park."
-    assert "zh 中文" in seen[0][0]["content"]
-    assert correct.summary(out) == "go to the park → went to the park（错误）"  # 中文换英文不算错，不交给整理
+    assert "转写可能有小误差" in seen[0][0]["content"]
+    assert correct.summary(out) == "go to the park → went to the park（错误）"
 
 
 def test_typed_keeps_chinese_and_pure_chinese_voice_is_checked(monkeypatch):
