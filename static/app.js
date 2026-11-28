@@ -3476,7 +3476,8 @@ async function homeSend() {
   const text = $("#hc-input").value.trim();
   if (!text && !hc.refs.length) return;
   if (state.sending) return toast("等 Iris 回答完再发");
-  const refs = hc.refs.splice(0), spoken = hc.dictated || (state.status.unified_audio && state.awake && hf.on);
+  // 只在通话中（含通话中暂停去打字）自动念回复；不在通话时只显示，点了才念
+  const refs = hc.refs.splice(0), spoken = !!(state.awake && hf.on);
   hc.dictated = false;
   $("#hc-input").value = "";
   const videoLink=!refs.length&&VIDEO_LINK.test(text);
