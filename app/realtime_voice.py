@@ -176,6 +176,7 @@ class Bridge:
     async def wait_to_reply(self, turn):
         from .tutor.endpointing import continuation_wait_ms
         from .voice_turn_policy import thinking_requested, turn_space
+        if getattr(turn,'typed',False):return not turn.cancelled  # 打字的：话已经说完，不用等
         deadline=time.monotonic()+15
         while not turn.user_ready.is_set():
             if turn.cancelled: return False
@@ -222,7 +223,9 @@ class Bridge:
 
     async def request_response(self):
         turn=self.current
-        if (self.response_owner is not None or self.paused or turn is None or turn.done
+        # 通话中打字时麦克风是暂停的，但打字的这一轮照常回答
+        paused=self.paused and not getattr(turn,'typed',False)
+        if (self.response_owner is not None or paused or turn is None or turn.done
                 or turn.cancelled or turn.response_requested or turn.stopped is None
                 or not turn.user_ready.is_set() or not turn.user):return
         turn.response_requested=True;turn.response_done=False;turn.response_id=None
@@ -363,6 +366,34 @@ class Bridge:
         instructions += RULES+'\n当前客户端实际正在播报：'+json.dumps(self.playback_active)
         return instructions
 
+    async def typed_turn(self, text):
+        """通话中打字：存成用户消息，作为一条用户消息放进这通电话的会话，接着让通话里的 Iris 回答。
+        和说出来的一轮走同一条回答、保存、学习标签的路，只是不经过语音识别和接话判断。"""
+        if self.current and not self.current.done:
+            await self.settle(self.current)
+        turn=Turn('typed-'+uuid.uuid4().hex,self.received)
+        turn.typed=True;turn.transcript=text;turn.input_started=True
+        turn.stopped=time.monotonic();turn.end=self.received
+        self.turns[turn.item]=turn;self.current=turn
+        def save():
+            with SessionLocal() as db:
+                conv=self.api._get_conv(db,self.conv_id)
+                msg=Message(conversation_id=conv.id,role='user',text=text)
+                db.add(msg);self.api._set_title(conv,text);db.commit()
+                return self.api.message_out(msg)
+        turn.user=await asyncio.to_thread(save)
+        self.call_messages.add(turn.user['id'])
+        self.history_upto=max(self.history_upto,turn.user['id'])
+        turn.user_ready.set()
+        self.trace('typed_saved',turn)
+        await self.send('typed_start',turn,text=text,user=turn.user)
+        from .omni_output import item_event
+        await asyncio.wait_for(self.cloud.send(item_event({'role':'user','text':text})),10)
+        if correct.needs_check(text):
+            job=asyncio.create_task(self.correction(turn,self.context,spoken=False))
+            _corrections.add(job);job.add_done_callback(_corrections.discard)
+        await self.request_response()
+
     async def load_history(self):
         """通话开头：这个对话的全部原话作为一条条消息放进会话，再插一句「以下是这次通话」。
         挂断再打、断线重连都走这里，从数据库里的同一份记录重建。"""
@@ -483,12 +514,12 @@ class Bridge:
                 try:await asyncio.wait_for(self.save_input(turn,u.text),10)
                 except Exception as error:log.warning('voice_disconnect_save_failed type=%s',type(error).__name__)
 
-    async def correction(self, turn, context):
+    async def correction(self, turn, context, spoken=True):
         try:
             started=time.monotonic()
             original=turn.transcript
             revision = (turn.user or {}).get('revision', 0)
-            fix = await asyncio.to_thread(correct.check, original, context, True)
+            fix = await asyncio.to_thread(correct.check, original, context, spoken)
             self.trace('correction_result',turn,ms=round((time.monotonic()-started)*1000))
             if fix is None: return
             if turn.cancelled and not getattr(getattr(turn,'intent',None),'committed',False):return
@@ -795,8 +826,14 @@ class Bridge:
             data=event.get('bytes')
             if data is None:
                 text=event.get('text','')
-                if len(text)>4096: raise ValueError('Control message too large')
+                if len(text)>16000: raise ValueError('Control message too large')
                 control=json.loads(text)
+                if control.get('type')=='typed':
+                    # 通话中打字：直接发进这通电话，由通话里的 Iris 回答
+                    value=control.get('text')
+                    if not isinstance(value,str) or not value.strip() or len(value)>4000: raise ValueError('Invalid typed message')
+                    self.task(self.typed_turn(value.strip()))
+                    continue
                 if await self.handle_browser_control(control):continue
                 if control.get('type') == 'playback_state':
                     sequence=control.get('sequence');playing=control.get('playing')

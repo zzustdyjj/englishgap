@@ -91,6 +91,8 @@ class IntentBridge(Bridge):
 
     async def request_response(self):
         turn=self.current
+        if getattr(turn,'typed',False):  # 通话中打字：意思已经完整，不用书生判断
+            return await super().request_response()
         if not turn or not self.valid(turn) or turn.intent.phase!='preparing':return
         await super().request_response()
 
@@ -302,6 +304,7 @@ class IntentBridge(Bridge):
         return True
 
     async def wait_to_reply(self,turn):
+        if getattr(turn,'typed',False):return await super().wait_to_reply(turn)
         if not self.valid(turn):return False
         key=(turn.id,turn.intent_revision)
         future=asyncio.get_running_loop().create_future();self.admissions[key]=future
@@ -325,7 +328,8 @@ class IntentBridge(Bridge):
                 deleted=bool(msg and msg.conversation_id==self.conv_id and msg.deleted_at is not None)
             if not deleted:return True
             for turn in self.turns.values():
-                if turn.intent.message_id!=message_id:continue
+                own=turn.user['id'] if getattr(turn,'typed',False) and turn.user else getattr(getattr(turn,'intent',None),'message_id',None)
+                if own!=message_id:continue
                 turn.cancelled=True;turn.stop.set();turn.text.put(None)
                 if self.tutor and self.tutor.turn is turn:self.tutor.interrupt()
                 if not turn.done:await self.settle(turn,abandon_input=True)
@@ -337,7 +341,7 @@ class IntentBridge(Bridge):
         if control.get('type')=='pause':
             self.paused=True
             turn=self.current
-            if turn and not turn.done and not turn.intent.committed:
+            if turn and not turn.done and hasattr(turn,'intent') and not turn.intent.committed:
                 # Muting explicitly ends this pending input, keeping its draft.
                 # Do not cancel a DB worker: wait for its serialization lock.
                 await self.fail_input(turn,'已暂停收听，听到的内容已保留；恢复后可以继续说。')

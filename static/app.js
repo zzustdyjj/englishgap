@@ -3022,6 +3022,22 @@ function liveVoiceEvent(ev) {
     if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
     liveBusyTurn=null;setVoiceBusy(false);hfSetState('capturing');scrollToBottom();return;
   }
+  if(ev.type==='typed_start'){ // 通话中打字的这一句：服务器存好了，接下来和说出来的一轮一样显示回答
+    for(const owner of liveTurns.values())owner.planActive=false;
+    stopPlayback();
+    const turn=++speech.turn;
+    const userEl=appendMessage({role:'user',text:''});
+    const heard=h('span',{},ev.text);userEl.append(heard);
+    if(ev.user){userEl.dataset.messageId=ev.user.id;userEl.dataset.role='user';userEl.dataset.raw=ev.text;}
+    const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'正在回答…'));
+    $('#messages').append(aiEl);
+    newTurn();state.cardTurn=false;caption('you',h('span',{},ev.text));captionAi('');
+    const homeTurn=$('#vs-ai')?.closest('.vs-turn');
+    if(ev.user)bindCaptionMessage(homeTurn,ev.user);
+    liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:ev.user||null,done:false,intentRevision:0,typed:true});
+    liveBusyTurn=ev.turn;setVoiceBusy(true);hfSetState('waiting');pcm.streaming=state.status.tts==='server';
+    scrollToBottom();return;
+  }
   const item=liveTurns.get(ev.turn);if(!item||item.deleted)return;
   const current=()=>item.turn===speech.turn&&item.turn>speech.muted;
   if(ev.type==='intent_admit'){
@@ -3484,6 +3500,12 @@ async function homeSend() {
   const refs = hc.refs.splice(0), spoken = !!(state.awake && hf.on);
   hc.dictated = false;
   $("#hc-input").value = "";
+  // 通话中打字（不带截图）：直接发进这通电话，由通话里的 Iris 用声音回答；通话不断、上下文都在这通电话里
+  if (!refs.length && state.awake && hf.on && liveVoice?.ready && liveConv === state.convId && text.length <= 4000
+      && liveVoice.typed(text)) {
+    renderRefs(); autoGrow(); closeComposer();
+    return;
+  }
   const videoLink=!refs.length&&VIDEO_LINK.test(text);
   // Mark the request busy before clearing attachment UI or unmuting the composer;
   // either can otherwise resume the live call with pre-upload history.
