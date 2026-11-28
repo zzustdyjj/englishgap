@@ -1459,7 +1459,7 @@ function setVoiceBusy(on) {
 // 静音：几乎熄灭；听写：同一种暖白光，更小更低。
 // 光本身漂得慢；音量进来时起得快、落得慢，有声和没声一眼能分清。
 const dockGlow = { voice: "off", mic: 0, since: 0, note: "", running: false, lvl: 0, talk: 0, w: {}, size: null, colors: null, lastTimer: "" };
-const GLOW_MODES = ["connecting", "iris", "you", "think", "muted", "dict"];
+const GLOW_MODES = ["connecting", "iris", "you", "think", "muted", "dict", "held"];
 GLOW_MODES.forEach(k => dockGlow.w[k] = 0);
 function glowColors() {
   const cs = getComputedStyle(document.documentElement);
@@ -1478,6 +1478,7 @@ new ResizeObserver(() => { dockGlow.size = null; }).observe($("#dock-glow"));
 
 function glowTarget() {
   if (hc.take) return "dict";
+  if (hc.callTyping && !["speaking", "processing", "connecting", "error"].includes(dockGlow.voice)) return "held";
   return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "you", waiting: "you", processing: "think", paused: "muted" }[dockGlow.voice] || "";
 }
 // 麦克风的 RMS 换成 0–1：底噪以下算没声，正常说话在 0.3–0.9
@@ -1554,6 +1555,8 @@ function drawGlow(t, dt) {
     blobs(col.iris, b * .85, 0, .2 * k * W.think * (.6 - .4 * flow), 3, 2.1);
   }
   if (W.muted > .004) blobs(col.you, .05, 0, .08 * k * W.muted);
+  // 通话中打字：通话还在，珊瑚色的光压得很低，慢慢呼吸
+  if (W.held > .004) blobs(col.iris, .09 + .025 * Math.sin(t * 1.4) * still, 0, (.2 + .06 * Math.sin(t * 1.4) * still) * k * W.held);
   if (W.dict > .004) blobs(col.you, .06, .3, (.14 + .22 * talk) * k * W.dict);
   ctx.globalCompositeOperation = "source-over";
   return true;
@@ -1584,8 +1587,7 @@ $("#call-btn").addEventListener("click", () => {
   unlockAudio();
   haptic(state.awake ? "tick" : "confirm");
   $("#call-btn").classList.remove("hint");
-  if (state.awake && !hf.error && hc.mode === "message") { selectDockMode("call"); return; } // 通话中在打字：回到通话
-  if (state.awake && !hf.error) { sleepIris(); selectDockMode("message"); return; }
+  if (state.awake && !hf.error) { hc.callTyping = false; sleepIris(); selectDockMode("message"); closeComposer(); return; }
   wakeIris();
 });
 // 通话中点 ⌨：先停下听，打字（可以加截图），发完接着听
@@ -3353,7 +3355,7 @@ async function listenToEdge() {
 const VIDEO_LINK = /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i;
 const MAX_REFS = 3;
 const hc = {
-  mode: "message", take: null, dictated: false, pausedHf: false,
+  mode: "message", take: null, dictated: false, pausedHf: false, callTyping: false, // callTyping：通话没断，只是在打字
   messageRefs: [], callRefs: [],
   get refs() { return this.mode === "call" ? this.callRefs : this.messageRefs; }
 };
@@ -3378,6 +3380,8 @@ function updateBar() {
   const live = state.awake || hf.connecting;
   if (bar.dataset.mode !== hc.mode) bar.dataset.mode = hc.mode;
   bar.toggleAttribute("data-live", hc.mode === "call" && live);
+  if (hc.callTyping && !live) hc.callTyping = false;
+  bar.toggleAttribute("data-calltype", hc.callTyping);
   bar.dataset.voice = dockGlow.voice;
   if (bar.dataset.phase !== phase) {
     bar.dataset.phase = phase;
@@ -3389,7 +3393,10 @@ function updateBar() {
   $("#hc-send").disabled = !draft || state.sending || phase !== "idle";
 }
 function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
-  if (hc.mode !== "message") { hc.mode = "message"; cancelDictation(); }
+  if (hc.mode !== "message") {
+    hc.callTyping = hc.mode === "call" && (state.awake || hf.connecting);
+    hc.mode = "message"; cancelDictation();
+  }
   closePlusMenu();
   if(state.awake && state.status.unified_audio&&!document.body.classList.contains('composing')){
     stopPlayback();++speech.turn;
@@ -3412,6 +3419,8 @@ function closeComposer({ deferResume = false } = {}) {
   document.body.classList.remove("composing");
   $("#hc-input").placeholder = "问点什么…";
   $("#hc-input").blur();
+  // 通话中打字：收起（发出去、或点空白处什么也没写）就回到通话，接着听
+  if (hc.callTyping) { hc.callTyping = false; if (state.awake || hf.connecting) hc.mode = "call"; }
   if (hc.mode === "call" && hc.pausedHf && !(state.status.unified_audio && (deferResume || hc.refs.length))) {
     hc.pausedHf = false; if (state.awake && hf.on && !hf.userMuted) unmuteMic();
   }
@@ -3419,9 +3428,11 @@ function closeComposer({ deferResume = false } = {}) {
 }
 $("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
 // 点别处、什么也没写：收起（通话中就接着听）
-$("#hc-input").addEventListener("blur", () => setTimeout(() => {
-  if (document.activeElement !== $("#hc-input") && !hc.take && !hc.refs.length && !$("#hc-input").value.trim()) closeComposer();
-}, 200));
+const leaveIdleComposer = () => {
+  if (document.activeElement !== $("#hc-input") && !hc.take && !hc.refs.length && !$("#hc-input").value.trim()
+      && $("#plus-menu").classList.contains("pm-closed")) closeComposer();
+};
+$("#hc-input").addEventListener("blur", () => setTimeout(leaveIdleComposer, 200));
 
 // 输入栏多高，对话流的底边就在它上面
 new ResizeObserver(() => {
@@ -3668,7 +3679,10 @@ $("#plus-btn").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => {
   // 菜单项可能在本次点击中被加载状态替换，仍按事件开始时的路径判断内外。
   const path = e.composedPath();
-  if (!$("#plus-menu").classList.contains("pm-closed") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) closePlusMenu();
+  if (!$("#plus-menu").classList.contains("pm-closed") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) {
+    closePlusMenu();
+    if (hc.callTyping) setTimeout(leaveIdleComposer, 0); // 通话中打开 ＋ 又点了空白处：回到通话
+  }
 });
 $("#plus-menu").addEventListener("click", (e) => {
   const act = e.target.closest("button[data-plus]")?.dataset.plus;

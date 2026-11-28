@@ -449,8 +449,6 @@ body.on-home #main { display: none; }
   -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); transition:background-color .25s, color .25s, transform .2s; }
 #home-bar .dock-round { color:var(--iris-fg); }
 #home-bar #mute-btn[aria-pressed="true"] { background:var(--iris-fg) !important; color:var(--iris-chip); }
-#mute-btn .ic-slash { opacity:0; transition:opacity .2s; }
-#mute-btn[aria-pressed="true"] .ic-slash { opacity:1; }
 #bar-live { flex:1; min-width:0; text-align:center; font:500 13px/1.3 system-ui,sans-serif; color:var(--iris-muted); font-variant-numeric:tabular-nums; }
 #bar-live[data-voice-state="error"] { color:var(--danger); }
 #home-bar[data-live] .dock-capsule { opacity:0; transform:translateY(10px) scale(.98); pointer-events:none; }
@@ -459,6 +457,13 @@ body.on-home #main { display: none; }
 #home-bar[data-live] #call-btn svg { transform:rotate(135deg); }
 #home-bar[data-live][data-voice="error"] #call-btn { background:var(--iris-c2); color:var(--primary-text); }
 #home-bar[data-live][data-voice="error"] #call-btn svg { transform:none; }
+
+/* 通话中打字：通话没断。圆钮还是红的挂断（写了字就是发送），胶囊描一圈很淡的珊瑚色，底光低低地呼吸；
+   发出去或收起输入法就回到通话 */
+#home-bar[data-calltype]:not([data-draft]) #call-btn { background:var(--danger); color:#fff; box-shadow:0 6px 18px -6px color-mix(in srgb,var(--danger) 60%,transparent); }
+#home-bar[data-calltype]:not([data-draft]) #call-btn svg { transform:rotate(135deg); }
+#home-bar[data-calltype] .dock-capsule { border-color:color-mix(in srgb,var(--iris-c2) 45%,transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--iris-c2) 10%,transparent), 0 3px 14px rgb(0 0 0 / .06); }
 
 /* 听写：＋ 转成 ×，🎙 变 ✓，圆钮让位；输入框里边说边出字（灰的是还在变的） */
 #home-bar:not([data-phase="idle"]) .dock-main { width:0; margin-left:-8px; opacity:0; transform:scale(.4); pointer-events:none; }

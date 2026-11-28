@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261128-plus1">
+<link rel="stylesheet" href="/static/style.css?v=20261128-calltype1">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
@@ -66,7 +66,7 @@
           <button type="button" id="hc-mic" class="dock-icon" aria-label="听写"><svg class="ic-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><svg class="ic-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></button>
         </div>
         <div class="call-ctrls">
-          <button type="button" id="mute-btn" class="dock-round" aria-label="静音" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path class="ic-slash" d="M4 4l16 16"/></svg></button>
+          <button type="button" id="mute-btn" class="dock-round" aria-label="静音" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path d="M4 4l16 16"/></svg></button>
           <button type="button" id="call-type" class="dock-round" aria-label="打字"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8 14h8"/></svg></button>
           <span id="bar-live"><span id="home-status" role="status"></span></span>
         </div>
@@ -229,7 +229,7 @@
 <script src="/static/core/review-engine.js?v=1"></script>
 <script src="/static/practice.js?v=9"></script>
 <script src="/static/lightbox.js?v=1"></script>
-<script src="/static/app.js?v=20261128-plus1"></script>
+<script src="/static/app.js?v=20261128-calltype1"></script>
 <script src="/static/core/review-v3.js?v=1"></script>
 <script src="/static/grouped-review.js?v=10"></script>
 <script src="/static/listening.js?v=20261124-nowake"></script>
