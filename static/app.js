@@ -1570,7 +1570,7 @@ setTimeout(() => {
 $("#mute-btn").addEventListener("click", () => {
   haptic("tick");
   hf.userMuted = !hf.userMuted;
-  if (hf.userMuted) pauseMic();
+  if (hf.userMuted) { pauseMic(); toast("已静音：通话没断，Iris 暂时听不到你", 2200); }
   else if (state.awake && hf.on) unmuteMic();
   voiceVisual();
 });
@@ -1707,7 +1707,8 @@ function voiceVisual() {
   dockGlow.voice = state.awake || hf.connecting ? voiceState : "off";
   if (!state.awake) dockGlow.since = 0;
   else if (!dockGlow.since && voiceState !== "connecting" && voiceState !== "error") dockGlow.since = Date.now();
-  dockGlow.note = voiceState === "error" || (voiceState === "paused" && !hf.userMuted) ? text : "";
+  // 静音时底部那行写清楚：通话没断，只是 Iris 听不到
+  dockGlow.note = voiceState === "error" ? text : voiceState === "paused" ? (hf.userMuted ? "通话没断" : text) : "";
   $("#home-status").setAttribute("aria-label", text || "与 Iris 通话");
   $("#bar-live").dataset.voiceState=voiceState;
   dockTimer();
