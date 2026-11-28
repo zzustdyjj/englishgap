@@ -3352,7 +3352,8 @@ async function listenToEdge() {
 // ＋ 截图（相册或别的应用分享进来，最多 3 张）、视频链接、文件；中间打字，🎙 说话转成文字（可以改了再发）；右边 ◉ 通话。
 // 打字问的只显示回答；说话转文字问的回答读出来。通话中点中间一栏改成打字：先停下听，发完接着听。
 // 通话中点 ＋ 选的截图挂在输入栏上方，跟你说的下一句话一起发。
-const VIDEO_LINK = /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i;
+// 视频精听先下线：贴链接就当普通消息发。恢复时换回 /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i
+const VIDEO_LINK = /(?!)/;
 const MAX_REFS = 3;
 const hc = {
   mode: "message", take: null, dictated: false, pausedHf: false, callTyping: false, // callTyping：通话没断，只是在打字
@@ -3385,7 +3386,7 @@ function updateBar() {
   bar.dataset.voice = dockGlow.voice;
   if (bar.dataset.phase !== phase) {
     bar.dataset.phase = phase;
-    $("#plus-btn").setAttribute("aria-label", phase === "idle" ? "添加截图、视频链接或文件" : "取消听写");
+    $("#plus-btn").setAttribute("aria-label", phase === "idle" ? "添加截图" : "取消听写");
     $("#hc-mic").setAttribute("aria-label", phase === "idle" ? "听写" : "完成听写");
   }
   const draft = $("#hc-input").value.trim() || hc.messageRefs.length;
@@ -5479,7 +5480,7 @@ function renderGuide() {
         step("②", "夜里：自动整理", "凌晨 4 点算新的一天。前一天的对话会被整理成 GAP 卡，早上就能看到。"),
         step("③", "第二天：复习", "每天最多 20 张新卡。记得的，间隔越拉越长：3、7、15、30、90 天，之后就毕业了。"),
         step("④", "随时：看全貌", "在 GAP 库、图谱、土星里看自己都卡在哪。"))),
-    feature("Iris", "首页就是 Iris。右下角圆按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图、视频链接（边听边问）和文件。", go("home", "去找 Iris")),
+    feature("Iris", "首页就是 Iris。右下角圆按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图。", go("home", "去找 Iris")),
     feature("GAP 库", "所有卡按六大类放好：单词、表达、语法、语音、语篇、语用。可以按日期、类型筛选，点开看答案和当时的来龙去脉。", go("gaps", "打开 GAP 库")),
     feature("图谱 · 土星", "把所有卡画成一张图，颜色是类别，同一段对话的卡连在一起；右上角能切到土星近景。按住日历按钮上下拨换日期，底部类别左右滑换类别。", go("graph", "打开图谱")),
     feature("复习", "先只看问题，自己想；点一下看答案。想起来了就往左划，下一张。没想起来点「还不熟」，过几张它会再来，直到你记住。问题旁的 ⓘ 能看这张卡的节奏，也能标「我已经会了」。左边的小横条是今天的卡，颜色是类别。", go("grouped-review", "去复习")),

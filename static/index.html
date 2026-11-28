@@ -47,9 +47,7 @@
   <div id="vs-captions"></div>
   <div id="plus-menu" class="pm-closed" role="menu">
     <button type="button" data-plus="images" role="menuitem">相册截图<small>一次最多 3 张</small></button>
-    <button type="button" data-plus="link" role="menuitem">视频链接<small>B 站、YouTube，边听边问</small></button>
-    <button type="button" data-plus="videos" role="menuitem">听过的视频<small>最近 7 天精听的，接着听或回顾</small></button>
-    <button type="button" data-plus="file" role="menuitem">文件<small>文章、PDF、Word、录音</small></button>
+    <!-- 视频链接 / 听过的视频 / 文件：2026-11-28 先下线，重新设计对话后再讨论 -->
   </div>
   <div class="home-controls">
     <!-- 一个胶囊（＋ / 输入框 / 🎙）加右边一颗圆钮：没写东西时是通话，写了就是发送，通话中是挂断。
@@ -58,7 +56,7 @@
       <div id="hc-refs" class="hidden"></div>
       <div class="dock-row">
         <div class="dock-capsule">
-          <button type="button" id="plus-btn" class="dock-icon" aria-label="添加截图、视频链接或文件" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button type="button" id="plus-btn" class="dock-icon" aria-label="添加截图" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <div class="dock-content">
             <textarea id="hc-input" rows="1" placeholder="问点什么…" aria-label="打字问 Iris"></textarea>
             <div id="hc-live" aria-live="polite"></div>
