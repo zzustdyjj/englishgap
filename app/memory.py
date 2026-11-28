@@ -23,6 +23,8 @@ KEYS = ("agent", "profile_user", "profile_ai")
 MAX_VERSIONS = 30
 PROFILE_MAX_CHARS = 800  # “AI 观察到的”上限（约 500 字，留点余量）
 DEFAULT_AGENT = (Path(__file__).with_name("agent_default.md")).read_text(encoding="utf-8")
+# 2026-11-28 以前的默认人设（含已下线的复习、结束暗号）。原样存过它的用户，读出来换成新的默认。
+_OLD_DEFAULT_AGENT = (Path(__file__).with_name("agent_default_v1.md")).read_text(encoding="utf-8").strip()
 
 # 长会话压缩：没压缩的消息超过 COMPACT_AT 条时，把较早的压成摘要，只留最近 KEEP_RECENT 条原话
 COMPACT_AT = 80
@@ -33,6 +35,8 @@ def get(db: Session, key: str) -> str:
     doc = db.get(MemoryDoc, key)
     if doc is None:
         return DEFAULT_AGENT if key == "agent" else ""
+    if key == "agent" and doc.content.strip() == _OLD_DEFAULT_AGENT:
+        return DEFAULT_AGENT
     return doc.content
 
 

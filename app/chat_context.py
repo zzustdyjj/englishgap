@@ -1,0 +1,115 @@
+"""Iris 每次回答拿到的上下文（重做后的对话，2026-11-28）。
+
+只有三样东西：
+1. 系统指令：说话方式的固定规则 + 人设与教学原则 + 用户自己写的「关于我」。
+   不带「Iris 观察到的」画像、GAP 复习、资料、其他对话的内容。
+2. 这个对话的全部原话，作为一条条消息（不再拼成 JSON 塞进指令）。上下文不做任何控制：
+   不压缩、不做摘要、不截断。
+3. 当前这一句（打字时）和它附的截图。
+
+打字和通话用同一份记录、同一套规则。通话开头把记录作为消息放进会话，再插一句
+「（以下是这次通话）」，模型才分得清这次通话和之前的内容。
+"""
+
+from dataclasses import dataclass, field
+
+from . import config, correct, markers, memory
+from .llm import image_ok
+
+SPOKEN_RULES = """# 怎么说话（固定规则）
+- 你说的每一句都会直接念给用户听，屏幕上显示的就是你说出口的话。不用 Markdown、列表符号、表情符号或括号注释；不输出 JSON 或任何 [..] 形式的标记。
+- 默认短答：先用一两句话把意思说清楚，再给一个英文例句。用户想深入时会追问，再展开。
+- 用户要你慢一点、重说一遍时，直接调整语速重新说。"""
+
+CALL_MARKER = "（以下是这次通话）"
+CALL_RULES = f"""
+# 这是一通语音通话
+- 消息记录里「{CALL_MARKER}」之前的，是这次通话开始前的内容（文字聊天或之前的通话）；之后的才是这次通话。
+- 用户在通话中也可能打字发来消息，照常回答。"""
+
+MAX_IMAGES = 3
+
+
+@dataclass
+class Context:
+    instructions: str
+    items: list = field(default_factory=list)  # [{"role": "user"|"assistant", "text": str}]，按时间顺序
+    latest: str = ""  # 当前这一句（打字时）；通话开头为空
+    images: list = field(default_factory=list)  # 当前这一句附的截图（文件路径）
+
+
+def system_prompt(db, call: bool = False) -> str:
+    agent = memory.get(db, "agent").strip() or memory.DEFAULT_AGENT
+    about = memory.get(db, "profile_user").strip()
+    text = f"{SPOKEN_RULES}\n\n# 你的人设和教学原则（以这里为准）\n{agent}"
+    if about:
+        text += f"\n\n# 关于用户（用户自己写的）\n{about}"
+    return text + (CALL_RULES if call else "")
+
+
+def _user_text(m, attach_images: bool) -> str:
+    parts = [m.text or ("（语音）" if m.audio_path else "（请看截图）" if m.images else "")]
+    if fixes := correct.summary(m.correction):
+        parts.append(f"（系统已在这句上标出：{fixes}）")
+    if m.images and not attach_images:
+        note = "（这里附过截图，原图已不再附上，请参考当时的问答"
+        note += f"；图里的文字：{m.image_text[:2000]}）" if m.image_text else "）"
+        parts.append(note)
+    return "\n".join(p for p in parts if p)
+
+
+def _records(conv) -> list:
+    """这个对话的全部原话（不压缩、不做摘要、不截断；以前压缩过的对话也全部带上原话）。"""
+    from .voice_intent_rollout import learning_allowed
+    return [m for m in conv.messages if m.role in ("user", "assistant") and (m.text or m.images) and learning_allowed(m)]
+
+
+def _with_summary(conv, instructions: str) -> str:
+    return instructions  # 上下文不做任何控制：没有摘要
+
+
+def for_message(db, conv) -> Context:
+    """打字（不在通话中）：记录里最后一条用户消息就是当前这一句。"""
+    rows = _records(conv)
+    last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].role == "user"), None)
+    current = rows[last] if last is not None else None
+    earlier = rows[:last] if last is not None else rows
+    ctx = Context(_with_summary(conv, system_prompt(db)))
+    ctx.items = [_item(m) for m in earlier]
+    if current is not None:
+        ctx.latest = _user_text(current, attach_images=True)
+        ctx.images = [config.UPLOAD_DIR / p for p in current.images[:MAX_IMAGES]]
+        bad = [p for p in ctx.images if not image_ok(p)]
+        if bad:
+            ctx.images = [p for p in ctx.images if p not in bad]
+            ctx.latest += "\n（有一张图片打不开，没有附上；需要时请用户换成截图或 JPG 重新发）"
+    return ctx
+
+
+def for_call(db, conv) -> Context:
+    """通话开头：整段记录作为消息放进会话，后面接「以下是这次通话」。"""
+    rows = _records(conv)
+    ctx = Context(_with_summary(conv, system_prompt(db, call=True)))
+    ctx.items = [_item(m) for m in rows]
+    return ctx
+
+
+def _item(m) -> dict:
+    if m.role == "user":
+        return {"id": m.id, "role": "user", "text": _user_text(m, attach_images=False)}
+    return {"id": m.id, "role": "assistant", "text": markers.strip(m.text) or "（好的）"}
+
+
+def items_after(conv, after_id: int, skip: set) -> list:
+    """通话进行中：记录里新增的、不是这通电话自己产生的消息（比如通话中打字的一问一答），按顺序追加进会话。"""
+    return [_item(m) for m in _records(conv) if m.id > after_id and m.id not in skip]
+
+
+def as_messages(ctx: Context) -> list[dict]:
+    """同一份上下文换成普通文字模型的格式：实时模型出错时用它兜底。"""
+    from .llm import image_part
+    out = [{"role": "system", "content": ctx.instructions}]
+    out += [{"role": i["role"], "content": i["text"]} for i in ctx.items]
+    parts = [{"type": "text", "text": ctx.latest or "请开始本轮对话。"}] + [image_part(p) for p in ctx.images]
+    out.append({"role": "user", "content": parts})
+    return out

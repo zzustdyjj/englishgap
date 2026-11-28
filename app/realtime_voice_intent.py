@@ -195,6 +195,7 @@ class IntentBridge(Bridge):
                     audio=self.audio(turn)
                     if audio:msg.audio_path=voice.write_wav(audio,16000)
                     db.commit();st.message_id=msg.id
+                    self.call_messages.add(msg.id)  # 这通电话里说的：会话里已经有原声，同步时不重复放
                     return self.api.message_out(msg)
             worker=asyncio.create_task(asyncio.to_thread(save))
             try:user=await asyncio.shield(worker)

@@ -255,9 +255,12 @@ function greetingText(now = new Date()) {
   const seed = [...todayKey()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
   return pool[seed % pool.length];
 }
+// 2026-11-28 重做对话：Iris 不主动开口（每天的问候、欢迎回来、首页飘着的 GAP 都先下线）
+const IRIS_OPENERS = false;
 function showGreeting(on) {
   const el = $("#home-greeting");
   if (!el) return;
+  if (!IRIS_OPENERS) on = false;
   if (on && !el.hidden) return;
   el.hidden = !on;
   if (on) el.textContent = greetingText();
@@ -307,6 +310,7 @@ async function renameSession(id, current) {
 
 // 沉睡时漂在雾里的：最近三天整理的 GAP 摘要；点一下，Iris 醒来寒暄一句就问它
 async function loadRecall() {
+  if (!IRIS_OPENERS) return;
   const items = await api("/api/home/recall").catch(() => null);
   if (items && !state.awake && !hf.on) Iris.recall(items);
 }
@@ -2212,7 +2216,7 @@ async function firstRunIntro() {
 // 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
 // 今天还没聊过、刚离开没多久，服务器就不打招呼
 async function welcomeBack() {
-  if (state.awake || state.sending || PREVIEW_NEW_DAY) return;
+  if (!IRIS_OPENERS || state.awake || state.sending || PREVIEW_NEW_DAY) return;
   const res = await api(`/api/today/welcome${state.convId != null ? `?prefer=${state.convId}` : ""}`, { method: "POST" }).catch(() => null);
   if (!res?.message || state.awake || state.sending) return;
   newTurn();

@@ -563,10 +563,9 @@ def send_message_stream(
             raise HTTPException(400, '请先将录音转成文字，再确认发送')
         user_msg = _add_user_message(db, conv, text, image, more=images)
         db.commit()
-        from .tutor.coaching import begin_context
-        ctx = begin_context(conv.id, user_msg)
-        history = _chat_history(conv, voice_mode=True, listen_pos=pos,
-                               listen=_listen_state(listen,pos), tutor_context=ctx)
+        # 重做后的对话：人设 + 关于我（我写的）+ 这个对话的全部原话（一条条消息），不叠其他规则
+        from . import chat_context
+        history = chat_context.for_message(db, _get_conv(db, conv_id))
         return StreamingResponse(omni_output.message_events(sys.modules[__name__],conv_id,user_msg.id,history,check),
                                  media_type='text/event-stream',headers={'Cache-Control':'no-cache'})
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
@@ -760,7 +759,7 @@ def _schedule_short(conv_id: int):
 
 
 def _schedule_title(conv: Conversation):
-    """每轮对话保存后：起标题、历史列表里的短名；聊得太长时在后台把较早的部分压成摘要。"""
+    """每轮对话保存后：起标题、历史列表里的短名。（长对话压缩已去掉：上下文不做任何控制，2026-11-28）"""
     # 演示模式不起标题（假数据没有意义，也让测试结果稳定）
     if not conv.auto_titled and not llm.is_mock():
         _pool.submit(_generate_title, conv.id)
@@ -768,8 +767,6 @@ def _schedule_title(conv: Conversation):
         users = sum(m.role == "user" and m.deleted_at is None for m in conv.messages)
         if _short_due(users, conv):
             _schedule_short(conv.id)
-    if memory.needs_compact(conv):
-        _pool.submit(memory.compact, conv.id)
 
 
 def _set_title(conv: Conversation, text: str):

@@ -54,7 +54,7 @@ def fake_stream(history):
 
 def test_submitted_text_saves_original_audio(monkeypatch):
     monkeypatch.setenv('VOICE_UNIFIED_OUTPUT','on')
-    monkeypatch.setattr(omni,'stream',fake_stream)
+    monkeypatch.setattr(omni,'stream',fake_stream);monkeypatch.setattr(omni,'stream_context',fake_stream)
     cid=new_conv()
     response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'cold means what?'})
     assert response.status_code==200
@@ -69,7 +69,7 @@ def test_failed_audio_is_not_cached(monkeypatch):
         yield 'text','Partial answer'
         yield 'pcm',bytes(200)
         raise omni.OutputError('failed')
-    monkeypatch.setattr(omni,'stream',fail)
+    monkeypatch.setattr(omni,'stream',fail);monkeypatch.setattr(omni,'stream_context',fail)
     cid=new_conv()
     response=client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test'})
     assert 'error' in response.text
@@ -89,7 +89,7 @@ def test_deleted_input_cannot_receive_answer(monkeypatch):
             u.deleted_at=datetime.now();db.commit()
         yield 'pcm',bytes(200)
         yield 'complete',None
-    monkeypatch.setattr(omni,'stream',changed)
+    monkeypatch.setattr(omni,'stream',changed);monkeypatch.setattr(omni,'stream_context',changed)
     client.post(f'/api/conversations/{cid}/messages/stream',data={'text':'test'})
     with SessionLocal() as db:assert db.query(Message).filter_by(conversation_id=cid,role='assistant').count()==0
 
@@ -97,7 +97,7 @@ def test_deleted_input_cannot_receive_answer(monkeypatch):
 def test_old_endpoints_do_not_generate_tts(monkeypatch):
     from test_flow import WAV
     monkeypatch.setenv('VOICE_UNIFIED_OUTPUT','on')
-    monkeypatch.setattr(omni,'stream',fake_stream)
+    monkeypatch.setattr(omni,'stream',fake_stream);monkeypatch.setattr(omni,'stream_context',fake_stream)
     cid=new_conv()
     result=client.post(f'/api/conversations/{cid}/messages',data={'text':'hello there'}).json()
     assert result['assistant']['audio_url']
