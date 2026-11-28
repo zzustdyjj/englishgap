@@ -25,7 +25,7 @@ extra补充正文之外的有用信息：可选适用场景、真实的用法区
 def enabled():
     if os.getenv('VOICE_LEARNING_NOTES','off') != 'on': return False
     if not config.ACCOUNTS_ENABLED: return True
-    return release_scope.enabled_for(release_scope.account_username(), {'first001', 'cheng'})
+    return release_scope.enabled_for(release_scope.account_username())
 
 
 def normalize(value):

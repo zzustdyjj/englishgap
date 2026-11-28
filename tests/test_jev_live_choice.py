@@ -34,7 +34,7 @@ def test_kev_provider_uses_own_key_endpoint_and_model(monkeypatch):
     monkeypatch.setenv('SILICONFLOW_API_KEY','kev-fixture')
     monkeypatch.setattr(config,'ACCOUNTS_ENABLED',True)
     assert provider_settings()==('siliconflow','kev-fixture')
-    assert enabled({'username':'mma'}) and not enabled({'username':'normal'})
+    assert enabled({'username':'mma'}) and enabled({'username':'normal'})
     async def run():
         def handler(request):
             assert str(request.url)=='https://api.siliconflow.cn/v1/systemone'
@@ -82,13 +82,14 @@ def test_timeout_and_bad_response_fail_without_retry_or_secret_leak():
     asyncio.run(run())
 
 
-def test_gate_requires_authenticated_allowlisted_account(monkeypatch):
+def test_gate_requires_authenticated_account(monkeypatch):
     from app import config
     from app.voice_intent_rollout import enabled
     monkeypatch.setenv('VOICE_INTENT_MODE','on');monkeypatch.setenv('TYPESAFE_API_KEY','fixture')
     monkeypatch.setattr(config,'ACCOUNTS_ENABLED',True)
     for name in ('first001','mma','sunny'):assert enabled({'username':name})
-    for account in (None,{'username':'yjj'},{'username':'new_user'},{'username':'other'}):assert not enabled(account)
+    for name in ('yjj','new_user','other'):assert enabled({'username':name})
+    assert not enabled(None)
     monkeypatch.setenv('VOICE_INTENT_MODE','off');assert not enabled({'username':'first001'})
     monkeypatch.setenv('VOICE_INTENT_MODE','on');monkeypatch.setattr(config,'ACCOUNTS_ENABLED',False)
     assert not enabled({'username':'first001'})

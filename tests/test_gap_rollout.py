@@ -13,7 +13,7 @@ def module():
     return rollout
 
 
-def test_developer_accounts_only(monkeypatch):
+def test_every_logged_in_account(monkeypatch):
     rollout = module()
     monkeypatch.setattr(config, 'ACCOUNTS_ENABLED', True)
     db = sqlite3.connect(':memory:')
@@ -29,7 +29,7 @@ def test_developer_accounts_only(monkeypatch):
     monkeypatch.setenv('GAP_LEARNING_DEV', '1')
     for i, identity in enumerate(identities):
         with tenant.scope(identity):
-            assert rollout.enabled() is (i < 3)
+            assert rollout.enabled() is True
     db.close()
 
 

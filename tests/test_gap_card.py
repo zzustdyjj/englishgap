@@ -72,8 +72,7 @@ def test_nightly_developer_pair_is_scoped_and_cheng_starts_on_enrollment_day(tmp
     with scope(mma):
         assert not night_gap_job.enabled()
     monkeypatch.setenv('ENGLISHGAP_NIGHT_ACCOUNT_ID', mma)
-    with pytest.raises(ValueError, match='night GAP'):
-        worker_settings()
+    assert worker_settings()[0] == 'mma'  # 不再按名单限制账号
 
     from app import tenant
     started = {}
@@ -183,7 +182,7 @@ def test_night_import_rejects_foreign_quotes_and_other_accounts(db):
     item = {"title": "penny 的意思", "category": "单词", "subtype": "词义理解",
             "evidence_ids": [question.id], "answer_refs": [{"message_id": reply.id, "paragraphs": [1]}],
             "content": [{"message_id": reply.id, "text": "引用。"}]}
-    with scope('a' * 32), pytest.raises(ValueError, match='first001'):
+    with scope('a' * 32), pytest.raises(ValueError, match='GAP'):
         save_day(db, '2026-11-14', 'b' * 64, [item])
     with scope('owner'):
         result = save_day(db, '2026-11-14', 'b' * 64, [item])

@@ -151,7 +151,7 @@ def label_for(category, subtype):
 def save_day(db, day, snapshot, candidates):
     """One transaction per day. The caller owns commit and rollback."""
     if account_name() is None:
-        raise ValueError('GAP 整理只允许 first001 和 cheng')
+        raise ValueError('GAP 整理需要登录账号')
     receipt = db.get(GapAgentDay, day)
     if receipt and receipt.snapshot == snapshot:
         return {**receipt.stats, 'reused': True}
@@ -259,7 +259,7 @@ def save_day(db, day, snapshot, candidates):
 def import_completed(db, root, path, expected_snapshot):
     account = account_name()
     if account is None:
-        raise ValueError('GAP 整理只允许 first001 和 cheng')
+        raise ValueError('GAP 整理需要登录账号')
     day, snapshot, cards = read_completed(root, path, account)
     if expected_snapshot != snapshot:
         raise ValueError('报告使用了过期的原对话快照')

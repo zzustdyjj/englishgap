@@ -22,7 +22,7 @@ class OutputError(RuntimeError): pass
 def enabled():
     if os.getenv('VOICE_UNIFIED_OUTPUT','off') != 'on': return False
     if not config.ACCOUNTS_ENABLED: return True
-    return release_scope.enabled_for(release_scope.account_username(), {'first001', 'cheng'})
+    return release_scope.enabled_for(release_scope.account_username())
 
 
 def image_bytes(url):

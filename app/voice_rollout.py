@@ -11,13 +11,12 @@ from starlette.concurrency import run_in_threadpool
 
 from . import accounts, config, release_scope
 
-VOICE_ACCOUNTS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 ASSETS = frozenset({'app.js', 'live-voice.js', 'listening.js'})
 
 
 def enabled(account=None):
     # Existing single-user mock/development tests continue to exercise the new code.
-    return not config.ACCOUNTS_ENABLED or bool(account and release_scope.enabled_for(account['username'], VOICE_ACCOUNTS))
+    return not config.ACCOUNTS_ENABLED or bool(account and release_scope.enabled_for(account['username']))
 
 
 def release(account=None):

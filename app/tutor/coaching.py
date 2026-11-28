@@ -15,13 +15,12 @@ from .preferences import EffectivePreferences, CHOICES
 from .models import PreferenceOperation, TranscriptConfirmation
 
 DIMENSIONS = ('vocabulary', 'listening', 'expression', 'grammar')
-DEVELOPERS = frozenset({'first001', 'mma', 'sunny', 'cheng'})
 
 
 def enabled():
     if not config.ACCOUNTS_ENABLED:
         return os.environ.get('TUTOR_COACHING_DEV') == '1'
-    return release_scope.enabled_for(release_scope.account_username(), DEVELOPERS)
+    return release_scope.enabled_for(release_scope.account_username())
 
 
 class Evidence(BaseModel):

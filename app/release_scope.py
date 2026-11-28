@@ -21,5 +21,6 @@ def account_username():
     return row["username"] if row else None
 
 
-def enabled_for(username, preview_users):
-    return bool(username and (public_main() or username in preview_users))
+def enabled_for(username):
+    """所有登录用户用同一套功能，没有按账号名单开放的东西。"""
+    return bool(username)

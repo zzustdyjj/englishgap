@@ -6,7 +6,6 @@ import re
 
 from . import config, release_scope, tenant
 
-PREVIEW_ACCOUNTS = frozenset({'first001', 'cheng'})
 
 
 def worker_channel_enabled():
@@ -19,11 +18,11 @@ def account_name():
     if not config.ACCOUNTS_ENABLED and tenant.owner() == 'owner':
         return 'first001'
     name = release_scope.account_username()
-    return name if release_scope.enabled_for(name, PREVIEW_ACCOUNTS) else None
+    return name if release_scope.enabled_for(name) else None
 
 
 def account_report_root(base, name):
-    if not name or not re.fullmatch(r'[a-z0-9_]{3,32}', name) or not release_scope.enabled_for(name, PREVIEW_ACCOUNTS):
+    if not name or not re.fullmatch(r'[a-z0-9_]{3,32}', name) or not release_scope.enabled_for(name):
         raise ValueError('night GAP account is outside the release scope')
     base = Path(base).resolve()
     root = base if name == 'first001' else base / name
