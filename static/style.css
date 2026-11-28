@@ -423,7 +423,9 @@ body.on-home #main { display: none; }
 #home-bar button:focus-visible { outline:2px solid var(--iris-c2); outline-offset:2px; }
 .dock-icon { width:44px; height:44px; flex:none; border-radius:50%; }
 .dock-icon:active { background:var(--dock-hover); }
-#plus-btn svg { transition:transform .38s var(--dock-ease); }
+#plus-btn svg { transition:transform .42s cubic-bezier(.34,1.56,.64,1); }
+#plus-btn[aria-expanded="true"] svg { transform:rotate(135deg); }
+#plus-btn[aria-expanded="true"] { color:var(--iris-fg); }
 #hc-mic svg { position:absolute; transition:opacity .25s, transform .35s var(--dock-ease); }
 #hc-mic .ic-ok { opacity:0; transform:scale(.6); color:var(--iris-chip); stroke-width:2.1; }
 #hc-mic::before { content:""; position:absolute; inset:5px; border-radius:50%; background:var(--iris-fg); opacity:0; transform:scale(.4);
@@ -644,7 +646,17 @@ details.extra[open] > :not(summary) + :not(summary) { padding-top: 6px; }
   width: min(300px, calc(100% - 32px)); z-index: 6; display: flex; flex-direction: column; padding: 6px;
   background: var(--iris-card); border: 1px solid var(--iris-line); border-radius: 16px; color: var(--iris-fg);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
-#plus-menu.hidden { display: none; }
+/* 打开：从 ＋ 那个角弹出来（略带回弹），选项依次浮上来；收起：快速淡出缩回去 */
+#plus-menu { transform-origin: 22px calc(100% + 30px); transition: opacity .22s ease, transform .34s cubic-bezier(.34,1.4,.64,1), visibility 0s; }
+#plus-menu.pm-closed { opacity: 0; transform: translateY(10px) scale(.92); visibility: hidden; pointer-events: none;
+  transition: opacity .16s ease, transform .2s ease-in, visibility 0s linear .2s; }
+#plus-menu:not(.pm-closed) > * { animation: pm-item .36s cubic-bezier(.2,.8,.2,1) both; }
+#plus-menu:not(.pm-closed) > :nth-child(2) { animation-delay: 30ms; }
+#plus-menu:not(.pm-closed) > :nth-child(3) { animation-delay: 60ms; }
+#plus-menu:not(.pm-closed) > :nth-child(4) { animation-delay: 90ms; }
+#plus-menu:not(.pm-closed) > :nth-child(n+5) { animation-delay: 110ms; }
+@keyframes pm-item { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { #plus-menu, #plus-menu.pm-closed { transition: opacity .12s; transform: none; } #plus-menu > * { animation: none !important; } }
 #plus-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
   border: 0; background: transparent; color: inherit; padding: 10px 12px; border-radius: 12px; font-size: 15px; }
 #plus-menu button:hover, #plus-menu button:active { background: var(--dock-hover); }

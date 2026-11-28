@@ -1969,7 +1969,7 @@ window.irisBack = () => {
     if (currentPage !== "home" && !isWide()) showPage("home");
     return true;
   }
-  if (!$("#plus-menu").classList.contains("hidden")) { closePlusMenu(); return true; }
+  if (!$("#plus-menu").classList.contains("pm-closed")) { closePlusMenu(); return true; }
   if (currentPage === "home" && hc.take) { cancelDictation(); return true; }
   if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) {
     document.activeElement.blur(); return true;
@@ -3648,10 +3648,13 @@ $("#hc-mic").addEventListener("click", () => { haptic("tick"); hc.take ? finishD
 
 // ＋：相册截图 / 视频链接 / 文件
 const PLUS_ITEMS = [...$("#plus-menu").children];
+// ＋ 跟着菜单转：打开转成 ×，收起转回来
+new MutationObserver(() => $("#plus-btn").setAttribute("aria-expanded", String(!$("#plus-menu").classList.contains("pm-closed"))))
+  .observe($("#plus-menu"), { attributes: true, attributeFilter: ["class"] });
 let plusRequest = 0;
 function closePlusMenu() {
   plusRequest++;
-  $("#plus-menu").classList.add("hidden");
+  $("#plus-menu").classList.add("pm-closed");
   if ($("#plus-menu").firstElementChild !== PLUS_ITEMS[0]) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
 }
 $("#plus-btn").addEventListener("click", (e) => {
@@ -3659,13 +3662,13 @@ $("#plus-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   if (hc.take) { haptic("tick"); cancelDictation(); return; }
   unlockAudio();
-  if ($("#plus-menu").classList.contains("hidden")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
-  $("#plus-menu").classList.toggle("hidden");
+  if ($("#plus-menu").classList.contains("pm-closed")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
+  $("#plus-menu").classList.toggle("pm-closed");
 });
 document.addEventListener("click", (e) => {
   // 菜单项可能在本次点击中被加载状态替换，仍按事件开始时的路径判断内外。
   const path = e.composedPath();
-  if (!$("#plus-menu").classList.contains("hidden") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) closePlusMenu();
+  if (!$("#plus-menu").classList.contains("pm-closed") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) closePlusMenu();
 });
 $("#plus-menu").addEventListener("click", (e) => {
   const act = e.target.closest("button[data-plus]")?.dataset.plus;
@@ -3682,7 +3685,7 @@ async function showVideoMenu() {
   const request = ++plusRequest, epoch = navigationEpoch;
   const menu = $("#plus-menu");
   menu.replaceChildren(h("div", { class:"pm-title" }, "听过的视频 · 正在读取…"));
-  menu.classList.remove("hidden"); // 读取中也是可返回、可点空白处取消的这一层。
+  menu.classList.remove("pm-closed"); // 读取中也是可返回、可点空白处取消的这一层。
   const list = await api("/api/listen/recent").catch(err => {
     if (request === plusRequest && epoch === navigationEpoch) { closePlusMenu();toast(err.message,3000); }
   });
@@ -3692,7 +3695,7 @@ async function showVideoMenu() {
   menu.replaceChildren(h("div", { class: "pm-title" }, "听过的视频"),
     ...list.map((v) => h("button", { type: "button", role: "menuitem", onclick: () => { closePlusMenu(); Listen.reopen(v.id); } },
       v.title, h("small", {}, [v.today ? "今天" : v.date, mins(v.duration), v.summary].filter(Boolean).join(" · ")))));
-  menu.classList.remove("hidden");
+  menu.classList.remove("pm-closed");
 }
 $("#hc-images").addEventListener("change", async (e) => {
   const files = [...e.target.files];
