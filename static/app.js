@@ -1470,7 +1470,7 @@ function glowColors() {
   };
   const bg = rgb("--iris-bg", "14,12,18").split(",").map(Number);
   const dark = (bg[0] * .3 + bg[1] * .59 + bg[2] * .11) < 128;
-  return { dark, iris: rgb("--iris-c2", "255,107,90"), you: dark ? rgb("--iris-fg", "243,236,230") : "120,98,110", think: dark ? "178,146,255" : "124,96,224" };
+  return { dark, iris: rgb("--iris-c2", "255,107,90"), you: dark ? "255,224,208" : "150,108,98", think: dark ? "178,146,255" : "124,96,224" };
 }
 new MutationObserver(() => { dockGlow.colors = null; }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { dockGlow.colors = null; });
@@ -3376,7 +3376,6 @@ function updateBar() {
   const phase = hc.take?.phase || "idle";
   const bar = $("#home-bar");
   const live = state.awake || hf.connecting;
-  if (hc.mode === "call" && !live && !hc.take && !hc.callRefs.length) hc.mode = "message"; // 通话已经结束：回到打字
   if (bar.dataset.mode !== hc.mode) bar.dataset.mode = hc.mode;
   bar.toggleAttribute("data-live", hc.mode === "call" && live);
   bar.dataset.voice = dockGlow.voice;
