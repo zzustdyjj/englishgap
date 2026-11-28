@@ -1581,10 +1581,11 @@ function voiceVisual() {
   Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
   else if (mode !== "listening") Iris.level(0);
-  $("#home-status").textContent = text;
+  const statusText = $("#home-status");
+  if (statusText.textContent !== text) statusText.textContent = text;
   $("#bar-live").dataset.voiceState=voiceState;
   const call = $("#call-btn");
-  call.classList.toggle("live", state.awake);
+  call.classList.toggle("live", state.awake && !hf.error);
   call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "结束通话" : "和 Iris 通话");
   const mute = $("#mute-btn");
   mute.setAttribute("aria-pressed", String(!!hf.userMuted));
@@ -3214,19 +3215,32 @@ async function listenToEdge() {
 // 通话中点 ＋ 选的截图挂在输入栏上方，跟你说的下一句话一起发。
 const VIDEO_LINK = /https?:\/\/\S*(bilibili\.com|b23\.tv|youtube\.com|youtu\.be)/i;
 const MAX_REFS = 3;
-const hc = { refs: [], dictated: false, rec: false, viaHf: false, chunks: [], pausedHf: false };
+const hc = { refs: [], dictated: false, rec: false, starting: false, transcribing: false, viaHf: false, chunks: [], pausedHf: false };
 
 // 中间一栏：不在通话、或通话中在打字 → 输入框；通话中 → 状态。右边：有内容可发 → 发送，否则 → 通话
 function updateBar() {
   const typing = document.body.classList.contains("composing");
   const showInput = !state.awake || typing;
   const draft = !!($("#hc-input").value.trim() || hc.refs.length);
-  $("#hc-input").classList.toggle("hidden", !showInput);
-  $("#hc-mic").classList.toggle("hidden", !showInput);
+  const dictating = hc.rec || hc.transcribing;
+  const recordingPending = hc.starting || dictating;
+  const mic = $("#hc-mic");
+  $("#hc-input").classList.toggle("hidden", !showInput || dictating);
+  mic.classList.toggle("hidden", !showInput);
+  mic.classList.toggle("rec", hc.rec);
+  mic.disabled = hc.starting || hc.transcribing;
+  mic.setAttribute("aria-label", hc.rec ? "结束录音并转成文字" : "说话转成文字");
+  const status = $("#dictation-status");
+  status.classList.toggle("hidden", !showInput || !dictating);
+  status.dataset.phase = hc.transcribing ? "transcribing" : "recording";
+  const label = hc.transcribing ? "转写中…" : hc.rec ? "正在听写" : "";
+  if ($("#dictation-label").textContent !== label) $("#dictation-label").textContent = label;
   $("#bar-live").classList.toggle("hidden", showInput);
   const send = showInput && draft;
   $("#hc-send").classList.toggle("hidden", !send);
+  $("#hc-send").disabled = state.sending || recordingPending;
   $("#call-btn").classList.toggle("hidden", send);
+  $("#call-btn").disabled = recordingPending;
   $("#mute-btn").classList.toggle("hidden", !state.awake || typing);
 }
 function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
@@ -3260,7 +3274,7 @@ function closeComposer({ deferResume = false } = {}) {
 $("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
 // 点别处、什么也没写：收起（通话中就接着听）
 $("#hc-input").addEventListener("blur", () => setTimeout(() => {
-  if (document.activeElement !== $("#hc-input") && !hc.rec && !hc.refs.length && !$("#hc-input").value.trim()) closeComposer();
+  if (document.activeElement !== $("#hc-input") && !hc.rec && !hc.starting && !hc.transcribing && !hc.refs.length && !$("#hc-input").value.trim()) closeComposer();
 }, 200));
 $("#bar-live").addEventListener("click", () => openComposer());
 // 输入栏多高，对话流的底边就在它上面
@@ -3307,7 +3321,7 @@ $("#hc-input").addEventListener("keydown", (e) => {
 $("#home-bar").addEventListener("submit", (e) => { e.preventDefault(); haptic("tick"); homeSend(); });
 
 async function homeSend() {
-  if (hc.rec) await stopDictation(true);
+  if (hc.starting || hc.rec || hc.transcribing) return;
   const text = $("#hc-input").value.trim();
   if (!text && !hc.refs.length) return;
   if (state.sending) return toast("等 Iris 回答完再发");
@@ -3326,25 +3340,38 @@ async function homeSend() {
 }
 
 // 🎙 说话转成文字：免按键语音开着时借用它的麦克风，没开就单独录
+function showDictationLevel(data) {
+  const level = Math.min(1, .2 + rmsOf(data) * 9);
+  $("#dictation-status").style.setProperty("--mic-level", level.toFixed(2));
+}
+
 async function startDictation() {
   if (hc.rec) return stopDictation(true);
+  if (hc.starting || hc.transcribing) return false;
   unlockAudio();
-  if (hf.on) {
-    hc.viaHf = true;
-    hc.chunks = [];
-  } else if (!(await startRecording())) {
-    return;
+  hc.starting = true;
+  updateBar();
+  try {
+    if (hf.on) {
+      hc.viaHf = true;
+      hc.chunks = [];
+    } else if (!(await startRecording(data => {
+      recorder.chunks.push(data);
+      showDictationLevel(data);
+    }))) {
+      return false;
+    }
+    hc.rec = true;
+    $("#dictation-status").style.removeProperty("--mic-level");
+    return true;
+  } finally {
+    hc.starting = false;
+    updateBar();
   }
-  hc.rec = true;
-  $("#hc-mic").classList.add("rec");
-  $("#hc-input").placeholder = "在听…说完再点一下 🎙";
-  return true;
 }
 $("#hc-mic").addEventListener("click", startDictation);
 async function stopDictation(keep) {
   hc.rec = false;
-  $("#hc-mic").classList.remove("rec");
-  $("#hc-input").placeholder = "问点什么…";
   let wav = null, speech = 0;
   if (hc.viaHf) {
     hc.viaHf = false;
@@ -3361,22 +3388,29 @@ async function stopDictation(keep) {
     wav = stopRecording(keep);
     speech = recorder.level?.speech || 0;
   }
-  if (!keep || !wav) return;
-  if (speech < 0.2) return toast("没听到你说话，再试一次", 2000);
+  if (!keep || !wav || speech < 0.2) {
+    updateBar();
+    if (keep && wav) toast("没听到你说话，再试一次", 2000);
+    return;
+  }
   const form = new FormData();
   form.append("audio", wav, "dictation.wav");
-  $("#hc-mic").classList.add("busy");
+  let receivedText = false;
+  hc.transcribing = true;
+  updateBar();
   try {
     const { text } = await api("/api/transcribe", { method: "POST", body: form });
     const box = $("#hc-input");
     box.value = (box.value.trim() ? `${box.value.trim()} ` : "") + text;
     hc.dictated = true;
-    autoGrow();
-    box.focus();
+    receivedText = true;
   } catch (err) {
     toast(err.message, 4000);
   } finally {
-    $("#hc-mic").classList.remove("busy");
+    hc.transcribing = false;
+    updateBar();
+    autoGrow();
+    if (receivedText && currentPage === "home") $("#hc-input").focus({preventScroll:true});
   }
 }
 
@@ -3514,7 +3548,11 @@ function hfCapture(voicedMs) {
 
 function hfFrame(data) {
   hf.lastFrameAt=Date.now();
-  if (hc.viaHf) return hc.chunks.push(data); // 输入框里的 🎙 正在借用麦克风：说的话转成文字，不当成对 Iris 说
+  if (hc.viaHf) {
+    showDictationLevel(data);
+    hc.chunks.push(data);
+    return;
+  }
   if (!hf.on || hf.muted || hf.focusPaused) return;
   if(state.status.unified_audio && hc.refs.length){openComposer({focus:false});return;}
   if(typeof liveVoice!=='undefined'&&liveVoice?.active) {
@@ -4641,6 +4679,7 @@ async function readEvents(res, onEvent) {
 
 function setSending(on) {
   state.sending = on;
+  updateBar();
   updateActionBtn();
 }
 
