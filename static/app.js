@@ -1454,6 +1454,120 @@ function setVoiceBusy(on) {
   voiceVisual();
 }
 
+// ===== 底光：通话、听写的状态都画在屏幕底部的一层光里（#dock-glow），不写字 =====
+// 接通中：一团光左右慢慢扫；Iris 在说：珊瑚色，跟她的音量；你在说：暖白，跟你的音量；Iris 在想：压低，紫和珊瑚慢慢流动；
+// 静音：几乎熄灭；听写：同一种暖白光，更小更低。
+// 光本身漂得慢；音量进来时起得快、落得慢，有声和没声一眼能分清。
+const dockGlow = { voice: "off", mic: 0, since: 0, note: "", running: false, lvl: 0, talk: 0, w: {}, size: null, colors: null, lastTimer: "" };
+const GLOW_MODES = ["connecting", "iris", "you", "think", "muted", "dict"];
+GLOW_MODES.forEach(k => dockGlow.w[k] = 0);
+function glowColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const rgb = (name, fallback) => {
+    const v = cs.getPropertyValue(name).trim();
+    const m = /^#([0-9a-f]{6})$/i.exec(v);
+    return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)).join(",") : fallback;
+  };
+  const bg = rgb("--iris-bg", "14,12,18").split(",").map(Number);
+  const dark = (bg[0] * .3 + bg[1] * .59 + bg[2] * .11) < 128;
+  return { dark, iris: rgb("--iris-c2", "255,107,90"), you: dark ? rgb("--iris-fg", "243,236,230") : "120,98,110", think: dark ? "178,146,255" : "124,96,224" };
+}
+new MutationObserver(() => { dockGlow.colors = null; }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { dockGlow.colors = null; });
+new ResizeObserver(() => { dockGlow.size = null; }).observe($("#dock-glow"));
+
+function glowTarget() {
+  if (hc.take) return "dict";
+  return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "you", waiting: "you", processing: "think", paused: "muted" }[dockGlow.voice] || "";
+}
+// 麦克风的 RMS 换成 0–1：底噪以下算没声，正常说话在 0.3–0.9
+const micLevel = (rms) => Math.min(1, Math.max(0, (rms - .006) / .07)) ** .7;
+
+function dockTimer() {
+  let text = dockGlow.note;
+  if (!text && dockGlow.since) {
+    const sec = Math.floor((Date.now() - dockGlow.since) / 1000);
+    text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  }
+  if (text !== dockGlow.lastTimer) { dockGlow.lastTimer = text; $("#home-status").textContent = text; }
+}
+
+function wakeGlow() {
+  if (dockGlow.running || !voiceOpen()) return;
+  dockGlow.running = true;
+  let last = performance.now();
+  const frame = (now) => {
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    if (!drawGlow(now / 1000, dt)) { dockGlow.running = false; return; }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function drawGlow(t, dt) {
+  const c = $("#dock-glow");
+  if (!voiceOpen()) { c.getContext("2d").clearRect(0, 0, c.width, c.height); return false; }
+  if (!dockGlow.size) {
+    const r = c.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
+    c.width = Math.max(1, Math.round(r.width * d)); c.height = Math.max(1, Math.round(r.height * d));
+    dockGlow.size = true;
+  }
+  if (!dockGlow.colors) dockGlow.colors = glowColors();
+  const col = dockGlow.colors, target = glowTarget(), W = dockGlow.w;
+  let alive = !!target;
+  for (const k of GLOW_MODES) { W[k] += ((k === target ? 1 : 0) - W[k]) * Math.min(1, dt * (reduceMotion ? 60 : 2.6)); if (W[k] > .004) alive = true; }
+  // 音量：起得快（约 0.1 秒）、落得慢（约 0.4 秒）；talk 是更慢的「在说话」，有声时整体更亮
+  const raw = target === "iris" ? pcmLevel() : (target === "you" || target === "dict") ? micLevel(dockGlow.mic) : 0;
+  dockGlow.lvl += (raw - dockGlow.lvl) * Math.min(1, dt * (raw > dockGlow.lvl ? 11 : 2.6));
+  dockGlow.talk += ((raw > .12 ? 1 : 0) - dockGlow.talk) * Math.min(1, dt * 1.6);
+  if (dockGlow.since || dockGlow.note) dockTimer();
+  const ctx = c.getContext("2d"), w = c.width, h = c.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!alive) return false;
+  ctx.globalCompositeOperation = col.dark ? "lighter" : "source-over";
+  const L = dockGlow.lvl, talk = dockGlow.talk, still = reduceMotion ? 0 : 1;
+  // n 团光沿底边排开，各自慢慢漂；高度 = 底 + 音量（每团的份额不同，音量变化时高低错落）
+  const blobs = (rgb, base, gain, alpha, n = 4, drift = 1) => {
+    for (let i = 0; i < n; i++) {
+      const x = w * (.1 + .8 * i / (n - 1)) + Math.sin(t * .28 * drift + i * 1.7) * w * .06 * still;
+      const share = .62 + .38 * Math.sin(t * .55 * drift + i * 2.3) * still;
+      const hh = h * (base + gain * L * share), rx = w * .44;
+      ctx.save(); ctx.translate(x, h); ctx.scale(1, Math.max(.01, hh / rx));
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      g.addColorStop(0, `rgba(${rgb},${alpha})`); g.addColorStop(.55, `rgba(${rgb},${alpha * .33})`); g.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = g; ctx.fillRect(-rx, -rx, rx * 2, rx * 2); ctx.restore();
+    }
+  };
+  const k = col.dark ? 1 : .8;
+  if (W.connecting > .004) {
+    const x = w * (.5 + .4 * Math.sin(t * 1.3) * still), rx = w * .4;
+    ctx.save(); ctx.translate(x, h); ctx.scale(1, h * .3 / rx);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, `rgba(${col.iris},${.5 * k * W.connecting})`); g.addColorStop(1, `rgba(${col.iris},0)`);
+    ctx.fillStyle = g; ctx.fillRect(-rx, -rx, rx * 2, rx * 2); ctx.restore();
+  }
+  if (W.iris > .004) blobs(col.iris, .16, .62, (.3 + .28 * talk) * k * W.iris);
+  if (W.you > .004) blobs(col.you, .1, .55, (.16 + .26 * talk) * k * W.you);
+  if (W.think > .004) {
+    const b = .17 + .04 * Math.sin(t * 1.1) * still, flow = Math.sin(t * .6);
+    blobs(col.think, b, 0, .26 * k * W.think * (.6 + .4 * flow), 3, 1.6);
+    blobs(col.iris, b * .85, 0, .2 * k * W.think * (.6 - .4 * flow), 3, 2.1);
+  }
+  if (W.muted > .004) blobs(col.you, .05, 0, .08 * k * W.muted);
+  if (W.dict > .004) blobs(col.you, .06, .3, (.14 + .22 * talk) * k * W.dict);
+  ctx.globalCompositeOperation = "source-over";
+  return true;
+}
+// 每天第一次打开：通话钮外泛一圈涟漪，只一次
+setTimeout(() => {
+  try {
+    const today = new Date().toDateString();
+    if (localStorage.getItem("callHintDay") === today) return;
+    localStorage.setItem("callHintDay", today);
+  } catch { return; }
+  if (!state.awake) $("#call-btn").classList.add("hint");
+}, 1200);
+
 // 静音：通话不断、Iris 照常说，只是先不收你这边的声音；再点一下继续。结束通话时复位
 $("#mute-btn").addEventListener("click", () => {
   haptic("tick");
@@ -1469,8 +1583,13 @@ const listeningOn = () => hf.on && !hf.muted;
 $("#call-btn").addEventListener("click", () => {
   unlockAudio();
   haptic(state.awake ? "tick" : "confirm");
-  state.awake && !hf.error ? sleepIris() : wakeIris();
+  $("#call-btn").classList.remove("hint");
+  if (state.awake && !hf.error && hc.mode === "message") { selectDockMode("call"); return; } // 通话中在打字：回到通话
+  if (state.awake && !hf.error) { sleepIris(); selectDockMode("message"); return; }
+  wakeIris();
 });
+// 通话中点 ⌨：先停下听，打字（可以加截图），发完接着听
+$("#call-type").addEventListener("click", () => { haptic("tick"); openComposer({focus:true}); });
 
 // ---------- 首页：Iris ----------
 
@@ -1587,15 +1706,17 @@ function voiceVisual() {
   Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
   else if (mode !== "listening") Iris.level(0);
-  if (!text) text = "与 Iris 通话";
-  const statusText = $("#home-status");
-  if (statusText.textContent !== text) statusText.textContent = text;
+  // 通话中不写「在听 / 在说」：交给底光。只有出错、被系统暂停时写一行字，其余时候显示通话时长
+  dockGlow.voice = state.awake || hf.connecting ? voiceState : "off";
+  if (!state.awake) dockGlow.since = 0;
+  else if (!dockGlow.since && voiceState !== "connecting" && voiceState !== "error") dockGlow.since = Date.now();
+  dockGlow.note = voiceState === "error" || (voiceState === "paused" && !hf.userMuted) ? text : "";
+  $("#home-status").setAttribute("aria-label", text || "与 Iris 通话");
   $("#bar-live").dataset.voiceState=voiceState;
+  dockTimer();
+  wakeGlow();
   const call = $("#call-btn");
-  call.classList.toggle("live", state.awake && !hf.error);
-  call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "结束通话" : "和 Iris 通话");
-  const actionLabel = hf.error ? "重试" : state.awake ? "挂断" : "开始通话";
-  if (call.lastElementChild.textContent !== actionLabel) call.lastElementChild.textContent = actionLabel;
+  call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "挂断" : "和 Iris 通话");
   const mute = $("#mute-btn");
   mute.setAttribute("aria-pressed", String(!!hf.userMuted));
   mute.setAttribute("aria-label", hf.userMuted ? "取消静音" : "静音");
@@ -3250,30 +3371,23 @@ function selectDockMode(mode) {
   }
   renderRefs();
 }
-$("#mode-message").addEventListener("click", () => selectDockMode("message"));
-$("#mode-call").addEventListener("click", () => {
-  selectDockMode("call");
-  if (state.awake && !hf.on && !hf.connecting && !hf.error) void wakeIris();
-});
 
 function updateBar() {
   const phase = hc.take?.phase || "idle";
   const bar = $("#home-bar");
-  if (bar.dataset.mode !== hc.mode) {
-    bar.dataset.mode = hc.mode;
-    $("#mode-message").setAttribute("aria-pressed", String(hc.mode === "message"));
-    $("#mode-call").setAttribute("aria-pressed", String(hc.mode === "call"));
-  }
+  const live = state.awake || hf.connecting;
+  if (hc.mode === "call" && !live && !hc.take && !hc.callRefs.length) hc.mode = "message"; // 通话已经结束：回到打字
+  if (bar.dataset.mode !== hc.mode) bar.dataset.mode = hc.mode;
+  bar.toggleAttribute("data-live", hc.mode === "call" && live);
+  bar.dataset.voice = dockGlow.voice;
   if (bar.dataset.phase !== phase) {
     bar.dataset.phase = phase;
-    const labels = {starting:"正在打开麦克风…", recording:"正在听写", transcribing:"正在转成文字…"};
-    $("#dictation-label").textContent = labels[phase] || "";
-    $("#dictation-finish").disabled = phase !== "recording";
+    $("#plus-btn").setAttribute("aria-label", phase === "idle" ? "添加截图、视频链接或文件" : "取消听写");
+    $("#hc-mic").setAttribute("aria-label", phase === "idle" ? "听写" : "完成听写");
   }
   const draft = $("#hc-input").value.trim() || hc.messageRefs.length;
+  bar.toggleAttribute("data-draft", hc.mode === "message" && !!draft);
   $("#hc-send").disabled = !draft || state.sending || phase !== "idle";
-  $("#mute-btn").classList.toggle("hidden", !hf.on);
-  $("#mode-call").classList.toggle("call-held", hc.mode === "message" && state.awake && hf.on);
 }
 function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
   if (hc.mode !== "message") { hc.mode = "message"; cancelDictation(); }
@@ -3375,9 +3489,70 @@ async function homeSend() {
 }
 
 // 🎙 说话转成文字：免按键语音开着时借用它的麦克风，没开就单独录
-function showDictationLevel(data) {
-  const level = Math.min(1, .2 + rmsOf(data) * 9);
-  $("#dictation-status").style.setProperty("--mic-level", level.toFixed(2));
+function showDictationLevel(data, rate) {
+  dockGlow.mic = rmsOf(data);
+  feedLiveDictation(hc.take, data, rate);
+}
+
+// 边说边出字：声音同时送去实时识别（/api/dictate/live），输入框里先出字；连不上就退回说完整段转写
+function openLiveDictation(take) {
+  const url = new URL("/api/dictate/live", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  if (state.status.account_id) url.searchParams.set("account", state.status.account_id);
+  const live = take.live = {ws:null, ready:false, failed:false, queue:[], text:"", stash:"", shown:"", final:null, waiters:[]};
+  const settle = (text) => { if (live.final === null) live.final = text; live.waiters.splice(0).forEach(fn => fn(text)); };
+  try { live.ws = new WebSocket(url.href); } catch { live.failed = true; return; }
+  live.ws.binaryType = "arraybuffer";
+  live.ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === "ready") { live.ready = true; live.queue.splice(0).forEach(b => live.ws.send(b)); }
+    else if (m.type === "partial") { live.text = m.text || ""; live.stash = m.stash || ""; if (hc.take === take) renderLiveText(take); }
+    else if (m.type === "final") settle((m.text || "").trim());
+    else if (m.type === "error") { live.failed = true; settle(""); }
+  };
+  live.ws.onclose = live.ws.onerror = () => { if (live.final === null) { live.failed = true; settle(""); } };
+}
+function feedLiveDictation(take, data, rate) {
+  const live = take?.live;
+  if (!live || live.failed || take.phase !== "recording" || !rate) return;
+  const out = downsample(data, rate, 16000), pcm16 = new Int16Array(out.length);
+  for (let i = 0; i < out.length; i++) { const v = Math.max(-1, Math.min(1, out[i])); pcm16[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+  if (live.ready && live.ws.readyState === 1) live.ws.send(pcm16.buffer);
+  else if (live.queue.length < 100) live.queue.push(pcm16.buffer);
+}
+// finish=true：说完了，等最终结果（最多 5 秒）；拿不到返回空字符串，由整段转写兜底
+function closeLiveDictation(take, finish) {
+  const live = take?.live;
+  if (!live) return Promise.resolve("");
+  if (!finish || live.failed || !live.ws) { try { live.ws?.close(); } catch {} return Promise.resolve(""); }
+  if (live.final !== null) return Promise.resolve(live.final);
+  return new Promise((resolve) => {
+    live.waiters.push(resolve);
+    try { if (live.ws.readyState === 1 && live.ready) live.ws.send("end"); else { live.failed = true; resolve(""); } } catch { resolve(""); }
+    setTimeout(() => { if (live.final === null) { live.failed = true; resolve(""); try { live.ws.close(); } catch {} } }, 5000);
+  });
+}
+// 已确定的字是正常颜色，还在变的是灰的；新出来的那一段从模糊里浮出来
+function renderLiveText(take) {
+  const live = take.live;
+  const before = $("#hc-input").value.trimEnd();
+  const solid = (before ? before + " " : "") + live.text, full = solid + live.stash;
+  let same = 0;
+  const prev = live.shown;
+  while (same < prev.length && same < full.length && prev[same] === full[same]) same++;
+  live.shown = full;
+  const part = (from, to, cls) => {
+    if (to <= from) return null;
+    const span = document.createElement("span");
+    if (cls) span.className = cls;
+    span.textContent = full.slice(from, to);
+    return span;
+  };
+  const cut = Math.min(same, solid.length), soft = Math.max(same, solid.length);
+  const p = document.createElement("p");
+  p.style.margin = "0";
+  p.append(...[part(0, cut, ""), part(cut, solid.length, "new"), part(solid.length, soft, "soft"), part(soft, full.length, "soft new")].filter(Boolean));
+  $("#hc-live").replaceChildren(p);
 }
 
 function cancelDictation() {
@@ -3385,7 +3560,10 @@ function cancelDictation() {
   if (!take) return;
   hc.take = null;
   take.request.abort();
+  void closeLiveDictation(take, false);
   if (take.capture.ctx) stopRecording(false, take.capture);
+  $("#hc-live").replaceChildren();
+  dockGlow.mic = 0;
   updateBar();
 }
 
@@ -3401,7 +3579,7 @@ async function startDictation() {
       const ok = await startRecording(data => {
         if (hc.take !== take) return;
         take.capture.chunks.push(data);
-        showDictationLevel(data);
+        showDictationLevel(data, take.capture.ctx?.sampleRate);
       }, take.capture);
       if (!ok || hc.take !== take) {
         if (take.capture.ctx) stopRecording(false, take.capture);
@@ -3409,7 +3587,10 @@ async function startDictation() {
       }
     }
     take.phase = "recording";
-    $("#dictation-status").style.removeProperty("--mic-level");
+    const before = $("#hc-input").value.trim();
+    $("#hc-live").textContent = before ? before + " " : "";
+    openLiveDictation(take);
+    wakeGlow();
     return true;
   } catch (err) {
     take.capture.stream?.getTracks().forEach(track => track.stop());
@@ -3440,14 +3621,20 @@ async function finishDictation() {
       speech = take.capture.level?.speech || 0;
     }
     if (!wav || speech < 0.2) return toast("没听到你说话，再试一次", 2000);
-    const form = new FormData();
-    form.append("audio", wav, "dictation.wav");
-    const {text} = await api("/api/transcribe", { method:"POST", body:form, signal:take.request.signal });
+    let text = await closeLiveDictation(take, true);
+    if (hc.take !== take) return;
+    if (!text) { // 实时识别没成：整段再转一次
+      const form = new FormData();
+      form.append("audio", wav, "dictation.wav");
+      ({text} = await api("/api/transcribe", { method:"POST", body:form, signal:take.request.signal }));
+    }
     if (hc.take !== take || !text?.trim()) return;
     const box = $("#hc-input");
     box.value = [box.value.trimEnd(), text.trim()].filter(Boolean).join(" ");
     hc.dictated = true;
     hc.take = null;
+    $("#hc-live").replaceChildren();
+    dockGlow.mic = 0;
     updateBar();
     autoGrow();
     box.focus({preventScroll:true});
@@ -3457,9 +3644,8 @@ async function finishDictation() {
     if (hc.take === take) cancelDictation();
   }
 }
-$("#hc-mic").addEventListener("click", startDictation);
-$("#dictation-finish").addEventListener("click", finishDictation);
-$("#dictation-cancel").addEventListener("click", cancelDictation);
+// 🎙：开始听写；听写中它是 ✓（完成）。＋ 在听写中是 ×（取消）
+$("#hc-mic").addEventListener("click", () => { haptic("tick"); hc.take ? finishDictation() : startDictation(); });
 
 // ＋：相册截图 / 视频链接 / 文件
 const PLUS_ITEMS = [...$("#plus-menu").children];
@@ -3472,6 +3658,7 @@ function closePlusMenu() {
 $("#plus-btn").addEventListener("click", (e) => {
   plusRequest++;
   e.stopPropagation();
+  if (hc.take) { haptic("tick"); cancelDictation(); return; }
   unlockAudio();
   if ($("#plus-menu").classList.contains("hidden")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
   $("#plus-menu").classList.toggle("hidden");
@@ -3595,8 +3782,9 @@ function hfCapture(voicedMs) {
 
 function hfFrame(data) {
   hf.lastFrameAt=Date.now();
+  dockGlow.mic = hf.muted || hf.focusPaused ? 0 : rmsOf(data);
   if (hc.take?.borrowed && hc.take.phase === "recording") {
-    showDictationLevel(data);
+    showDictationLevel(data, hf.rate);
     hc.take.chunks.push(data);
     return;
   }

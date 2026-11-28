@@ -2314,3 +2314,5 @@ from .api.tutor_audio import router as tutor_audio_router
 app.include_router(tutor_audio_router)
 import sys
 realtime_voice.install(app, sys.modules[__name__])
+from . import live_dictation
+live_dictation.install(app)
