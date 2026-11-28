@@ -433,11 +433,13 @@ body.on-home #main { display: none; }
 .dock-main { position:relative; width:52px; height:52px; flex:none; transition:width .42s var(--dock-ease), margin .42s var(--dock-ease), opacity .3s, transform .42s var(--dock-ease); }
 #home-bar .dock-main button { position:absolute; inset:0; border-radius:50%; transition:opacity .25s, transform .4s var(--dock-ease), background-color .35s, color .35s; }
 /* 通话钮在右上角：平时是电话，通话中（data-live）变红色挂断 */
-#call-btn.top-call { --hang:#e5484d; --dock-ease:cubic-bezier(.2,.8,.2,1); position:absolute; z-index:6; top:calc(var(--sat, 0px) + 4px); right:8px; width:44px; height:44px; padding:0; border:0;
-  border-radius:50%; background:var(--iris-fg); color:var(--iris-chip); display:flex; align-items:center; justify-content:center;
-  box-shadow:0 6px 18px -8px rgb(0 0 0 / .35); transition:background-color .35s, color .35s, transform .2s; }
-#call-btn.top-call svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-#call-btn.top-call[data-live] { background:var(--hang); color:#fff; box-shadow:0 6px 18px -6px color-mix(in srgb,var(--hang) 60%,transparent); }
+/* 和左上角 ☰ 同一条中线（顶部往下 26）；平时是和底栏同一种玻璃，通话中变红色挂断 */
+#call-btn.top-call { --hang:#e5484d; --dock-ease:cubic-bezier(.2,.8,.2,1); position:absolute; z-index:6; top:calc(var(--sat, 0px) + 7px); right:12px;
+  width:38px; height:38px; padding:0; border:1px solid var(--dock-border); border-radius:50%; background:var(--dock-bg); color:var(--iris-fg);
+  -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); display:flex; align-items:center; justify-content:center;
+  transition:background-color .35s, border-color .35s, color .35s, transform .2s; }
+#call-btn.top-call svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#call-btn.top-call[data-live] { background:var(--hang); border-color:transparent; color:#fff; }
 #call-btn.top-call[data-live] svg { transform:rotate(135deg); }
 #call-btn.top-call:active { transform:scale(.94); }
 #call-btn.top-call:focus-visible { outline:2px solid var(--iris-fg); outline-offset:2px; }
@@ -452,20 +454,18 @@ body.on-home #main { display: none; }
 @keyframes call-hint { from { opacity:.7; transform:scale(1); } to { opacity:0; transform:scale(1.9); } }
 
 /* 通话中：胶囊让位，左边 静音 / 打字，中间一行小字（时长或出错），右边挂断。状态主要看底光 */
+/* 通话中左右对称：左静音、中间状态（时长 / 已静音）、右打字 */
 .call-ctrls { position:absolute; left:0; right:0; bottom:0; height:52px; display:flex; align-items:center; gap:10px;
   opacity:0; pointer-events:none; transition:opacity .3s; }
 .dock-round { width:52px; height:52px; flex:none; border-radius:50%; background:var(--dock-bg) !important; border:1px solid var(--dock-border) !important;
   -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); transition:background-color .25s, color .25s, transform .2s; }
 #home-bar .dock-round { color:var(--iris-fg); }
-/* 静音：短暂不让 Iris 听到，通话没断。展开成琥珀色胶囊（不用红色，免得像挂断），外圈慢慢呼吸 */
-#home-bar #mute-btn { --mute:#f2a93b; display:flex; align-items:center; justify-content:center; gap:6px; overflow:hidden; white-space:nowrap; }
-#home-bar #mute-btn .mute-label { display:none; font:600 14px/1 system-ui,sans-serif; letter-spacing:.02em; }
-#home-bar #mute-btn[aria-pressed="true"] { width:auto; padding:0 16px 0 14px; border-radius:26px; background:var(--mute) !important;
-  border-color:transparent !important; color:#2b1a04; animation:mute-breathe 2.4s ease-in-out infinite; }
-#home-bar #mute-btn[aria-pressed="true"] .mute-label { display:inline; }
-@keyframes mute-breathe { 0%,100% { box-shadow:0 0 0 0 color-mix(in srgb,var(--mute) 50%,transparent); }
-  50% { box-shadow:0 0 0 8px color-mix(in srgb,var(--mute) 0%,transparent); } }
-@media (prefers-reduced-motion: reduce) { #home-bar #mute-btn[aria-pressed="true"] { animation:none; } }
+#home-bar #call-type { order:3; }
+#bar-live { order:2; }
+/* 静音：按钮反色（亮底暗图标，像系统通话界面），中间写“已静音 · 通话没断”；不用红色，免得像挂断 */
+#home-bar #mute-btn { display:flex; align-items:center; justify-content:center; }
+#home-bar #mute-btn[aria-pressed="true"] { background:var(--iris-fg) !important; border-color:transparent !important; color:var(--iris-chip); }
+#bar-live[data-voice-state="paused"] { color:var(--iris-fg); opacity:.78; }
 #bar-live { flex:1; min-width:0; text-align:center; font:500 13px/1.3 system-ui,sans-serif; color:var(--iris-muted); font-variant-numeric:tabular-nums; }
 #bar-live[data-voice-state="error"] { color:var(--danger); }
 #home-bar[data-live] .dock-capsule { opacity:0; transform:translateY(10px) scale(.98); pointer-events:none; }

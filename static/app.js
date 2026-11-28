@@ -1708,7 +1708,7 @@ function voiceVisual() {
   if (!state.awake) dockGlow.since = 0;
   else if (!dockGlow.since && voiceState !== "connecting" && voiceState !== "error") dockGlow.since = Date.now();
   // 静音时底部那行写清楚：通话没断，只是 Iris 听不到
-  dockGlow.note = voiceState === "error" ? text : voiceState === "paused" ? (hf.userMuted ? "通话没断" : text) : "";
+  dockGlow.note = voiceState === "error" ? text : voiceState === "paused" ? (hf.userMuted ? "已静音 · 通话没断" : text) : "";
   $("#home-status").setAttribute("aria-label", text || "与 Iris 通话");
   $("#bar-live").dataset.voiceState=voiceState;
   dockTimer();
