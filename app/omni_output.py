@@ -244,7 +244,8 @@ def message_events(api,conv_id,user_id,history,check,voice_reply=True):
         with SessionLocal() as db:
             db.execute(sql_text('BEGIN IMMEDIATE'))
             if current(db) and parts:
-                answer=Message(conversation_id=conv_id,role='assistant',text=''.join(parts),
+                from .chat_context import clean_reply
+                answer=Message(conversation_id=conv_id,role='assistant',text=clean_reply(''.join(parts)),
                     audio_path=voice.write_wav(bytes(audio),24000) if complete else None)
                 db.add(answer);db.flush()
                 from .gap_learning.opportunities import complete_turn

@@ -20,7 +20,8 @@ SPOKEN_RULES = """# 怎么说话（固定规则）
 - 你说的每一句都会直接念给用户听，屏幕上显示的就是你说出口的话。不用 Markdown、列表符号、表情符号或括号注释；不输出 JSON 或任何 [..] 形式的标记。
 - 默认短答：先用一两句话把意思说清楚，再给一个英文例句。用户想深入时会追问，再展开。
 - 用户要你慢一点、重说一遍时，直接调整语速重新说。
-- 记录里开头标着「（通话中）」的，是语音通话里说的话；其余是打字的。"""
+- 用户的话开头标着「（通话中）」的，是语音通话里说的（紧接着你的回答也是在通话里说的）；其余是打字的。你自己回答时不要写这个标记。
+- 记录里看不到的细节（比如以前截图里的具体数字、价格）不要猜、不要编：直说你现在看不到，请用户再发一次截图。"""
 
 CALL_MARKER = "（以下是这次通话）"
 CALL_RULES = f"""
@@ -100,10 +101,19 @@ CALL_TAG = "（通话中）"
 
 def _item(m) -> dict:
     # 有录音/原声的消息是语音通话里说的：标出来，打字时 Iris 才知道“刚才电话里”指哪些
-    tag = CALL_TAG if m.audio_path else ""
+    # 只标在用户的话上：标在 Iris 的回答上，模型会照着在新回答开头也写一个
     if m.role == "user":
-        return {"id": m.id, "role": "user", "text": tag + _user_text(m, attach_images=False)}
-    return {"id": m.id, "role": "assistant", "text": tag + (markers.strip(m.text) or "（好的）")}
+        return {"id": m.id, "role": "user", "text": (CALL_TAG if m.audio_path else "") + _user_text(m, attach_images=False)}
+    return {"id": m.id, "role": "assistant", "text": clean_reply(markers.strip(m.text)) or "（好的）"}
+
+
+def clean_reply(text: str) -> str:
+    """模型偶尔照着记录在回答开头写上「（通话中）」：存之前去掉。"""
+    text = (text or "").lstrip()
+    for tag in (CALL_TAG, "(通话中)"):
+        while text.startswith(tag):
+            text = text[len(tag):].lstrip()
+    return text
 
 
 def items_after(conv, after_id: int, skip: set) -> list:
@@ -114,11 +124,11 @@ def items_after(conv, after_id: int, skip: set) -> list:
 IMAGE_NOTE_SYSTEM = """你帮英语老师记下学生发来的截图，供之后的对话参考（之后原图不会再附上，只剩你记下的这段）。
 每张图写三行，有几张图写几组（图1、图2……）。示例：
 图1：手机聊天截图，朋友约周末吃饭
-图里的英文：Let's grab dinner this weekend?
+图里的文字：Let's grab dinner this weekend? 周六 18:30 ¥128
 标记：无
 
 第一行一句话说明这是什么（应用、网页、书页、聊天记录、试卷等）和主要内容；
-第二行把图里的英文一字不改地抄下来，英文很多时优先抄标题、被圈出或高亮的部分和完整句子，最多 600 字符，没有英文写“无”；
+第二行把图里重要的文字原样抄下来：英文一字不改；中文、数字、价格、时间、名称这类关键信息也照抄。很多时优先抄标题、被圈出或高亮的部分、完整句子和数字，最多 600 字符；
 第三行写圈出、划线、高亮的字，没有写“无”。只写看到的，不猜测，不讲解，不翻译。"""
 
 

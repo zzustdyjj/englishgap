@@ -660,7 +660,8 @@ class Bridge:
                 if source is None or source.deleted_at is not None:
                     return None
                 conv=self.api._get_conv(db,self.conv_id)
-                reply=self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled and not self.native_audio else turn.raw_reply
+                from .chat_context import clean_reply
+                reply=clean_reply(self.api._listen_fixup(turn.transcript,turn.raw_reply,self.listen,db) if not turn.cancelled and not self.native_audio else turn.raw_reply)
                 msg=Message(conversation_id=conv.id,role='assistant',text=reply,
                             audio_path=voice.write_wav(bytes(audio),tts.PCM_RATE) if audio and not turn.cancelled else None)
                 db.add(msg); db.flush()
