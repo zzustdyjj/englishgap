@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261128-composer">
+<link rel="stylesheet" href="/static/style.css?v=20261128-dual-dock">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
@@ -50,36 +50,33 @@
     <button type="button" data-plus="videos" role="menuitem">听过的视频<small>最近 7 天精听的，接着听或回顾</small></button>
     <button type="button" data-plus="file" role="menuitem">文件<small>文章、PDF、Word、录音</small></button>
   </div>
-  <!-- 底部一条输入栏：＋ 截图/链接/文件，中间打字（🎙 说话转文字），右边 ◉ 和 Iris 通话。
-       通话中中间一栏变成状态胶囊（在听 / 在想 / 在说，点它可以改成打字），右边是静音和结束（×） -->
   <div class="home-controls">
-    <form id="home-bar" autocomplete="off">
-      <div class="bar-surface">
-        <div id="hc-refs" class="hidden"></div>
-        <div class="bar-row">
-          <button type="button" id="plus-btn" class="bar-icon" aria-label="添加截图、视频链接或文件" aria-haspopup="menu">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
-          <div class="bar-field">
-            <textarea id="hc-input" rows="1" placeholder="问点什么…" aria-label="打字问 Iris"></textarea>
-            <div id="dictation-status" class="hidden" role="status"><span class="input-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="dictation-label"></span></div>
-            <button type="button" id="bar-live" class="hidden" aria-label="改成打字"><span class="live-dot" aria-hidden="true"></span><span id="home-status" role="status"></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8"/></svg></button>
-            <button type="button" id="hc-mic" class="bar-icon" aria-label="说话转成文字">
-              <svg class="ic-mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-              <svg class="ic-finish" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/></svg>
-            </button>
-          </div>
+    <form id="home-bar" autocomplete="off" data-mode="message" data-phase="idle">
+      <div id="hc-refs" class="hidden"></div>
+      <div class="dock-content">
+        <textarea id="hc-input" rows="1" placeholder="问点什么…" aria-label="打字问 Iris"></textarea>
+        <div id="dictation-status" role="status"><span class="input-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span id="dictation-label"></span></div>
+        <div id="bar-live"><span class="live-dot" aria-hidden="true"></span><span id="home-status" role="status">与 Iris 通话</span></div>
+      </div>
+      <div class="dock-toolbar">
+        <div class="dock-modes" role="group" aria-label="聊天方式">
+          <button type="button" id="mode-message" aria-pressed="true">消息</button>
+          <button type="button" id="mode-call" aria-pressed="false">通话</button>
+        </div>
+        <div class="dock-actions message-actions">
+          <button type="button" id="plus-btn" aria-label="添加截图、视频链接或文件" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button type="button" id="hc-mic" aria-label="听写"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+          <button type="submit" id="hc-send" class="send-action" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+        </div>
+        <div class="dock-actions record-actions">
+          <button id="dictation-cancel" type="button">取消</button>
+          <button id="dictation-finish" class="label-action" type="button">完成</button>
+        </div>
+        <div class="dock-actions call-actions">
+          <button type="button" id="mute-btn" aria-label="静音" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path class="ic-slash" d="M4 4l16 16"/></svg></button>
+          <button type="button" id="call-btn" class="label-action" aria-label="和 Iris 通话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 3.6 10 7.7a1.5 1.5 0 0 1-.4 1.7l-1.4 1.2a14.2 14.2 0 0 0 5.2 5.2l1.2-1.4a1.5 1.5 0 0 1 1.7-.4l4.1 1.8a1.4 1.4 0 0 1 .8 1.5c-.2 1.8-1.5 3.5-3.4 3.4C10.6 20.2 3.8 13.4 3.3 6.2c-.1-1.9 1.6-3.2 3.4-3.4a1.4 1.4 0 0 1 1.5.8Z"/></svg><span>开始通话</span></button>
         </div>
       </div>
-      <button type="button" id="mute-btn" class="bar-round mute hidden" aria-label="静音" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/><path class="ic-slash" d="M4 4l16 16"/></svg>
-      </button>
-      <button type="submit" id="hc-send" class="bar-round send hidden" aria-label="发送">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-      </button>
-      <button type="button" id="call-btn" class="bar-round call" aria-label="和 Iris 通话">
-        <svg class="ic-handset" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 3.6 10 7.7a1.5 1.5 0 0 1-.4 1.7l-1.4 1.2a14.2 14.2 0 0 0 5.2 5.2l1.2-1.4a1.5 1.5 0 0 1 1.7-.4l4.1 1.8a1.4 1.4 0 0 1 .8 1.5c-.2 1.8-1.5 3.5-3.4 3.4C10.6 20.2 3.8 13.4 3.3 6.2c-.1-1.9 1.6-3.2 3.4-3.4a1.4 1.4 0 0 1 1.5.8Z"/></svg>
-      </button>
     </form>
     <input type="file" id="hc-images" accept="image/*" multiple hidden>
   </div>
@@ -234,11 +231,11 @@
 <script src="/static/core/review-engine.js?v=1"></script>
 <script src="/static/practice.js?v=9"></script>
 <script src="/static/lightbox.js?v=1"></script>
-<script src="/static/app.js?v=20261128-composer"></script>
+<script src="/static/app.js?v=20261128-dual-dock"></script>
 <script src="/static/core/review-v3.js?v=1"></script>
 <script src="/static/grouped-review.js?v=10"></script>
 <script src="/static/listening.js?v=20261124-nowake"></script>
 <script src="/static/templates.js"></script>
-<script src="/static/materials.js?v=20261128-composer"></script>
+<script src="/static/materials.js?v=20261128-dual-dock"></script>
 </body>
 </html>

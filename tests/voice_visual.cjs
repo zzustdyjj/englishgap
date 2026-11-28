@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync('static/app.js', 'utf8');
 const fn = source.slice(source.indexOf('function voiceVisual()'), source.indexOf('// 字幕：', source.indexOf('function voiceVisual()')));
-const element = {textContent:'',dataset:{},setAttribute(){},classList:{toggle(){}}};
+const element = {lastElementChild:{textContent:''},textContent:'',dataset:{},setAttribute(){},classList:{toggle(){}}};
 let mode;
 const context = {voiceOpen:()=>true,listeningOn:()=>true,hf:{state:'speaking'},state:{awake:true,sending:true,organizing:false},speech:{playing:false},pcm:{sources:new Set([{}]),streaming:true},isIdle:()=>false,pcmLevel:()=>0.2,Iris:{setCallActive(){},setMode:m=>mode=m,dim(){},level(){}},$:()=>element,bubbleState(){},document:{body:{classList:{toggle(){}},dataset:{}}}};
 vm.createContext(context);

@@ -23,9 +23,9 @@ assert.equal(samples[0],0);assert.equal(samples[1],.5);assert.equal(samples[2],-
  const oldRef={name:'manual-draft.jpg'};
  Object.assign(c,{$:()=>null,EdgeVoice:flow,File,voiceIntent:0,Iris:{setCallActive(){}},state:{awake:false,status:{unified_audio:false}},hf:{on:false,muted:false},hc:{refs:[oldRef]},
   irisPlugin:()=>({takeEdge:async()=>({id:7,image:'YWJj',hadCall:false,wasMuted:false}),edgeReady:async()=>{}}),
-  base64ToFile:()=>({name:'captured.jpg'}),renderRefs(){},showPage(){},closeComposer(){},unlockAudio(){},stopPlayback(){},voiceVisual(){},toast(){},
+  base64ToFile:()=>({name:'captured.jpg'}),selectDockMode(){},renderRefs(){},showPage(){},closeComposer(){},unlockAudio(){},stopPlayback(){},voiceVisual(){},toast(){},
   ensureConversation:()=>new Promise(r=>finishConversation=r),hfStart:async()=>{micStarts++;c.hf.on=true;},hfStop:()=>{c.hf.on=false;}});
- vm.runInContext(between('async function wakeIris()','// 暂停：'),c);
+ vm.runInContext(between('async function wakeIris(','// 暂停：'),c);
  vm.runInContext(between('function sleepIris()','// Iris 的样子'),c);
  vm.runInContext(between('async function takeEdgeQuestion()','async function listenToEdge()'),c);
  const asking=vm.runInContext('takeEdgeQuestion()',c);await new Promise(r=>setTimeout(r,0));
