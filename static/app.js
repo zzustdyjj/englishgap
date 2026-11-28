@@ -1714,6 +1714,7 @@ function voiceVisual() {
   wakeGlow();
   const call = $("#call-btn");
   call.setAttribute("aria-label", hf.error ? "重试语音通话" : state.awake ? "挂断" : "和 Iris 通话");
+  call.toggleAttribute("data-live", !!state.awake && !hf.error); // 右上角：通话中是红色挂断
   const mute = $("#mute-btn");
   mute.setAttribute("aria-pressed", String(!!hf.userMuted));
   mute.setAttribute("aria-label", hf.userMuted ? "取消静音" : "静音");
@@ -2210,7 +2211,7 @@ async function firstRunIntro() {
   newTurn();
   $("#vs-captions .vs-turn:last-child")?.classList.add("intro");
   captionAi(["嗨，我是 Iris，陪你练英语的。",
-    "点右下角的按钮就能和我通话，中文英文夹着说都行；遇到不会说的，也可以打字、或者截图问我。",
+    "点右上角的电话按钮就能和我通话，中文英文夹着说都行；遇到不会说的，也可以打字、或者截图问我。",
     "你卡住的地方我会随手记下，每晚整理好放进 GAP 库——往左划就能看到。"].join("\n\n"));
 }
 // 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
@@ -5518,7 +5519,7 @@ function renderGuide() {
         step("②", "夜里：自动整理", "凌晨 4 点算新的一天。前一天的对话会被整理成 GAP 卡，早上就能看到。"),
         step("③", "第二天：复习", "每天最多 20 张新卡。记得的，间隔越拉越长：3、7、15、30、90 天，之后就毕业了。"),
         step("④", "随时：看全貌", "在 GAP 库、图谱、土星里看自己都卡在哪。"))),
-    feature("Iris", "首页就是 Iris。右下角圆按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图。", go("home", "去找 Iris")),
+    feature("Iris", "首页就是 Iris。右上角的电话按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图。", go("home", "去找 Iris")),
     feature("GAP 库", "所有卡按六大类放好：单词、表达、语法、语音、语篇、语用。可以按日期、类型筛选，点开看答案和当时的来龙去脉。", go("gaps", "打开 GAP 库")),
     feature("图谱 · 土星", "把所有卡画成一张图，颜色是类别，同一段对话的卡连在一起；右上角能切到土星近景。按住日历按钮上下拨换日期，底部类别左右滑换类别。", go("graph", "打开图谱")),
     feature("复习", "先只看问题，自己想；点一下看答案。想起来了就往左划，下一张。没想起来点「还不熟」，过几张它会再来，直到你记住。问题旁的 ⓘ 能看这张卡的节奏，也能标「我已经会了」。左边的小横条是今天的卡，颜色是类别。", go("grouped-review", "去复习")),

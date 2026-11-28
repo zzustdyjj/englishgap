@@ -51,7 +51,7 @@
   </div>
   <div class="home-controls">
     <!-- 一个胶囊（＋ / 输入框 / 🎙）加右边一颗圆钮：没写东西时是通话，写了就是发送，通话中是挂断。
-         听写时 ＋ 变 ×（取消）、🎙 变 ✓（完成），输入框里边说边出字。通话中胶囊让位给 静音 / 打字 / 挂断，状态交给底光（#dock-glow） -->
+         听写时 ＋ 变 ×（取消）、🎙 变 ✓（完成），输入框里边说边出字。通话中胶囊让位给 静音 / 打字（挂断在右上角），状态交给底光（#dock-glow） -->
     <form id="home-bar" autocomplete="off" data-mode="message" data-phase="idle">
       <div id="hc-refs" class="hidden"></div>
       <div class="dock-row">
@@ -69,13 +69,14 @@
           <span id="bar-live"><span id="home-status" role="status"></span></span>
         </div>
         <div class="dock-main">
-          <button type="button" id="call-btn" aria-label="和 Iris 通话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 3.6 10 7.7a1.5 1.5 0 0 1-.4 1.7l-1.4 1.2a14.2 14.2 0 0 0 5.2 5.2l1.2-1.4a1.5 1.5 0 0 1 1.7-.4l4.1 1.8a1.4 1.4 0 0 1 .8 1.5c-.2 1.8-1.5 3.5-3.4 3.4C10.6 20.2 3.8 13.4 3.3 6.2c-.1-1.9 1.6-3.2 3.4-3.4a1.4 1.4 0 0 1 1.5.8Z"/></svg></button>
           <button type="submit" id="hc-send" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
         </div>
       </div>
     </form>
     <input type="file" id="hc-images" accept="image/*" multiple hidden>
   </div>
+  <!-- 通话钮在右上角（2026-11-29）：平时是电话，通话中变红色挂断 -->
+  <button type="button" id="call-btn" class="top-call" aria-label="和 Iris 通话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 3.6 10 7.7a1.5 1.5 0 0 1-.4 1.7l-1.4 1.2a14.2 14.2 0 0 0 5.2 5.2l1.2-1.4a1.5 1.5 0 0 1 1.7-.4l4.1 1.8a1.4 1.4 0 0 1 .8 1.5c-.2 1.8-1.5 3.5-3.4 3.4C10.6 20.2 3.8 13.4 3.3 6.2c-.1-1.9 1.6-3.2 3.4-3.4a1.4 1.4 0 0 1 1.5.8Z"/></svg></button>
   <button id="home-menu" class="home-menu" type="button" aria-label="菜单"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </section>
 

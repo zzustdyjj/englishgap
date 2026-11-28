@@ -432,18 +432,27 @@ body.on-home #main { display: none; }
   transition:opacity .25s, transform .35s var(--dock-ease); }
 .dock-main { position:relative; width:52px; height:52px; flex:none; transition:width .42s var(--dock-ease), margin .42s var(--dock-ease), opacity .3s, transform .42s var(--dock-ease); }
 #home-bar .dock-main button { position:absolute; inset:0; border-radius:50%; transition:opacity .25s, transform .4s var(--dock-ease), background-color .35s, color .35s; }
-#home-bar #call-btn { background:var(--iris-fg); color:var(--iris-chip); box-shadow:0 6px 18px -8px rgb(0 0 0 / .35); }
+/* 通话钮在右上角：平时是电话，通话中（data-live）变红色挂断 */
+#call-btn.top-call { --hang:#e5484d; --dock-ease:cubic-bezier(.2,.8,.2,1); position:absolute; z-index:6; top:calc(var(--sat, 0px) + 4px); right:8px; width:44px; height:44px; padding:0; border:0;
+  border-radius:50%; background:var(--iris-fg); color:var(--iris-chip); display:flex; align-items:center; justify-content:center;
+  box-shadow:0 6px 18px -8px rgb(0 0 0 / .35); transition:background-color .35s, color .35s, transform .2s; }
+#call-btn.top-call svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+#call-btn.top-call[data-live] { background:var(--hang); color:#fff; box-shadow:0 6px 18px -6px color-mix(in srgb,var(--hang) 60%,transparent); }
+#call-btn.top-call[data-live] svg { transform:rotate(135deg); }
+#call-btn.top-call:active { transform:scale(.94); }
+#call-btn.top-call:focus-visible { outline:2px solid var(--iris-fg); outline-offset:2px; }
+/* 右下角只剩发送：写了字才出现，没写字时胶囊占满整行 */
+#home-bar:not([data-draft]) .dock-main { width:0; margin-left:-8px; opacity:0; transform:scale(.4); pointer-events:none; }
 #call-btn svg { transition:transform .45s var(--dock-ease); }
 #home-bar #hc-send { background:var(--iris-fg); color:var(--iris-chip); opacity:0; transform:rotate(-90deg) scale(.6); pointer-events:none; }
 #home-bar[data-draft] #hc-send { opacity:1; transform:none; pointer-events:auto; }
 #home-bar[data-draft] #hc-send:disabled { opacity:.4; }
-#home-bar[data-draft] #call-btn { opacity:0; transform:rotate(90deg) scale(.6); pointer-events:none; }
 .dock-main button:active, .dock-round:active { transform:scale(.94); }
 #call-btn.hint::after { content:""; position:absolute; inset:0; border-radius:50%; border:1.5px solid var(--iris-fg); pointer-events:none; animation:call-hint 1.8s var(--dock-ease) 1 both; }
 @keyframes call-hint { from { opacity:.7; transform:scale(1); } to { opacity:0; transform:scale(1.9); } }
 
 /* 通话中：胶囊让位，左边 静音 / 打字，中间一行小字（时长或出错），右边挂断。状态主要看底光 */
-.call-ctrls { position:absolute; left:0; right:60px; bottom:0; height:52px; display:flex; align-items:center; gap:10px;
+.call-ctrls { position:absolute; left:0; right:0; bottom:0; height:52px; display:flex; align-items:center; gap:10px;
   opacity:0; pointer-events:none; transition:opacity .3s; }
 .dock-round { width:52px; height:52px; flex:none; border-radius:50%; background:var(--dock-bg) !important; border:1px solid var(--dock-border) !important;
   -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); transition:background-color .25s, color .25s, transform .2s; }
@@ -453,15 +462,9 @@ body.on-home #main { display: none; }
 #bar-live[data-voice-state="error"] { color:var(--danger); }
 #home-bar[data-live] .dock-capsule { opacity:0; transform:translateY(10px) scale(.98); pointer-events:none; }
 #home-bar[data-live] .call-ctrls { opacity:1; pointer-events:auto; transition-delay:.08s; }
-#home-bar[data-live] #call-btn { background:var(--hang); color:#fff; box-shadow:0 6px 18px -6px color-mix(in srgb,var(--hang) 60%,transparent); }
-#home-bar[data-live] #call-btn svg { transform:rotate(135deg); }
-#home-bar[data-live][data-voice="error"] #call-btn { background:var(--iris-fg); color:var(--iris-chip); }
-#home-bar[data-live][data-voice="error"] #call-btn svg { transform:none; }
 
 /* 通话中打字：通话没断。圆钮还是红的挂断（写了字就是发送），胶囊描一圈很淡的珊瑚色，底光低低地呼吸；
    发出去或收起输入法就回到通话 */
-#home-bar[data-calltype]:not([data-draft]) #call-btn { background:var(--hang); color:#fff; box-shadow:0 6px 18px -6px color-mix(in srgb,var(--hang) 60%,transparent); }
-#home-bar[data-calltype]:not([data-draft]) #call-btn svg { transform:rotate(135deg); }
 #home-bar[data-calltype] .dock-capsule { border-color:color-mix(in srgb,var(--iris-c2) 45%,transparent);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--iris-c2) 10%,transparent), 0 3px 14px rgb(0 0 0 / .06); }
 
