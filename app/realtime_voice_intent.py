@@ -3,7 +3,6 @@ import asyncio
 from dataclasses import dataclass,field
 import json
 import os
-import re
 import time
 
 from . import correct,voice
@@ -13,14 +12,9 @@ from .realtime_voice import Bridge,Turn,_corrections
 from .voice_utterance import Utterance
 from .tutor.jev_choice import DirectChoiceJudge,VERSION,provider_settings
 
+# 书生说“等”：每隔几秒请它再看一次，等多久全由它判断（“让我想想”也由它听出来，不再用关键词）
 WAIT_RECHECK_SECONDS=6
-
-
-def asks_to_wait(text):
-    from .voice_turn_policy import thinking_requested
-    return thinking_requested(text) or bool(re.search(
-        r'先(?:别|不要)(?:说|回答)|让我想|等我想|(?:please )?wait(?: for me)?[.!。！]*$|do not (?:speak|answer) yet',
-        text.strip(),re.I))
+MAX_WAIT_RECHECKS=20  # 约 2 分钟后不再复查，安静地一直等，直到用户再开口
 
 
 @dataclass
@@ -30,7 +24,8 @@ class LogicalInput:
     revision: int=0
     message_id: int | None=None
     committed: bool=False
-    explicit_wait: bool=False
+    explicit_wait: bool=False  # 不再由代码判断，恒为 False；保留字段给书生的 prior_request_to_wait
+    rechecks: int=0
     phase: str='receiving'
     speech_since: float=field(default_factory=time.monotonic)
     io: asyncio.Lock=field(default_factory=asyncio.Lock)
@@ -222,7 +217,7 @@ class IntentBridge(Bridge):
 
     async def recheck_wait(self,turn):
         await asyncio.sleep(max(0,(turn.stopped or time.monotonic())+WAIT_RECHECK_SECONDS-time.monotonic()))
-        if self.valid(turn) and turn.intent.phase=='waiting' and not turn.intent.explicit_wait:
+        if self.valid(turn) and turn.intent.phase=='waiting':
             await self.judge_turn(turn,rechecking=True)
 
     async def judge_turn(self,turn,rechecking=False):
@@ -249,22 +244,15 @@ class IntentBridge(Bridge):
             self.trace('intent_recheck' if rechecking else 'intent_decision',turn,
                        action=result.action,status=result.status,ms=result.elapsed_ms,revision=st.revision)
             if result.action=='wait':
-                st.explicit_wait=st.explicit_wait or asks_to_wait(u.parts[-1].text)
-                if not rechecking or st.explicit_wait:
-                    st.phase='waiting'
-                    await self.send('intent_state',turn,status='waiting',detail='我还在听；想让我接话时，可以说“请回答”。')
-                    if not st.explicit_wait:
-                        turn.intent_recheck=self.task(self.recheck_wait(turn))
-                    return
-                # A second wait is uncertainty, not proof the user is wrong.
-                # Offer one short clarification rather than silently waiting forever.
-                turn.input_incomplete=True
+                # 书生说等就等：过几秒再请它看一次，还说等就接着等
+                st.phase='waiting';st.rechecks+=rechecking
+                await self.send('intent_state',turn,status='waiting',detail='我还在听；想让我接话时，可以说“请回答”。')
+                if st.rechecks<MAX_WAIT_RECHECKS:
+                    turn.intent_recheck=self.task(self.recheck_wait(turn))
+                return
             if result.action is None:
-                # Bounded fallback to the existing developer pause policy, not an infinite spinner.
+                # 书生出错或超时：按原来的停顿规则接话，不让通话卡住
                 await self.send('intent_state',turn,status='fallback',detail='接话判断暂不可用，使用原来的停顿方式。')
-                from .voice_turn_policy import thinking_requested
-                if asks_to_wait(u.parts[-1].text):
-                    st.explicit_wait=True;st.phase='waiting';return
                 if rechecking:turn.input_incomplete=True
                 await asyncio.sleep(max(0,(turn.stopped or time.monotonic())+u.grace-time.monotonic()))
                 if not self.valid(turn):return

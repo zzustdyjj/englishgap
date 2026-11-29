@@ -103,20 +103,19 @@ def test_wait_keeps_one_incomplete_draft_then_continuation_commits_one_message(m
     asyncio.run(run())
 
 
-def test_wait_recheck_answers_once_and_preserves_partial_input(monkeypatch):
+def test_wait_keeps_waiting_while_judge_says_wait(monkeypatch):
+    # 书生一直说等：代码不再强行追问，接着等、隔几秒再请书生看；复查有上限
     from app import realtime_voice_intent as module
-    monkeypatch.setattr(module,'WAIT_RECHECK_SECONDS',.05)
+    monkeypatch.setattr(module,'WAIT_RECHECK_SECONDS',.02)
+    monkeypatch.setattr(module,'MAX_WAIT_RECHECKS',3)
     async def run():
         b=bridge(Judge('wait'))
         await fragment(b,'a','I was going to')
         turn=b.current
-        await turn.intent_recheck
-        assert len(b.judge.calls)==2 and b.requests==[turn]
-        assert turn.input_incomplete
-        assert '简短' in b.instructions and '不要纠错' in b.instructions
-        assert b.commit_input(turn)
-        with SessionLocal() as db:
-            assert db.get(Message,turn.user['id']).kind=='incomplete'
+        for _ in range(10):
+            await asyncio.sleep(.05)
+        assert len(b.judge.calls)==4 and not b.requests
+        assert not turn.input_incomplete and turn.intent.phase=='waiting'
         await cleanup(b)
     asyncio.run(run())
 
@@ -145,9 +144,10 @@ def test_resume_invalidates_old_recheck_and_explicit_wait_has_no_timer(monkeypat
         await old.intent_recheck
         assert not b.requests and len(b.judge.calls)==1
         await cleanup(b)
+        # “让我想一下”不再靠关键词：和别的“等”一样，过几秒请书生再看
         b=bridge(Judge('wait'))
         await fragment(b,'a','先别说，让我想一下')
-        assert not getattr(b.current,'intent_recheck',None)
+        assert getattr(b.current,'intent_recheck',None) and not b.current.intent.explicit_wait
         await cleanup(b)
     asyncio.run(run())
 
