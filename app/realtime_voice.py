@@ -98,6 +98,7 @@ class Bridge:
         self.current = None
         self.segments = {}
         self.instructions = ''
+        self.material_titles, self.material_skipped = [], []  # 这通电话带上的资料（接通时告诉前端“在读资料”）
         # Exactly one explicit generation owns the next response.created event.
         # Speech boundaries/empty ASR are not generation requests.
         self.response_owner = None
@@ -241,7 +242,7 @@ class Bridge:
         # Also clear a previous multi-segment annotation on a new single turn.
         self.context_revision+=1
         await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
-            'instructions':self.with_utterance(self.instructions)}})),5)
+            'instructions':self.with_utterance(self.instructions)}},ensure_ascii=False)),5)
         if turn.cancelled or self.current is not turn:
             self.response_owner=None;self.response_requested_at=None
             await self.request_response();return
@@ -296,7 +297,7 @@ class Bridge:
                 if revision==self.context_revision and instructions is not None:
                     self.instructions=instructions
                     await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
-                        'instructions':self.with_utterance(instructions)}})),5)
+                        'instructions':self.with_utterance(instructions)}},ensure_ascii=False)),5)
             except Exception as error:
                 log.warning('voice_context_refresh_failed type=%s',type(error).__name__)
             if revision==self.context_revision: return
@@ -342,8 +343,9 @@ class Bridge:
                                user.text if user else '',user.id if user else None,conv.id,
                                self.call_id,self.device_id,None,datetime.now(timezone.utc))
             # 重做后的对话：指令里只放规则（人设 + 关于我），这个对话的记录在通话开头作为消息放进会话（见 run）
-            from .chat_context import system_prompt
-            system = system_prompt(db, call=True)
+            from .chat_context import call_materials, system_prompt
+            mats, self.material_titles, self.material_skipped = call_materials(db, conv)
+            system = system_prompt(db, call=True) + mats
             self.context = self.api._last_ai_text(conv)
             heard=None
             if self.audio_control:
@@ -420,6 +422,12 @@ class Bridge:
             from .chat_context import describe_images
             self.api._pool.submit(describe_images,turn.user['id'])
             text=(text or '请看这张截图')+''.join(f'（附图{i+1}）' for i in range(len(pictures)))
+        if turn.user.get('materials'):  # 这句 @ 了资料：先把资料放进通话指令，再让 Iris 回答
+            with suppress(Exception):
+                fresh=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)
+                if fresh is not None:self.instructions=fresh;self.context_revision+=1
+            names='、'.join('「'+x['title']+'」' for x in turn.user['materials'])
+            text=(text+' ' if text else '')+f'（@ 了资料{names}，全文见系统指令）'
         await asyncio.wait_for(self.cloud.send(item_event({'role':'user','text':text})),10)
         if correct.needs_check(text):
             job=asyncio.create_task(self.correction(turn,self.context,spoken=False))
@@ -1027,7 +1035,7 @@ class Bridge:
                         if feature_enabled(db,'voice_evidence') or coaching.enabled():
                             from .tutor.analysis_tool import TOOL as ANALYSIS_TOOL
                             session_config['tools'].append(ANALYSIS_TOOL)
-                await cloud.send(json.dumps({'type':'session.update','session':session_config}))
+                await cloud.send(json.dumps({'type':'session.update','session':session_config},ensure_ascii=False))
                 updated=json.loads(await asyncio.wait_for(cloud.recv(),10))
                 if updated.get('type')!='session.updated': raise RuntimeError('model_configuration_failed')
                 applied=updated.get('session',{}).get('turn_detection') or {}
@@ -1037,7 +1045,8 @@ class Bridge:
                 await self.load_history()
                 await self.open_interruption_gate(url)
                 self.last_frame=time.monotonic()
-                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control,semantic_turns=True,native_audio=self.native_audio)
+                await self.send('ready',model=config.REALTIME_MODEL,call_id=self.call_id,audio_control=self.audio_control,semantic_turns=True,native_audio=self.native_audio,
+                                materials=self.material_titles,materials_skipped=self.material_skipped)
                 if recovery:await self.send('tutor_recovery',**recovery)
                 workers=[asyncio.create_task(fn()) for fn in (self.browser_events,self.provider_events,self.watchdog,self.gate.events)]
                 done,_=await asyncio.wait(workers,return_when=asyncio.FIRST_COMPLETED)

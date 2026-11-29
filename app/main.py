@@ -521,15 +521,33 @@ def _save_images(images: list[UploadFile | None]) -> list[str]:
     return save_images(images, limit=MAX_IMAGES_PER_MESSAGE)
 
 
+def _material_ids(db: Session, raw: str) -> list[int]:
+    """@ 的资料：逗号分隔的 id；只认处理好了的，最多 5 份。"""
+    ids = []
+    for part in (raw or "").split(","):
+        if part.strip().isdigit() and int(part) not in ids:
+            ids.append(int(part))
+    if len(ids) > 5:
+        raise HTTPException(400, "一次最多 @ 5 份资料")
+    for mid in ids:
+        mat = db.get(Material, mid)
+        if mat is None:
+            raise HTTPException(400, "有一份资料已经被删除了")
+        if mat.status != "ready":
+            raise HTTPException(400, f"「{mat.title}」还没处理好")
+    return ids
+
+
 def _add_user_message(db: Session, conv: Conversation, text: str, image: UploadFile | None,
-                      audio_path: str | None = None, more: list[UploadFile] | None = None) -> Message:
-    """more：同一条消息里另外的截图（一次最多 3 张，第一张放 image_path）。"""
+                      audio_path: str | None = None, more: list[UploadFile] | None = None,
+                      material_refs: list[int] | None = None) -> Message:
+    """more：同一条消息里另外的截图（一次最多 3 张，第一张放 image_path）。material_refs：这句 @ 的资料。"""
     text = text.strip()
     paths = _save_images([image, *(more or [])])
-    if not text and not paths and not audio_path:
+    if not text and not paths and not audio_path and not material_refs:
         raise HTTPException(400, "请输入问题或选择截图")
     user_msg = Message(conversation_id=conv.id, role="user", text=text, image_path=paths[0] if paths else None,
-                       more_images=paths[1:] or None, audio_path=audio_path)
+                       more_images=paths[1:] or None, audio_path=audio_path, material_refs=material_refs or None)
     conv.messages.append(user_msg)  # 同时放进已加载的消息列表，组装上下文时才包含这一条
     _set_title(conv, text)
     return user_msg
@@ -541,12 +559,13 @@ def _sse(event: dict) -> str:
 
 @app.post("/api/conversations/{conv_id}/call-input")
 def save_call_input(conv_id: int, text: str = Form(""), images: list[UploadFile] | None = File(None),
-                    db: Session = Depends(get_db)):
-    """通话中带截图：先把这句和截图存成用户消息，前端再让通话会话（按 message_id）把图发进这通电话、由通话里的 Iris 回答。"""
+                    materials: str = Form(""), db: Session = Depends(get_db)):
+    """通话中带截图或 @ 资料：先把这句存成用户消息，前端再让通话会话（按 message_id）发进这通电话、由通话里的 Iris 回答。"""
     conv = _get_conv(db, conv_id)
-    if not images:
+    refs = _material_ids(db, materials)
+    if not images and not refs:
         raise HTTPException(400, "请选择截图")
-    user_msg = _add_user_message(db, conv, text, None, more=images)
+    user_msg = _add_user_message(db, conv, text, None, more=images, material_refs=refs)
     db.commit()
     return {"message": message_out(user_msg)}
 
@@ -562,6 +581,7 @@ def send_message_stream(
     pos: float | None = Form(None),  # 精听时进度条停在哪（秒）
     listen: str | None = Form(None),  # 视频窗：open:资料号 展开 | mini:资料号 收起成细条 | 不发 = 关了
     in_call: bool = Form(False, alias="voice"),  # 通话中发的（带截图、或通话还没连上）：用实时模型出原声；不在通话时用文字模型
+    materials: str = Form(""),  # 这句 @ 的资料 id，逗号分隔
     db: Session = Depends(get_db),
 ):
     """发一条消息（文字、截图、语音输入可以一起发），回复边生成边返回（Server-Sent Events）。
@@ -574,7 +594,7 @@ def send_message_stream(
     if omni_output.enabled():
         if audio is not None and audio.filename:
             raise HTTPException(400, '请先将录音转成文字，再确认发送')
-        user_msg = _add_user_message(db, conv, text, image, more=images)
+        user_msg = _add_user_message(db, conv, text, image, more=images, material_refs=_material_ids(db, materials))
         db.commit()
         # 重做后的对话：人设 + 关于我（我写的）+ 这个对话的全部原话（一条条消息），不叠其他规则
         from . import chat_context
@@ -584,7 +604,7 @@ def send_message_stream(
         return StreamingResponse(omni_output.message_events(sys.modules[__name__],conv_id,user_msg.id,history,check,voice_reply=in_call),
                                  media_type='text/event-stream',headers={'Cache-Control':'no-cache'})
     audio_path = _save_wav(audio) if audio is not None and audio.filename else None
-    user_msg = _add_user_message(db, conv, text, image, audio_path, more=images)
+    user_msg = _add_user_message(db, conv, text, image, audio_path, more=images, material_refs=_material_ids(db, materials))
     db.commit()
     listen_now = _listen_state(listen, pos)
     from .tutor.coaching import begin_context

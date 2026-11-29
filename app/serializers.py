@@ -33,10 +33,24 @@ def message_out(m: Message) -> dict:
         "batch_id": m.record_batch_id,
         "misheard": m.misheard,
         "material": _attached_material(m) if m.role == "material" else None,
+        "materials": _material_refs(m),
         "correction": m.correction,
         "kind": m.kind,
         "created_at": m.created_at.isoformat(),
     }
+
+
+def _material_refs(m: Message) -> list:
+    """这句 @ 的资料：标题和类型；删掉的资料只留“已删除”。"""
+    if not m.material_refs:
+        return []
+    from .models import Material
+    db = object_session(m)
+    out = []
+    for mid in m.material_refs:
+        mat = db.get(Material, mid) if db is not None else None
+        out.append({"id": mid, "title": mat.title, "kind": mat.kind} if mat else {"id": mid, "title": "（资料已删除）", "kind": None})
+    return out
 
 
 def _attached_material(m: Message) -> dict:

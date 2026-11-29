@@ -504,7 +504,8 @@ function buildMessage(m, { spoken = false } = {}) {
   const el = h("div", { class: `msg ${m.role}${m.recorded ? " recorded" : ""}`,
     "data-message-id": m.id || null, "data-message-revision": m.revision || 0, "data-role": m.role, "data-raw": m.text || "", "data-audio-url": m.audio_url || "" },
     ...(m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : []).map((u) => h("img", { src: u, alt: "截图" })),
-    m.audio_url && !spoken && h("audio", { src: m.audio_url, controls: "", preload: "none" }));
+    m.audio_url && !spoken && h("audio", { src: m.audio_url, controls: "", preload: "none" }),
+    m.role === "user" && materialChips(m.materials));
   if (spoken) {
     renderSpokenReply(m, el);
   } else if (m.role === "assistant") {
@@ -1464,8 +1465,8 @@ new ResizeObserver(() => { dockGlow.size = null; }).observe($("#dock-glow"));
 
 function glowTarget() {
   if (hc.take) return "dict";
-  if (hc.callTyping && !["speaking", "processing", "connecting", "error"].includes(dockGlow.voice)) return "held";
-  return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "wait", waiting: "you", processing: "think", paused: "muted", muted: "muted" }[dockGlow.voice] || "";
+  if (hc.callTyping && !["speaking", "processing", "reading", "connecting", "error"].includes(dockGlow.voice)) return "held";
+  return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "wait", waiting: "you", processing: "think", reading: "think", paused: "muted", muted: "muted" }[dockGlow.voice] || "";
 }
 // 麦克风的 RMS 换成 0–1：底噪以下算没声，正常说话在 0.3–0.9
 const micLevel = (rms) => Math.min(1, Math.max(0, (rms - .006) / .07)) ** .7;
@@ -1708,8 +1709,8 @@ function voiceVisual() {
   else if (capturing) { [mode, text] = ["listening", "Iris 在听"]; voiceState="capturing"; }
   else if (hf.state==='continuing' && listeningOn()) { [mode,text]=["listening","等你说完"];voiceState="continuing"; }
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
-  else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "Iris 正在说话"];voiceState="speaking"; }
-  else if (state.sending) { [mode, text] = ["thinking", "Iris 正在想…"];voiceState="processing"; }
+  else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "Iris 正在说话"];voiceState="speaking";hf.materialsNote=false; }
+  else if (state.sending) { [mode, text] = ["thinking", hf.materialsNote ? "在读资料" : "Iris 正在想…"];voiceState=hf.materialsNote?"reading":"processing"; }
   else if (hf.userMuted) { [mode,text]=["awake","已静音"];voiceState="muted"; }
   else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停"];voiceState="paused"; }
   else if (listeningOn()) { [mode, text] = ["awake", "可以开口了"];voiceState="waiting"; }
@@ -1725,7 +1726,7 @@ function voiceVisual() {
   // 底栏中间：计时一直走（说明通话还连着）；需要解释的状态在前面加一个词。出错、连接中只写那句话
   dockGlow.note = voiceState === "error" || voiceState === "connecting" ? text : "";
   // 去打字时暂停的收音不写（输入框已经说明了），发出去到 Iris 开口前也不会闪一下“收音已暂停”
-  dockGlow.word = voiceState === "paused" && hc.pausedHf ? "" : ["muted", "paused", "continuing"].includes(voiceState) ? text : "";
+  dockGlow.word = voiceState === "paused" && hc.pausedHf ? "" : ["muted", "paused", "continuing", "reading"].includes(voiceState) ? text : "";
   $("#home-status").setAttribute("aria-label", text || "与 Iris 通话");
   $("#bar-live").dataset.voiceState=voiceState;
   dockTimer();
@@ -2210,6 +2211,7 @@ function finishCaptionTurn(turn, assistant, user = null) {
     if (line) {
       line.replaceChildren(...[
         urls.length ? h('div', {class:'vs-thumbs'}, ...urls.map(src=>h('img',{class:'vs-thumb',src,alt:'截图'}))) : null,
+        materialChips(user.materials),
         user.text ? h('span', {}, ...renderCorrected(user.text, user.correction)) : null,
       ].filter(Boolean));
       line.dataset.raw = user.text || '';
@@ -2300,7 +2302,7 @@ function renderStream(messages) {
       const urls = m.image_urls?.length ? m.image_urls : m.image_url ? [m.image_url] : [];
       state.cardTurn = urls.length > 0;
       caption("you", urls.length ? h("div", { class: "vs-thumbs" }, ...urls.map((u) => h("img", { class: "vs-thumb", src: u, alt: "截图" }))) : null,
-        m.text ? h("span", {}, ...renderCorrected(m.text, m.correction)) : null);
+        materialChips(m.materials), m.text ? h("span", {}, ...renderCorrected(m.text, m.correction)) : null);
       youRaw(m.text);
     } else {
       (m.markers || []).filter((mk) => mk.kind === "gap").forEach(addGapChip);
@@ -2503,8 +2505,8 @@ async function rewriteMessage(id, target=null) {
           line.dataset.audioUrl=message.audio_url||'';
           if(line.matches('.msg'))line.replaceWith(buildMessage(message));
           else if(line.matches('.vs-line.you')) {
-            const thumbs=line.querySelector('.vs-thumbs');
-            line.replaceChildren(...[thumbs,h('span',{},...renderCorrected(message.text,message.correction))].filter(Boolean));
+            const thumbs=line.querySelector('.vs-thumbs'),chips=line.querySelector('.mat-chips');
+            line.replaceChildren(...[thumbs,chips,h('span',{},...renderCorrected(message.text,message.correction))].filter(Boolean));
             line.dataset.raw=message.text;
           } else if(line.matches('.vs-line.ai')) {
             const gaps=(message.markers||[]).filter(m=>m.kind==='gap');
@@ -2739,10 +2741,17 @@ document.addEventListener('focusin',syncChatKeyboard);
 document.addEventListener('focusout',()=>requestAnimationFrame(syncChatKeyboard));
 new MutationObserver(syncChatKeyboard).observe(document.documentElement,{attributes:true,attributeFilter:['style']});
 // 首页上你这一问：截图缩略图 + 文字
-function captionYou(text, files = []) {
+// @ 的资料：一排小标签（📄 标题），点了打开资料详情
+function materialChips(mats) {
+  if (!mats?.length) return null;
+  return h("div", { class: "mat-chips" }, ...mats.map((m) => h("button", { type: "button", class: "mat-chip",
+    disabled: m.kind ? null : "", onclick: (e) => { e.stopPropagation(); if (m.kind) openMaterial(m.id); } },
+    h("span", { "aria-hidden": "true" }, MAT_ICON[m.kind] || "📄"), h("span", { class: "mat-chip-title" }, m.title))));
+}
+function captionYou(text, files = [], mats = []) {
   newTurn();
   state.cardTurn = files.length > 0;
-  caption("you", thumbsOf(files), text ? h("span", {}, text) : null);
+  caption("you", thumbsOf(files), materialChips(mats), text ? h("span", {}, text) : null);
   youRaw(text);
 }
 const thumbsOf = (files) => (files.length
@@ -3002,6 +3011,8 @@ function liveVoiceEvent(ev) {
   if(ev.type==='compatibility'){liveCompat=true;return;}
   if(ev.type==='ready'){
     liveAudioEnabled=!!ev.audio_control;liveAudioSequence=0;
+    hf.materialsNote=!!ev.materials?.length;
+    if(ev.materials_skipped?.length)callNotice(`有 ${ev.materials_skipped.length} 份资料太长，这通电话没带上`,3500);
     hf.semantic=!!ev.semantic_turns;hf.playbackState=null;hf.playbackSequence=0;
     if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();callNotice('已重新连上');}
     return;
@@ -3062,12 +3073,12 @@ function liveVoiceEvent(ev) {
     for(const owner of liveTurns.values())owner.planActive=false;
     stopPlayback();
     const turn=++speech.turn;
-    const userEl=appendMessage({role:'user',text:'',image_urls:ev.user?.image_urls||[]});
+    const userEl=appendMessage({role:'user',text:'',image_urls:ev.user?.image_urls||[],materials:ev.user?.materials||[]});
     const heard=h('span',{},ev.text);userEl.append(heard);
     if(ev.user){userEl.dataset.messageId=ev.user.id;userEl.dataset.role='user';userEl.dataset.raw=ev.text;}
     const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'正在回答…'));
     $('#messages').append(aiEl);
-    newTurn();state.cardTurn=false;caption('you',h('span',{},ev.text));captionAi('');
+    newTurn();state.cardTurn=false;caption('you',materialChips(ev.user?.materials),h('span',{},ev.text));captionAi('');
     const homeTurn=$('#vs-ai')?.closest('.vs-turn');
     if(ev.user)bindCaptionMessage(homeTurn,ev.user);
     liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:ev.user||null,done:false,intentRevision:0,typed:true});
@@ -3152,7 +3163,7 @@ function liveVoiceEvent(ev) {
     }
     else item.heard.replaceChildren(...renderCorrected(ev.text,ev.correction||ev.user?.correction));
     const line=item.homeTurn?.querySelector('.vs-line.you');
-    if(line){line.replaceChildren(h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction)));line.dataset.raw=ev.text;}
+    if(line){line.replaceChildren(...[line.querySelector('.mat-chips'),h('span',{},...renderCorrected(ev.text,ev.correction||ev.user?.correction))].filter(Boolean));line.dataset.raw=ev.text;}
     if(item.user)bindCaptionMessage(item.homeTurn,item.user);
     if(messageTools?.messageLine===line||messageTools?.messageLine===item.userEl)showMessageTools(messageTools.messageLine);
     if(current()&&ev.type==='transcript')Iris.say(ev.text);
@@ -3409,7 +3420,7 @@ const VIDEO_LINK = /(?!)/;
 const MAX_REFS = 3;
 const hc = {
   mode: "message", take: null, dictated: false, pausedHf: false, callTyping: false, // callTyping：通话没断，只是在打字
-  messageRefs: [], callRefs: [],
+  messageRefs: [], callRefs: [], mats: [], // mats：这句 @ 的资料 {id, title, kind}
   get refs() { return this.mode === "call" ? this.callRefs : this.messageRefs; }
 };
 
@@ -3441,7 +3452,7 @@ function updateBar() {
     $("#plus-btn").setAttribute("aria-label", phase === "idle" ? "添加截图" : "取消听写");
     $("#hc-mic").setAttribute("aria-label", phase === "idle" ? "听写" : "完成听写");
   }
-  const draft = $("#hc-input").value.trim() || hc.messageRefs.length;
+  const draft = $("#hc-input").value.trim() || hc.messageRefs.length || hc.mats.length;
   bar.toggleAttribute("data-draft", hc.mode === "message" && !!draft);
   $("#hc-send").disabled = !draft || state.sending || phase !== "idle";
 }
@@ -3489,7 +3500,7 @@ const leaveIdleComposer = () => {
     return;
   }
   if (!document.hasFocus()) return; // 整个页面失焦（切到别的 App、系统弹窗）：保持原样
-  if (document.activeElement !== $("#hc-input") && !hc.take && !hc.refs.length && !$("#hc-input").value.trim()
+  if (document.activeElement !== $("#hc-input") && !hc.take && !hc.refs.length && !hc.mats.length && !$("#hc-input").value.trim()
       && $("#plus-menu").classList.contains("pm-closed")) closeComposer();
 };
 $("#hc-input").addEventListener("blur", () => setTimeout(leaveIdleComposer, 200));
@@ -3526,9 +3537,12 @@ function renderRefs() {
     h("img", { src: URL.createObjectURL(f), alt: `截图 ${i + 1}` }),
     h("button", { type: "button", "aria-label": "去掉这张", onclick: () => {
       hc.refs.splice(i, 1); renderRefs();
-      if(state.status.unified_audio&&!hc.refs.length&&!hc.take&&!$("#hc-input").value.trim())closeComposer();
-    } }, xIcon()))));
-  $("#hc-refs").classList.toggle("hidden", !hc.refs.length);
+      if(state.status.unified_audio&&!hc.refs.length&&!hc.mats.length&&!hc.take&&!$("#hc-input").value.trim())closeComposer();
+    } }, xIcon()))), ...hc.mats.map((m, i) => h("div", { class: "hc-mat" },
+      h("span", { class: "hc-mat-icon", "aria-hidden": "true" }, MAT_ICON[m.kind] || "📄"),
+      h("span", { class: "hc-mat-title" }, m.title),
+      h("button", { type: "button", "aria-label": `去掉资料 ${m.title}`, onclick: () => { hc.mats.splice(i, 1); renderRefs(); $("#hc-input").focus({preventScroll:true}); } }, xIcon()))));
+  $("#hc-refs").classList.toggle("hidden", !hc.refs.length && !hc.mats.length);
   if(typeof resumeLiveAfterImage==='function')void resumeLiveAfterImage();
   updateBar();
 }
@@ -3538,19 +3552,63 @@ const autoGrow = () => {
   t.style.height = "auto";
   if (t.value) t.style.height = `${Math.min(t.scrollHeight, 140)}px`;
 };
-$("#hc-input").addEventListener("input", () => { autoGrow(); if (!$("#hc-input").value) hc.dictated = false; updateBar(); });
+$("#hc-input").addEventListener("input", (e) => {
+  // 刚打了一个 @（在开头或空格后面）：弹出资料列表，选了就变成输入框上方的标签，@ 字符去掉
+  const t = e.target, pos = t.selectionStart;
+  if (e.data === "@" && pos > 0 && t.value[pos - 1] === "@" && (pos === 1 || /\s/.test(t.value[pos - 2]))) {
+    t.value = t.value.slice(0, pos - 1) + t.value.slice(pos);
+    t.setSelectionRange(pos - 1, pos - 1);
+    pickMaterial();
+  }
+  autoGrow(); if (!$("#hc-input").value) hc.dictated = false; updateBar();
+});
+
+// 选资料：只列处理好的，按上传日期分组；切成几份的列在一起。底部滑上来的卡，和更新说明同一种样式
+async function pickMaterial() {
+  let list;
+  try { list = await api("/api/materials"); } catch (err) { return toast(err.message || "资料没读出来"); }
+  const ready = list.filter((m) => m.status === "ready");
+  const pending = list.filter((m) => ["processing", "transcribing", "preparing"].includes(m.status)).length;
+  const close = () => { if (overlay.classList.contains("leaving")) return; overlay.classList.add("leaving"); setTimeout(() => overlay.remove(), 240); };
+  const choose = (m) => {
+    close();
+    if (!hc.mats.some((x) => x.id === m.id)) hc.mats.push({ id: m.id, title: m.title, kind: m.kind });
+    if (hc.mats.length > 5) { hc.mats.length = 5; toast("一次最多 @ 5 份资料"); }
+    if (document.body.classList.contains("composing")) { renderRefs(); $("#hc-input").focus({preventScroll:true}); }
+    else openComposer({ focus: true });
+  };
+  const rows = [];
+  let day = null;
+  for (const m of ready) {
+    const d = m.created_at.slice(0, 10);
+    if (d !== day) { day = d; rows.push(h("h3", { class: "us-date mp-day" }, dayHeading(d))); }
+    rows.push(h("button", { type: "button", class: "mp-item", onclick: () => choose(m) },
+      h("span", { class: "mat-icon", "aria-hidden": "true" }, MAT_ICON[m.kind] || "📄"),
+      h("span", { class: "mp-main" }, h("span", { class: "mp-title" }, m.title),
+        h("span", { class: "mp-meta" }, [MAT_KIND[m.kind], m.part_total ? m.part_label : materialSize(m)].filter(Boolean).join(" · ")))));
+  }
+  const empty = h("p", { class: "muted mp-empty" }, pending ? `有 ${pending} 份资料还在处理，好了就能 @。` : "还没有处理好的资料。去菜单里的「资料」上传一份。");
+  const overlay = h("div", { class: "dialog-overlay update-sheet", onclick: (e) => e.target === overlay && close() },
+    h("div", { class: "us-card", role: "dialog", "aria-modal": "true", "aria-label": "@ 资料" },
+      h("div", { class: "us-grip", "aria-hidden": "true" }),
+      h("div", { class: "us-head" }, h("h2", {}, "@ 资料"), ready.length ? h("span", { class: "us-date" }, `${ready.length} 份可用`) : null),
+      h("div", { class: "us-body" }, ...(rows.length ? rows : [empty]), rows.length && pending ? h("p", { class: "muted mp-empty" }, `还有 ${pending} 份在处理`) : null),
+      h("button", { type: "button", class: "us-ok", onclick: () => { close(); if (!rows.length) showPage("materials"); } }, rows.length ? "取消" : "去上传")));
+  document.body.append(overlay);
+}
 $("#hc-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer: fine)").matches) { e.preventDefault(); homeSend(); }
 });
 $("#home-bar").addEventListener("submit", (e) => { e.preventDefault(); haptic("tick"); homeSend(); });
 
 // 通话中带截图：先把这句和截图存成消息，再让通话会话把图发进这通电话
-async function sendCallImages(text, refs) {
+async function sendCallImages(text, refs, mats = []) {
   const convId = state.convId;
   try {
     const form = new FormData();
     form.append("text", text);
     refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
+    if (mats.length) { form.append("materials", mats.map((m) => m.id).join(",")); hf.materialsNote = true; }
     const res = await api(`/api/conversations/${convId}/call-input`, { method: "POST", body: form });
     if (!liveVoice.typed(text, res.message.id)) toast("通话断了，截图已存下", 3500);
   } catch (err) {
@@ -3561,26 +3619,26 @@ async function sendCallImages(text, refs) {
 async function homeSend() {
   if (hc.mode !== "message" || hc.take) return;
   const text = $("#hc-input").value.trim();
-  if (!text && !hc.refs.length) return;
+  if (!text && !hc.refs.length && !hc.mats.length) return;
   if (state.sending) return toast("Iris 还在回答");
   // 只在通话中（含通话中暂停去打字）自动念回复；不在通话时只显示，点了才念
-  const refs = hc.refs.splice(0), spoken = !!(state.awake && hf.on);
+  const refs = hc.refs.splice(0), mats = hc.mats.splice(0), spoken = !!(state.awake && hf.on);
   hc.dictated = false;
   $("#hc-input").value = "";
   // 通话中打字或带截图：直接发进这通电话，由通话里的 Iris 用声音回答；通话不断、上下文都在这通电话里
   const inCall = state.awake && hf.on && liveVoice?.ready && liveConv === state.convId && text.length <= 4000;
-  if (inCall && !refs.length && liveVoice.typed(text)) {
+  if (inCall && !refs.length && !mats.length && liveVoice.typed(text)) {
     renderRefs(); autoGrow(); closeComposer();
     return;
   }
-  if (inCall && refs.length) {
+  if (inCall && (refs.length || mats.length)) {
     renderRefs(); autoGrow(); closeComposer();
-    return sendCallImages(text, refs);
+    return sendCallImages(text, refs, mats);
   }
-  const videoLink=!refs.length&&VIDEO_LINK.test(text);
+  const videoLink=!refs.length&&!mats.length&&VIDEO_LINK.test(text);
   // Mark the request busy before clearing attachment UI or unmuting the composer;
   // either can otherwise resume the live call with pre-upload history.
-  const sending=videoLink?null:sendText(text,refs,null,{spoken});
+  const sending=videoLink?null:sendText(text,refs,null,{spoken,materials:mats});
   renderRefs();
   autoGrow();
   closeComposer({deferResume:state.status.unified_audio});
@@ -3779,6 +3837,7 @@ $("#plus-menu").addEventListener("click", (e) => {
   if (!act) return;
   closePlusMenu();
   if (act === "images") $("#hc-images").click(); // 系统的照片选择器
+  else if (act === "material") pickMaterial();
   else if (act === "link") openComposer({ placeholder: "粘贴 B 站或 YouTube 视频链接" });
   else if (act === "file") showFileDialog();
   else if (act === "videos") showVideoMenu();
@@ -5020,7 +5079,7 @@ function setSending(on) {
 }
 
 // 发一条消息（文字、截图、语音输入可以一起发）：先显示自己的消息，AI 回答边生成边显示；失败时可以重试
-async function sendText(text, image = null, audio = null, { check = true, spoken = false } = {}) {
+async function sendText(text, image = null, audio = null, { check = true, spoken = false, materials = [] } = {}) {
   if (state.sending) return toast("等 AI 回答完再发");
   const unified=!!state.status.unified_audio, seq=state.sendSeq=(state.sendSeq||0)+1;
   const owns=()=>seq===state.sendSeq;
@@ -5038,8 +5097,8 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
     return toast(err.message, 5000);
   }
   let userEl = appendMessage({ role: "user", text, image_urls: images.map((f) => URL.createObjectURL(f)),
-    audio_url: audio ? URL.createObjectURL(audio) : null });
-  captionYou(text, images); // 首页上也显示这一问
+    audio_url: audio ? URL.createObjectURL(audio) : null, materials });
+  captionYou(text, images, materials); // 首页上也显示这一问
   captionAi("");
   const homeTurn = $("#vs-ai")?.closest?.(".vs-turn");
   let saved = null; // 服务器存好的这条消息
@@ -5052,6 +5111,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
   const form = new FormData();
   form.append("text", text);
   images.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
+  if (materials.length) form.append("materials", materials.map((m) => m.id).join(","));
   if (audio) form.append("audio", audio, "speech.wav");
   if (!check) form.append("check", "false");
   if (spoken) form.append("voice", "true"); // 通话中发的：用实时模型出原声；不在通话时用文字模型
@@ -5083,7 +5143,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
         heard = null;
         const line = homeTurn?.querySelector(".vs-line.you");
         if (line?.isConnected && +line.dataset.messageId === saved.id) {
-          line.replaceChildren(...[thumbsOf(images), h("span", {}, ...renderCorrected(ev.text, ev.correction))].filter(Boolean));
+          line.replaceChildren(...[thumbsOf(images), materialChips(materials), h("span", {}, ...renderCorrected(ev.text, ev.correction))].filter(Boolean));
           line.dataset.raw = ev.text;
         }
         if (owns()) (ev.correction?.edits || []).filter((e) => e.type === "error").forEach((e) => Iris.markError(e.original));

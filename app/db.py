@@ -73,6 +73,7 @@ _ADDED_COLUMNS = [
     ("conversations", "summary", "TEXT"),
     ("conversations", "summary_upto", "INTEGER"),
     ("messages", "image_text", "TEXT"),
+    ("messages", "material_refs", "JSON"),
     ("gaps", "category", "VARCHAR(10) NOT NULL DEFAULT ''"),
     ("gaps", "label", "VARCHAR(10) NOT NULL DEFAULT ''"),
     ("gaps", "stability", "FLOAT"),

@@ -80,6 +80,7 @@ class Message(Base):
     correction: Mapped[dict | None] = mapped_column(JSON)
     learning_note: Mapped[dict | None] = mapped_column(JSON)  # display-only native reply supplement + source fingerprints
     image_text: Mapped[str | None] = mapped_column(Text)  # 图片里抄下的文字：整理模型只读文字时用
+    material_refs: Mapped[list | None] = mapped_column(JSON)  # 这句 @ 了哪些资料（资料 id，按顺序）
     kind: Mapped[str | None] = mapped_column(String(10))  # welcome：隔了一阵回到 app 时 Iris 打的招呼
 
     @property
