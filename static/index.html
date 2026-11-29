@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark"; } catch (e) {}</script>
-<link rel="stylesheet" href="/static/style.css?v=20261128-white1">
+<link rel="stylesheet" href="/static/style.css?v=20261129-nav1">
 </head>
 <body class="on-home">
 <div id="mock-banner" class="banner hidden">演示模式：未配置模型，AI 回复为假数据。见 README 配置 .env。</div>
@@ -80,9 +80,9 @@
   <button id="home-menu" class="home-menu" type="button" aria-label="菜单"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </section>
 
-<!-- GAP 视图：GAP 库往左划、或右上「视图」整屏滑进来；从左边缘往右划回到列表。
+<!-- GAP 视图：独立的一级页面。
      两种形态右上角切换：图谱（gap-map.js，第一次打开才加载）和土星近景（three.js，放在 iframe 里） -->
-<div id="graph-layer" aria-hidden="true"><div id="graph-saturn"></div><div id="graph-stage"></div><div id="graph-status" role="status" hidden></div><div class="gm-edge" aria-hidden="true"></div></div>
+<div id="graph-layer" aria-hidden="true"><div id="graph-saturn"></div><div id="graph-stage"></div><div id="graph-status" role="status" hidden></div></div>
 
 <div id="main">
   <header id="topbar">
@@ -228,7 +228,7 @@
 <script src="/static/core/review-engine.js?v=1"></script>
 <script src="/static/practice.js?v=9"></script>
 <script src="/static/lightbox.js?v=1"></script>
-<script src="/static/app.js?v=20261128-white1"></script>
+<script src="/static/app.js?v=20261129-nav1"></script>
 <script src="/static/core/review-v3.js?v=1"></script>
 <script src="/static/grouped-review.js?v=10"></script>
 <script src="/static/listening.js?v=20261124-nowake"></script>

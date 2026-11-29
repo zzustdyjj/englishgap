@@ -45,11 +45,8 @@ public class IrisPlugin extends Plugin {
     @Override protected void handleOnDestroy(){resetConversation(getContext());instance=null;super.handleOnDestroy();}
 
     @PluginMethod public void setDrawerEdge(PluginCall call) {
-        boolean enabled = call.getBoolean("enabled", true);
-        getActivity().runOnUiThread(() -> {
-            ((MainActivity) getActivity()).setDrawerEdgeEnabled(enabled);
-            call.resolve();
-        });
+        // Older pages may still call this method. System Back owns both screen edges.
+        call.resolve();
     }
 
     @PluginMethod public void edgeListening(PluginCall call){edgeListening=true;call.resolve();}
@@ -146,6 +143,7 @@ public class IrisPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("top", MainActivity.insetTop);
         r.put("bottom", MainActivity.insetBottom);
+        r.put("gestureLeft", MainActivity.gestureLeft);
         call.resolve(r);
     }
 

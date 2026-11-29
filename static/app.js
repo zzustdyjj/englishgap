@@ -61,12 +61,11 @@ const PAGES = {
   "grouped-review": { title: "复习", load: () => window.GroupedReview.load() },
 };
 let currentPage = null, navigationEpoch = 0;
-// 走过的页面（不含当前）。去别的页面时把当前页压进来，返回时弹出；回到首页（Iris）就清空——首页是根
-const navStack = [];
+let exitArmedAt = null;
 
 const MENU_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
 const MENU_BACK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
-function showPage(name, { back = false, messageId = null } = {}) {
+function showPage(name, { messageId = null } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(syncTopbar));  // 换了页面，顶栏按新页面的滚动位置显示
   if (currentPage === "gaps" && name !== "gaps") gapBranchFilter = null;
   if (currentPage === "graph" && name !== "graph") { closeGraph(); graphUnmount(); }
@@ -75,11 +74,7 @@ function showPage(name, { back = false, messageId = null } = {}) {
   resetSubNavigation();
   navigationEpoch++;
   if (name !== "home") closePlusMenu();
-  if (!back && currentPage && currentPage !== name) {
-    if (name === "home") navStack.length = 0;
-    else if (navStack.at(-1) !== currentPage) navStack.push(currentPage);
-    if (navStack.length > 30) navStack.shift();
-  }
+  exitArmedAt = null;
   if (currentPage === "home" && name !== "home") closeVoiceScreen();
   closeSheet();
   currentPage = name;
@@ -102,13 +97,8 @@ function showPage(name, { back = false, messageId = null } = {}) {
 const showTab = (name) => showPage(name === "learn" ? "chat" : name);
 
 // 顶栏：左边 ☰，中间是页面名；打字页右边是“回到 Iris”
-let drawerEdgeEnabled;
 function setTopbar() {
   const sub = subLevel(); // 页面里的下一层：左上角变成返回，标题是这一层的名字
-  if (drawerEdgeEnabled !== !sub && window.Capacitor?.isNativePlatform?.()) {
-    drawerEdgeEnabled = !sub;
-    window.Capacitor.Plugins?.Iris?.setDrawerEdge?.({ enabled: drawerEdgeEnabled }).catch(() => {});
-  }
   $("#top-title").textContent = sub ? sub.title : currentPage === "chat" ? (state.title || "今天")
     : currentPage === "history" && state.dayTitle ? state.dayTitle : PAGES[currentPage]?.title || "Iris";
   $("#top-title").classList.toggle("renamable", currentPage === "chat" && !sub);
@@ -1626,15 +1616,14 @@ function enterHome() {
   clearInterval(voiceTimer);
   voiceTimer = setInterval(voiceVisual, 120);
   applyCaptions();
-  if (state.awake && !hf.on && hc.mode === "call") wakeIris(); // 从打字页回来：接着听
+  if (state.awake && !hf.on && !hf.connecting && hc.mode === "call") wakeIris(); // 从打字页回来：接着听
   voiceVisual();
 }
 
-// 离开首页：麦克风、播放都停下（Iris 还算醒着，回来接着听）
+// 离开首页只收起本页的输入和动效。通话由挂断按钮结束。
 function closeVoiceScreen() {
   cancelDictation();
-  if (hf.on) hfStop();
-  stopPlayback();
+  if (!state.awake && !hf.on && !hf.connecting) stopPlayback();
   clearInterval(voiceTimer);
   state.mode = "chat";
 }
@@ -1880,10 +1869,9 @@ new MutationObserver(() => { navGo(); if (!nav.spring && !nav.drag) navApply(); 
   .observe(document.body, { attributes: true, attributeFilter: ["class"] });
 addEventListener("resize", () => { navStop(); drawerWidth = 0; nav.x = nav.target = navTarget(); navApply(); });
 
-function dragStart(from, x, y, axis = null, pointerId = null) {
+function dragStart(from, x, y, pointerId) {
   navStop(); // 动画中按下：停在手指底下，接着跟手
-  nav.edgeBackAt = 0;
-  nav.drag = { pointerId, from, x0: x, y0: y, base: nav.x, axis, vx: 0, lx: x, lt: performance.now() };
+  nav.drag = { pointerId, from, x0: x, y0: y, base: nav.x, axis: null, vx: 0, lx: x, lt: performance.now() };
 }
 function dragMove(x, y) {
   const d = nav.drag;
@@ -1891,15 +1879,20 @@ function dragMove(x, y) {
   const dx = x - d.x0, dy = y - d.y0;
   if (!d.axis) {
     if (Math.hypot(dx, dy) < 10) return;
-    d.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
-    if (d.axis === "y") { nav.drag = null; navGo(); return; } // 竖着的留给页面
+    const directed = d.from === "drawer" ? -dx : dx;
+    if (directed <= Math.abs(dy) * 1.35 || !document.getSelection()?.isCollapsed) {
+      nav.drag = null;
+      navGo();
+      return;
+    }
+    d.axis = "x";
+    exitArmedAt = null;
   }
   const now = performance.now();
   d.vx = d.vx * 0.5 + ((x - d.lx) / Math.max(8, now - d.lt)) * 0.5;
   d.lx = x; d.lt = now;
   const lo = 0, hi = isWide() ? 0 : drawerW();
   nav.x = Math.min(hi, Math.max(lo, d.base + dx));
-  if (d.from === "home" && nav.x > 0) nav.rightAt = now; // 正在从首页往右拉抽屉（见 irisBack）
   navApply();
 }
 function dragEnd() {
@@ -1908,7 +1901,6 @@ function dragEnd() {
   if (!d || d.axis !== "x") { navGo(); return; } // 只是点了一下（没拖）：滑到一半被按停的动画接着走完
   window.TapControl?.claim(d.pointerId);
   learnedSwipe();
-  nav.rightAt = nav.edgeBackAt = 0;
   const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
   let dest;
   dest = v > 0.5 ? "drawer" : v < -0.5 ? "home" : nav.x > drawerW() / 2 ? "drawer" : "home";
@@ -1917,25 +1909,37 @@ function dragEnd() {
   b.toggle("drawer-open", dest === "drawer");
   navGo(v * 1000); // 手指甩出去的速度（px/s）交给弹簧，松手那一下不断档
 }
-// 功能栏：左上角的 ☰ 点开（首页也有一个），或者从屏幕左边缘往右划拉出来。
-// 只认左边缘起手（EDGE_PX 以内），屏幕中间的横划留给页面自己（翻卡、滑动条……）；图谱、土星的边缘一样宽
-const EDGE_PX = 48;
+// 只在系统返回区内侧识别右拖。交互控件优先处理自己的手势。
+const drawerControls = [
+  "button:not(.set-row), .set-row[role=switch], a, input, textarea, select, [contenteditable=true], [role=slider], video, iframe, #graph-layer canvas",
+  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-rail, .pn-line, .pn-selector",
+].join(", ");
+function startDrawerSwipe(e) {
+  if (!e.isPrimary || e.button !== 0 || isWide() || keyboardUp() || subLevel()
+      || document.body.classList.contains("drawer-open") || e.target.closest(drawerControls)
+      || !document.getSelection()?.isCollapsed) return;
+  const inset = parseFloat(document.documentElement.style.getPropertyValue("--system-gesture-left"));
+  const start = Math.max(0, Number.isFinite(inset) ? inset : 24) + 4;
+  if (e.clientX >= start && e.clientX < start + 36) {
+    dragStart("page", e.clientX, e.clientY, e.pointerId);
+  }
+}
 $("#home-menu").addEventListener("click", () => toggleDrawer());
-$("#home").addEventListener("pointerdown", (e) => {
-  if (currentPage !== "home" || e.clientX > EDGE_PX || typing() || e.target.closest(".home-controls, .sheet, #home-menu")) return;
-  if (e.isPrimary && e.button === 0) dragStart("home", e.clientX, e.clientY, null, e.pointerId);
-});
+$("#home").addEventListener("pointerdown", startDrawerSwipe);
+$("#main").addEventListener("pointerdown", startDrawerSwipe);
+addEventListener("pointerdown", e => {
+  if (!e.isPrimary && nav.drag) { nav.drag = null; navGo(); }
+}, true);
 for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
   el.addEventListener("pointerdown", (e) => {
     if (e.isPrimary && e.button === 0 && (nav.x > 0 || document.body.classList.contains("drawer-open")) && !isWide())
-      dragStart("drawer", e.clientX, e.clientY, null, e.pointerId);
+      dragStart("drawer", e.clientX, e.clientY, e.pointerId);
   });
 }
 addEventListener("pointermove", e => { if (nav.drag?.pointerId === e.pointerId) dragMove(e.clientX,e.clientY); });
 addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId) dragEnd(); });
 addEventListener("pointercancel", e => {
   if (nav.drag?.pointerId !== e.pointerId) return;
-  if (nav.drag.from === "home" && nav.drag.axis === "x" && nav.x > 0) nav.edgeBackAt = performance.now();
   nav.drag = null; navGo(); // 交给系统竖向滚动后，暂停的动画也要继续。
 });
 
@@ -1952,7 +1956,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261124-edge48", title: "GAP：土星近景" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261129-nav1", title: "GAP：土星近景" });
   $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
@@ -1968,58 +1972,39 @@ function saturnHide() {
   saturnShown = false;
   saturnTell({ type: "saturn:hide" });
 }
-// 安卓的系统返回（以及左右边缘往里划）：最上面那一层先收，一层层退回上一个界面；
-// 已经在首页、什么都没开着，返回 false，App 退到后台（不关掉）
-window.irisBack = () => {
-  if (window.MessageActions?.close()) return true;
-  if (closeMessageTools()) return true;
+// 原生返回每次只收起当前最上面的一层。
+function dismissForBack() {
+  if (typing()) { document.activeElement.blur(); return true; }
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
   const b = document.body.classList;
   const dialog = [...document.querySelectorAll(".dialog-overlay, .gl-pop, .pr-overlay")].pop();
-  if (dialog) { dialog.click(); return true; } // 最上层弹窗先消费返回，与轻点其遮罩相同。
+  if (dialog) { dialog.click(); return true; }
   if (closeLightbox()) return true;
   if (closeSheet()) return true; // 卡片详情盖在 GAP 视图上：先关卡片
-  if (currentPage === "graph" && !b.contains("drawer-open") && gapMap?.back()) return true; // 图谱：先收设置、日历、选中、隐藏文字
-  // 安卓手势导航：从屏幕左边缘往右划，系统会当成“返回”，抽屉刚拉开就被关回去。刚好在往右拉抽屉，就当是要打开它
-  if ((nav.drag?.from === "home" && nav.drag.axis === "x" && nav.x > 0)
-      || (nav.edgeBackAt && performance.now() - nav.edgeBackAt < 800)) {
-    nav.drag = null;
-    nav.rightAt = nav.edgeBackAt = 0;
-    b.add("drawer-open");
-    navGo();
-    return true;
-  }
-  if (b.contains("drawer-open")) { // 功能栏开着：在首页就收起；在功能栏的页面上就回 Iris（不然收起又拉出，来回打转）
-    b.remove("drawer-open");
-    if (currentPage !== "home" && !isWide()) showPage("home");
-    return true;
-  }
+  if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
+  if (window.MessageActions?.close() || closeMessageTools()) return true;
+  if (currentPage === "graph" && gapMap?.back()) return true;
+  if (currentPage === "chat" && !$("#attach-menu").classList.contains("hidden")) { toggleAttachMenu(false); return true; }
   if (!$("#plus-menu").classList.contains("pm-closed")) { closePlusMenu(); return true; }
   if (currentPage === "home" && hc.take) { cancelDictation(); return true; }
-  if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) {
-    document.activeElement.blur(); return true;
-  }
   if (activeRewrite) { if(!state.sending)activeRewrite.cancel();return true; }
-  if (document.body.classList.contains("composing")) { closeComposer(); return true; }
+  if (currentPage === "home" && b.contains("composing")) { closeComposer(); return true; }
   if (currentPage === "home" && Listen.state()?.startsWith("open:")) { Listen.collapse(); return true; } // 精听视频窗：缩成细条
-  if (pageBack()) return true;
-  // 功能栏里的页面（同一级）：返回是拉出功能栏，从那里选去哪（大多数抽屉式 App 都这样）
-  if (DRAWER_PAGES.has(currentPage) && !isWide()) { b.add("drawer-open"); return true; }
-  if (currentPage !== "home") { showPage(navStack.pop() || "home", { back: true }); return true; }
-  // 首页什么都没开着：第一下只提示，两秒内再按一下才退到后台（防误触）
-  if (performance.now() - (state.backAt || 0) < 2000) return false;
-  state.backAt = performance.now();
-  toast("再按一次返回键退出", 2000);
+  return pageBack();
+}
+document.addEventListener("click", () => { exitArmedAt = null; }, true);
+window.irisBack = () => {
+  if (nav.drag) { nav.drag = null; navGo(); }
+  if (dismissForBack()) { exitArmedAt = null; return true; }
+  const now = performance.now();
+  if (exitArmedAt !== null && now - exitArmedAt < 2000) {
+    exitArmedAt = null;
+    return false; // Android 将任务移到后台，前台语音服务继续运行。
+  }
+  exitArmedAt = now;
+  toast("再按一次退出", 2000);
   return true;
 };
-// 页面上从左边缘往右拖：拉出功能栏。和首页是同一套（跟手、同样的速度），见上面的 dragStart / navApply
-$("#main").addEventListener("pointerdown", (e) => {
-  if (currentPage === "home" || e.clientX > EDGE_PX || isWide() || typing() || document.body.classList.contains("drawer-open") || subLevel()
-      || e.target.closest("input, textarea, select, .cat-pills, #app-sheet, .grouped-review-tabs, #gap-map")) return;
-  if (e.isPrimary && e.button === 0) dragStart("page", e.clientX, e.clientY, null, e.pointerId);
-});
-const DRAWER_PAGES = new Set(["gaps", "graph", "grouped-review", "pronunciation", "materials", "settings", "history", "chat"]);
-// 往左拖进土星：首页和各个页面都可以，设置页不行
-
 
 // 各处按钮共用 interaction.js 的点按识别，包括动画中和列表重绘中的点按。
 
@@ -2132,10 +2117,6 @@ addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || e.source !== saturnFrame?.contentWindow) return;
   const m = e.data;
   if (m.type === "saturn:ready") { if (saturnFilter) saturnTell(saturnFilter); if (saturnShown) saturnTell(saturnShowMsg()); }
-  // 土星里从左边那一条往右划：和别的页面一样拉出功能栏
-  else if (m.type === "saturn:drag-start") dragStart("saturn", m.x, m.y, "x");
-  else if (m.type === "saturn:drag" && nav.drag?.from === "saturn") dragMove(m.x, m.y);
-  else if (m.type === "saturn:drag-end" && nav.drag?.from === "saturn") dragEnd();
   else if (m.type === "saturn:open-gap") openUnitSheet(m.unitId, m.gapId); // 点了石头：和图谱同一张卡片详情
   else if (m.type === "saturn:close") window.irisBack();
   else if (m.type === "saturn:haptic") haptic(m.kind);
@@ -2254,6 +2235,7 @@ let hiddenAt = 0, build = null;
 api("/api/version").then((v) => (build = v.build)).catch(() => {});
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden) {
+    exitArmedAt = null;
     hiddenAt = Date.now();
     if (!edgeRequest) cancelDictation();
     return;
@@ -3249,7 +3231,10 @@ async function applyInsets() {
   const plugin = irisPlugin();
   if (!plugin?.insets) return;
   try {
-    const { top, bottom } = await plugin.insets();
+    // 兼容 1.0.13，它曾在左边缘中段声明手势排除区。
+    await plugin.setDrawerEdge?.({ enabled: false })?.catch(() => {});
+    const { top, bottom, gestureLeft } = await plugin.insets();
+    if (Number.isFinite(gestureLeft)) document.documentElement.style.setProperty("--system-gesture-left", `${gestureLeft}px`);
     document.documentElement.style.setProperty("--sat", `${top}px`);
     document.documentElement.style.setProperty("--sab", `${bottom}px`);
   } catch {}
@@ -4165,7 +4150,7 @@ function cardDays() {
   return new Map([...days].sort((a, b) => b[0].localeCompare(a[0])));
 }
 
-// ===== GAP 图谱：整屏的一层，GAP 库往左划或点右上「视图」滑进来；从左边缘往右划、返回键回到列表 =====
+// ===== GAP 图谱：一级页面，画布处理平移和缩放 =====
 // 一开始往左拖就挂上、拉数据，滑到位时已经画好。离开 GAP 库或数据刷新才卸掉
 let gapMap = null, gapMapRequest = 0, graphData = null, gapBranchFilter = null;
 function graphMount() {
@@ -4220,11 +4205,6 @@ function closeGraph() {
   document.body.classList.remove("graph-open");
   $("#graph-layer").setAttribute("aria-hidden", "true");
 }
-// 图谱左边缘：往右划拉出功能栏（画布本身拖动是平移图谱）
-$("#graph-layer").addEventListener("pointerdown", (e) => {
-  if (!e.isPrimary || e.button !== 0 || !e.target.closest(".gm-edge") || isWide() || document.body.classList.contains("drawer-open")) return;
-  dragStart("page", e.clientX, e.clientY, "x", e.pointerId);
-});
 function renderGaps() {
   const q = $("#gap-search").value.trim().toLowerCase();
   if (gapState.category === IGNORED && !gapCounts().ignored) gapState.category = "";
@@ -5317,8 +5297,8 @@ let historyRequest = 0;
 async function loadHistory() {
   const request = ++historyRequest, epoch = navigationEpoch;
   state.dayTitle = null;
-  setTopbar();
   $("#day-view").classList.add("hidden");
+  setTopbar();
   $("#day-list").classList.remove("hidden");
   const days = await api("/api/sessions").catch((err) => toast(err.message, 4000));
   if (!days || request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
@@ -5345,6 +5325,7 @@ async function openDay(convId, messageId = null) {
   $("#day-list").classList.add("hidden");
   const view = $("#day-view");
   view.classList.remove("hidden");
+  setTopbar();
   const loading = h("div", { "aria-busy": "true" });
   view.replaceChildren(loading);
   let conv;
@@ -5354,7 +5335,7 @@ async function openDay(convId, messageId = null) {
     return;
   }
   if (request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
-  state.dayTitle = conv.title; // 顶栏标题就是这一天；它和功能栏里的其他页面同级，返回拉出功能栏
+  state.dayTitle = conv.title;
   setTopbar();
   view.replaceChildren(
     h("p", { class: "muted day-note" }, h("span", {}, "这是以前的对话。"),
@@ -5567,7 +5548,7 @@ function renderGuide() {
     feature("私教笔记", "在设置的「人设与教学原则」「关于我」里，写下你的目标和偏好，Iris 每次都会读到；她观察到的也会记在这里，你可以改。", null),
     h("section", { class: "guide-card" }, h("h3", {}, "手势"),
       h("ul", { class: "guide-list" },
-        h("li", {}, "左上角 ☰，或从屏幕左边缘往右划：打开菜单"),
+        h("li", {}, "在一级页面点左上角 ☰ 打开菜单，也可以从左边缘稍靠里向右划。贴着屏幕边缘划是系统返回。"),
         h("li", {}, "复习：点一下看答案；左划下一张，右划回上一张"),
         h("li", {}, "图谱：双指缩放，拖动平移，点一个点看详情"))),
     h("section", { class: "guide-card" }, h("h3", {}, "还在做的", wip.cloneNode(true)),
@@ -5699,6 +5680,9 @@ async function showMemVersions(key) {
 // 设置的子页、资料详情、新建资料……顶栏左上角变成 ‹、标题换成这一层的名字；系统返回键和 ‹ 都退回上一层。
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
+  if (currentPage === "history" && !$("#day-view").classList.contains("hidden")) {
+    return { title: state.dayTitle || PAGES.history.title, back: loadHistory };
+  }
   if (currentPage === "pronunciation") return PAGES.pronunciation?.subLevel();
   if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, confirm: (MEM_FIELDS[setUI.view] || []).some(k => k in setUI.drafts) ? confirmSettingsBack : null, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
@@ -5777,7 +5761,7 @@ async function showReviewUpdate() {
     item("新增「图谱」", "在菜单「GAP 库」下面。所有卡画成一张图，颜色是类别；右上角能切到土星近景。按住日历按钮上下拨换日期，在底部类别上左右滑换类别。"),
     review,
     item("GAP 库", "先按六大类折叠，用日历和类型筛选。"),
-    item("菜单", "左上角 ☰，或者从屏幕左边缘往右划。"),
+    item("菜单", "点左上角 ☰，或从左边缘稍靠里向右划。"),
   ) : h("div", { class: "update-notes" }, review), seen3 ? [
     { label: "去复习", value: "review", class: "primary" },
     { label: "知道了", value: "dismiss" },
