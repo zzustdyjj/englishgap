@@ -36,20 +36,23 @@
     setTimeout(() => el.remove(), 1400);
   }
 
-  // ---------- 上面一片小圆点：今天的队列，一张卡一个点，多了自动换行 ----------
-  // 颜色是类别；做完的变淡；重练的是空心；点一下跳到那张
+  // ---------- 上面一排细竖条：今天的队列，一张卡一条，多了自动换行 ----------
+  // 颜色是类别；做完的变淡；重练的是空心；换一天学的卡之间空一格；当前这张更长；点一下跳到那张
   function rail() {
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
-    return h("nav", { class: `rv-dots${es.length > 80 ? " dense" : ""}`, "aria-label": "今天的队列" }, ...es.map((e, i) => {
+    const cells = [];
+    es.forEach((e, i) => {
       const section = group(e);
+      if (i && section !== group(es[i - 1])) cells.push(h("span", { class: "rv-bar-gap", "aria-hidden": "true" }));
       const label = section === "again" ? "再来一次" : section ? shortDay(section) : "";
-      return h("button", { type: "button", class: ["rv-dot", e.res && "seen", i === current && "now",
+      cells.push(h("button", { type: "button", class: ["rv-bar", e.res && "seen", i === current && "now",
         e.kind === "again" && "redo"].filter(Boolean).join(" "),
         style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-current": i === current ? "step" : null,
-        title: label, "aria-label": `第 ${i + 1} 张 · ${label}`,
-        onclick: () => { if (current !== i) { current = i; haptic("tick"); render(); } } });
-    }));
+        "aria-label": `第 ${i + 1} 张 · ${label}`,
+        onclick: () => { if (current !== i) { current = i; haptic("tick"); render(); } } }));
+    });
+    return h("nav", { class: `rv-bars${cells.length > 120 ? " dense" : ""}`, "aria-label": "今天的队列" }, ...cells);
   }
 
   // 同一段对话里的别的卡（拓展里折叠着）
@@ -110,7 +113,7 @@
         icon(again ? ICON.done : ICON.again, again ? 2 : 1.8), "还不熟"),
       h("span", { class: "rv-grow" }),
       shown && h("button", { type: "button", class: "rv-next2", onclick: () => advance() }, icon(ICON.left), outcome(e)));
-    const refocus = stage.querySelector(".rv-dots")?.contains(document.activeElement);
+    const refocus = stage.querySelector(".rv-bars")?.contains(document.activeElement);
     const queue = rail();
     stage.replaceChildren(queue, h("div", { class: "rv-main" }, cardEl, actions));
     if (refocus) queue.querySelector(".now")?.focus({ preventScroll: true });

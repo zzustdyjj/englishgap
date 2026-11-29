@@ -1917,7 +1917,7 @@ function dragEnd() {
 // 只在系统返回区内侧识别右拖。交互控件优先处理自己的手势。
 const drawerControls = [
   "input, textarea, select, [contenteditable=true], [role=slider], audio, video, iframe",
-  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-dots, .pn-shield, .pn-selector, .pn-repeat",
+  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-bars, .pn-shield, .pn-selector, .pn-repeat",
 ].join(", ");
 function startDrawerSwipe(e, from = "page") {
   if (!e.isPrimary || e.button !== 0 || isWide() || keyboardUp() || subLevel()
