@@ -1618,6 +1618,8 @@ function enterHome() {
   applyCaptions();
   if (state.awake && !hf.on && !hf.connecting && hc.mode === "call") wakeIris(); // 从打字页回来：接着听
   voiceVisual();
+  topCallBadge();
+  setTimeout(maybeShowRelease, 500);
 }
 
 // 离开首页只收起本页的输入和动效。通话由挂断按钮结束。
@@ -1685,6 +1687,7 @@ function sleepIris() {
     rollbackEdgeAttachment(transaction);
     irisPlugin()?.edgeReady?.({id:transaction.id,success:false,cancelled:true}).catch(()=>{});
   }
+  if (state.awake) lastHangupAt = Date.now();
   state.awake = false;
   hf.userMuted = false;
   hfStop(); // Also invalidate a microphone start that is still waiting for permission.
@@ -2239,7 +2242,7 @@ async function firstRunIntro() {
   $("#vs-captions .vs-turn:last-child")?.classList.add("intro");
   captionAi(["嗨，我是 Iris，陪你练英语的。",
     "点右上角的电话按钮就能和我通话，中文英文夹着说都行；遇到不会说的，也可以打字、或者截图问我。",
-    "你卡住的地方我会随手记下，每晚整理好放进 GAP 库——往左划就能看到。"].join("\n\n"));
+    "你卡住的地方我会随手记下，每晚整理好放进 GAP 库——点左上角 ☰ 打开菜单就能看到。"].join("\n\n"));
 }
 // 隔了一阵回到 app（重新打开，或从后台切回来）：Iris 欢迎回来、提一下上次聊到哪。
 // 今天还没聊过、刚离开没多久，服务器就不打招呼
@@ -2271,6 +2274,7 @@ document.addEventListener("visibilitychange", async () => {
   if (v && build && v.build !== build && !hc.messageRefs.length && !hc.callRefs.length && !hc.take && !state.awake && !state.sending && !document.body.classList.contains("composing") && !$("#hc-input").value.trim())
     return location.reload();
   if (away > 60 * 60 * 1000) loadToday().catch(() => {}); // 过了凌晨 4 点就换成新的一天；不再插“欢迎回来”
+  setTimeout(maybeShowRelease, 800);
 });
 
 // 看大图（static/lightbox.js）：对话里的截图、输入框上方待发的截图，点一下从原处放大
@@ -5440,7 +5444,8 @@ function renderSettingsList() {
       label: h("span", { class: "set-who" }, h("span", { class: "set-avatar", "aria-hidden": "true" }, (name[0] || "S").toUpperCase()),
         h("span", {}, name || "已登录")),
       onclick: () => openSettingsView("account") })),
-    setGroup("开始", setRow({ label: "上手指南", sub: "Saturn 是怎么工作的", onclick: () => openSettingsView("guide") })),
+    setGroup("开始", setRow({ label: "上手指南", sub: "Saturn 是怎么工作的", onclick: () => openSettingsView("guide") }),
+      setRow({ label: "更新记录", sub: "每次更新了什么", onclick: () => showReleaseSheet(RELEASES, "更新记录") })),
     setGroup("Iris",
       setRow({ label: "人设与教学原则", sub: "Iris 每次对话都会读到", onclick: () => openSettingsView("agent") }),
       setRow({ label: "关于我", sub: "你写的，和 Iris 观察到的", onclick: () => openSettingsView("profile") })),
@@ -5765,37 +5770,86 @@ async function returnFromSubpage() {
 
 // ---------- 启动 ----------
 
-async function showReviewUpdate() {
-  const account = state.status.account_id;
-  if (!account || PREVIEW_NEW_DAY) return;
-  const key = `saturn-update-gap-v3:${account}`; // 2026-11-23 新版本：GAP 重新整理、图谱、复习改版
-  const key4 = `saturn-update-review-v4:${account}`; // 同日稍晚：复习又改了一版，看过上一条的只补这一条
-  let seen3 = false;
-  try { seen3 = !!localStorage.getItem(key); if (seen3 && localStorage.getItem(key4)) return; } catch {}
-
-  const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
-  if (edgePending?.pending || edgeRequest?.preparing || currentPage !== "home" ||
-      state.awake || state.sending || hc.take || hc.messageRefs.length || hc.callRefs.length || document.body.classList.contains("composing")) return;
-  const item = (title, text) => h("p", {}, h("b", {}, title), "　", text);
-  const review = item("复习改版", "整屏只有问题，自己想；点一下看答案。想起来了就往左划；没想起来点「还不熟」，过几张会再来，直到记住。记得的卡间隔越拉越长（3、7、15、30、90 天），之后毕业。每天最多 20 张新卡。问题旁的 ⓘ 看这张卡的节奏。");
-  const selected = await chooseDialog(!seen3 ? h("div", { class: "update-notes" },
-    item("GAP 全部重新整理", "以前所有的对话都按新方法重新整理了一遍：按一段段对话找出你真正卡住的点，卡片更短更准，每张都归到六大类下面的具体小类。以后每晚也这样整理。"),
-    item("新增「图谱」", "在菜单「GAP 库」下面。所有卡画成一张图，颜色是类别；右上角能切到土星近景。按住日历按钮上下拨换日期，在底部类别上左右滑换类别。"),
-    review,
-    item("GAP 库", "先按六大类折叠，用日历和类型筛选。"),
-    item("菜单", "点左上角 ☰，或从左边缘稍靠里向右划。"),
-  ) : h("div", { class: "update-notes" }, review), seen3 ? [
-    { label: "去复习", value: "review", class: "primary" },
-    { label: "知道了", value: "dismiss" },
-  ] : [
-    { label: "看看图谱", value: "graph", class: "primary" },
-    { label: "去复习", value: "review" },
-    { label: "知道了", value: "dismiss" },
-  ], { title: seen3 ? "更新日志 · 复习改版" : "更新日志 · 新版本" });
-  try { localStorage.setItem(key, "1"); localStorage.setItem(key4, "1"); } catch {}
-  if (selected === "review") showPage("grouped-review");
-  if (selected === "graph") showPage("graph");
+// 更新说明：每次给所有人发版加一条，最新的放最前面。
+// 只弹最新一条；还没对话过的新用户不弹（看首次介绍），直接记为已读。设置 →「更新记录」能回看全部。
+const RELEASES = [
+  { id: "2026-11-29", date: "11 月 29 日", items: [
+    ["打字和通话是同一段对话", "通话中也能打字、发截图，Iris 用声音接着回答；挂断后再打字，她也记得电话里聊过什么。"],
+    ["右上角就是电话", "点它接通，再点挂断。离开首页通话不会断，只有挂断才结束。"],
+    ["返回和菜单分开了", "贴着屏幕边缘右划是返回，稍靠里右划打开菜单。"],
+    ["＋ 里的视频链接和文件先下线了", "正在重做。"],
+  ] },
+  { id: "2026-11-23", date: "11 月 23 日", items: [
+    ["GAP 全部重新整理", "按一段段对话找出你真正卡住的点，卡片更短更准，每张都归到六大类下面的具体小类。"],
+    ["新增「图谱」", "在菜单「GAP 库」下面。所有卡画成一张图，颜色是类别；右上角能切到土星近景。"],
+    ["复习改版", "整屏只有问题，点一下看答案；想起来了往左划，没想起来点「还不熟」。记得的卡间隔越拉越长，之后毕业。"],
+    ["GAP 库", "先按六大类折叠，用日历和类型筛选。"],
+  ] },
+];
+const releaseKey = () => `saturn-release-seen:${state.status?.account_id || "local"}`;
+let releaseCheck = null, lastHangupAt = 0;
+function releaseIdle() {
+  const b = document.body.classList;
+  return currentPage === "home" && !document.hidden && !state.awake && !hf.on && !hf.connecting && !state.sending
+    && !hc.take && !hc.messageRefs.length && !hc.callRefs.length && !edgeRequest
+    && !b.contains("composing") && !b.contains("drawer-open") && !$("#hc-input").value.trim()
+    && !document.querySelector(".dialog-overlay, .gl-pop, .pr-overlay")
+    && Date.now() - lastHangupAt > 30000; // 刚挂断不弹，留到下次自然回到首页
 }
+// 启动、回到首页、从后台切回来时都检查一次；当时不空闲就等下一次
+function maybeShowRelease() {
+  if (PREVIEW_NEW_DAY || releaseCheck || !state.status) return;
+  const latest = RELEASES[0];
+  let seen;
+  try { seen = localStorage.getItem(releaseKey()); } catch { return; }
+  if (seen === latest.id) return;
+  const markSeen = () => { try { localStorage.setItem(releaseKey(), latest.id); } catch {} };
+  releaseCheck = (async () => {
+    if (!seen) { // 这台设备上没有记录：还没对话过就是新用户
+      const days = await api("/api/days").catch(() => null);
+      if (!days) return;
+      if (!days.length) return markSeen();
+    }
+    const edgePending = await irisPlugin()?.edgePending?.().catch(() => null);
+    if (edgePending?.pending || !releaseIdle()) return;
+    markSeen();
+    showReleaseSheet([latest], "这次更新");
+  })().finally(() => { releaseCheck = null; });
+}
+// 从底部滑上来的一张卡：几条更新、一个「知道了」。点外面、按返回也是关
+function showReleaseSheet(releases, title) {
+  document.querySelector(".update-sheet")?.remove();
+  const one = releases.length === 1;
+  const close = () => {
+    if (overlay.classList.contains("leaving")) return;
+    document.removeEventListener("keydown", onKey);
+    overlay.classList.add("leaving");
+    setTimeout(() => overlay.remove(), 240);
+  };
+  const onKey = (e) => e.key === "Escape" && close();
+  const items = (r) => r.items.map(([t, s]) => h("div", { class: "us-item" }, h("b", {}, t), s && h("p", {}, s)));
+  const overlay = h("div", { class: "dialog-overlay update-sheet", onclick: (e) => e.target === overlay && close() },
+    h("div", { class: "us-card", role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("div", { class: "us-grip", "aria-hidden": "true" }),
+      h("div", { class: "us-head" }, h("h2", {}, title), one && h("span", { class: "us-date" }, releases[0].date)),
+      h("div", { class: "us-body" }, ...(one ? items(releases[0]) : releases.map((r) =>
+        h("section", { class: "us-release" }, h("h3", { class: "us-date" }, r.date), ...items(r))))),
+      h("button", { type: "button", class: "primary us-ok", onclick: close }, "知道了")));
+  document.addEventListener("keydown", onKey);
+  document.body.append(overlay);
+}
+
+// 通话中去了别的页面：顶栏显示“通话中 计时”，点一下回到通话
+function topCallBadge() {
+  const el = $("#top-call");
+  const on = !!state.awake && currentPage !== "home";
+  el.hidden = !on;
+  if (!on) return;
+  const sec = dockGlow.since ? Math.floor((Date.now() - dockGlow.since) / 1000) : 0;
+  el.textContent = `${hf.userMuted ? "已静音" : "通话中"}${dockGlow.since ? ` ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : ""}`;
+}
+setInterval(topCallBadge, 1000);
+$("#top-call").addEventListener("click", () => { haptic("tick"); showPage("home"); });
 
 (async function init() {
   state.status = await api("/api/status");
@@ -5812,5 +5866,4 @@ async function showReviewUpdate() {
   firstRunIntro();
   listenToShare(); // 从别的应用分享截图、链接进来（安卓 App）
   listenToEdge();
-  showReviewUpdate();
 })();

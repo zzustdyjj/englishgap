@@ -1699,3 +1699,40 @@ body.graph-open #graph-layer { transform: none; }
 
 /* Keep short page transitions inside the layout viewport. */
 #main.sub-transition { overflow-x: clip; }
+
+/* 更新说明：底部滑上来的卡 */
+.update-sheet { align-items: flex-end; padding: 0; background: rgba(0,0,0,.34); animation: us-fade .24s ease both; }
+.update-sheet .us-card { width: 100%; max-width: 480px; max-height: 64vh; display: flex; flex-direction: column;
+  background: var(--card); color: var(--text); border: 1px solid var(--border); border-bottom: 0;
+  border-radius: 22px 22px 0 0; padding: 10px 22px calc(16px + var(--sab));
+  box-shadow: 0 -14px 44px rgba(0,0,0,.28); animation: us-up .34s cubic-bezier(.2,.8,.2,1) both; }
+.us-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--border); margin: 0 auto 14px; flex: none; }
+.us-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; flex: none; }
+.us-head h2 { margin: 0; font: 600 19px/1.35 var(--serif, Georgia, serif); letter-spacing: .04em; }
+.us-date { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.us-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.us-item { padding: 11px 0; border-top: 1px solid var(--border); }
+.us-item:first-of-type { border-top: 0; padding-top: 2px; }
+.us-item b { display: block; font-weight: 600; font-size: 15px; line-height: 1.45; }
+.us-item p { margin: 3px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+.us-release + .us-release { margin-top: 18px; }
+.us-release h3.us-date { margin: 0 0 6px; }
+.us-ok { flex: none; margin-top: 14px; min-height: 46px; width: 100%; border-radius: 14px; font-size: 15px; }
+.update-sheet.leaving { animation: us-fade-out .24s ease both; }
+.update-sheet.leaving .us-card { animation: us-down .24s ease both; }
+@keyframes us-up { from { transform: translateY(100%); } }
+@keyframes us-down { to { transform: translateY(100%); } }
+@keyframes us-fade { from { background: rgba(0,0,0,0); } }
+@keyframes us-fade-out { to { background: rgba(0,0,0,0); } }
+
+/* 别的页面上的“通话中”：点一下回到通话 */
+#top-call { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; margin-right: 2px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 13%, transparent); color: var(--text);
+  font: 500 13px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#top-call::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); animation: top-call-pulse 1.8s ease-in-out infinite; }
+#top-call[hidden] { display: none; }
+@keyframes top-call-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .update-sheet, .update-sheet .us-card, .update-sheet.leaving, .update-sheet.leaving .us-card, #top-call::before { animation: none; }
+}
