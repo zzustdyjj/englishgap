@@ -1760,3 +1760,29 @@ body.graph-open #graph-layer { transform: none; }
 .rv-bars.dense .rv-bar::before { left: 2px; height: calc(8px + 7px * var(--w, 0)); }
 #grouped-review-cards .rv-main { flex: 1; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .rv-bar::before { transition: none; } }
+
+/* 资料页（2026-11-30）：上传按钮 + 按日期分组的列表；一个文件一张卡，切成几份的收在同一张卡里 */
+.mat-upload { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 14px; }
+.mat-upload button { align-self: flex-start; min-height: 44px; padding: 0 20px; border-radius: 14px; }
+.mat-upload p { margin: 0; font-size: 13px; line-height: 1.6; }
+.list.mat-list li.mat-day { background: none; border: 0; padding: 14px 2px 6px; margin: 0; color: var(--muted); font-size: 12.5px; letter-spacing: .06em; cursor: default; }
+.list.mat-list li.mat-day:active { transform: none; }
+.list.mat-list li.mat-row { display: flex; align-items: flex-start; gap: 12px; }
+.list.mat-list li.mat-group { display: block; cursor: default; padding-bottom: 6px; }
+.list.mat-list li.mat-group:active, .list.mat-list li.uploading:active { transform: none; }
+.mat-group-head { display: flex; align-items: flex-start; gap: 12px; }
+.mat-icon { flex: none; width: 24px; font-size: 18px; line-height: 1.4; text-align: center; }
+.mat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mat-title { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.mat-meta { color: var(--muted); font-size: 12.5px; line-height: 1.5; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.mat-status { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--text); }
+.mat-status.bad, .mat-bad { color: var(--danger); }
+.mat-bar { height: 3px; border-radius: 2px; background: var(--border); overflow: hidden; margin-top: 4px; }
+.mat-bar i { display: block; height: 100%; background: var(--primary); transition: width .3s ease; }
+.list.mat-list li.mat-row button.small { flex: none; align-self: center; min-height: 32px; padding: 0 12px; font-size: 13px; }
+.mat-parts { display: flex; flex-direction: column; margin: 8px 0 0 36px; }
+.mat-parts .mat-part { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 44px; padding: 10px 0; border: 0;
+  border-top: 1px solid var(--border); border-radius: 0; background: none; color: var(--text); text-align: left; font-size: 14px; }
+.mat-part-no { flex: none; }
+.mat-part-label { flex: 1; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mat-part-used { flex: none; color: var(--muted); font-size: 12px; }

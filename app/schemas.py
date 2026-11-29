@@ -84,6 +84,11 @@ class DisputeIn(BaseModel):
     reason: str | None = None
 
 
+class UploadStartIn(BaseModel):
+    filename: str
+    size: int
+
+
 class LinkIn(BaseModel):
     url: str
 

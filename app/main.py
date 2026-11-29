@@ -16,16 +16,16 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, defer, object_session
 
 
-from . import (auth, clips, config, correct, daily, extract, gap_graph, gap_tree, llm, manage, markers, materials, memory, notes_xlsx, organize,
+from . import (auth, clips, config, correct, daily, extract, gap_graph, gap_tree, llm, manage, markers, material_files, materials, memory, notes_xlsx, organize,
                record_all, review, schedule, taxonomy, templating, tts, voice, weave)
 from .assets import frontend_build
 from .tenant import ThreadPoolExecutor
 from .db import SessionLocal, get_db, init_db
 from .schemas import (AttachIn, ConversationIn, ConversationPatch, DeleteConversationsIn, DisputeIn, GapPatch,
-                      LinkIn, MaterialPatch, MisheardIn, OpenerIn, SelfReviewIn, TTSIn, UnitMerge, UnitPatch)
+                      LinkIn, MaterialPatch, UploadStartIn, MisheardIn, OpenerIn, SelfReviewIn, TTSIn, UnitMerge, UnitPatch)
 from .serializers import message_out, gap_out, attempt_out, _image_url
 from .api import memory as memory_api, templates as templates_api, trash as trash_api
 from .api.grouped_review import router as grouped_review_router
@@ -2028,19 +2028,76 @@ def _get_material(db: Session, material_id: int) -> Material:
     return m
 
 
+def _material_light(m: Material, used_in: int = 0) -> dict:
+    """列表用：不碰原文和逐词时间（一份可能几百 KB），轮询时也轻。"""
+    return {
+        "id": m.id, "title": m.title, "filename": m.filename, "source_note": m.source_note, "link": m.link, "kind": m.kind,
+        "status": m.status, "progress": m.progress, "error": m.error, "created_at": m.created_at.isoformat(),
+        "tokens": m.tokens, "group_key": m.group_key, "part_no": m.part_no, "part_total": m.part_total,
+        "part_label": m.part_label, "used_in": used_in,
+    }
+
+
 def _material_brief(db: Session, m: Material) -> dict:
     gap_count = db.scalar(select(func.count(func.distinct(Encounter.gap_id))).where(Encounter.material_id == m.id)) or 0
     return {
-        "id": m.id, "title": m.title, "source_note": m.source_note, "link": m.link, "kind": m.kind,
-        "status": m.status, "progress": m.progress, "error": m.error, "segments": len(m.segments or []),
-        "gap_count": gap_count, "created_at": m.created_at.isoformat(),
+        **_material_light(m),
+        "segments": len(m.segments or []), "gap_count": gap_count,
         "listen": bool(m.listen), "duration": (m.listen or {}).get("duration"),
     }
 
 
 @app.get("/api/materials")
 def list_materials(db: Session = Depends(get_db)):
-    return [_material_brief(db, m) for m in db.scalars(select(Material).order_by(Material.id.desc())).all()]
+    used = dict(db.execute(select(Message.material_id, func.count(func.distinct(Message.conversation_id)))
+                           .where(Message.material_id.is_not(None)).group_by(Message.material_id)).all())
+    rows = db.scalars(select(Material).options(defer(Material.segments), defer(Material.listen), defer(Material.notes),
+                                                defer(Material.word_times)).order_by(Material.id.desc())).all()
+    return [_material_light(m, used.get(m.id, 0)) for m in rows]
+
+
+@app.post("/api/materials/uploads")
+def start_material_upload(body: UploadStartIn):
+    """资料页上传第一步：报文件名和大小，拿到上传编号；之后每次 PUT 一片（8MB），最后 finish。"""
+    material_files.drop_stale_uploads()
+    try:
+        return material_files.start_upload(body.filename, body.size)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/materials/uploads/{upload_id}")
+async def put_material_slice(upload_id: str, offset: int, request: Request):
+    data = await request.body()
+    try:
+        return {"received": await asyncio.to_thread(material_files.append_slice, upload_id, offset, data)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/materials/uploads/{upload_id}/finish")
+def finish_material_upload(upload_id: str, db: Session = Depends(get_db)):
+    try:
+        info, path = material_files.finish_upload(upload_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    m = Material(title=(Path(info["filename"]).stem or "资料")[:200], filename=info["filename"], kind=info["kind"],
+                 segments=[], status="processing", progress={"stage": "排队", "done": 0, "total": 0})
+    db.add(m)
+    db.commit()
+    material_files.start(m.id, path)
+    return _material_light(m)
+
+
+@app.delete("/api/materials/group/{group_key}")
+def delete_material_group(group_key: str, db: Session = Depends(get_db)):
+    """一个文件切成的几份一起删。"""
+    ids = db.scalars(select(Material.id).where(Material.group_key == group_key)).all()
+    if not ids:
+        raise HTTPException(404, "资料不存在")
+    for i in ids:
+        delete_material(i, db)
+    return {"ok": True, "deleted": len(ids)}
 
 
 @app.get("/api/materials/{material_id}")

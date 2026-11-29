@@ -347,6 +347,13 @@ class Material(Base):
     # 精听用：整段音频和按句切好的原文（每个词带时间）。贴视频链接加的资料才有
     # {"audio": 文件名, "duration": 秒, "sentences": [{"i", "s", "e", "text", "w": [[开始, 结束, 词], ...]}]}
     listen: Mapped[dict | None] = mapped_column(JSON)
+    # 资料页上传的文件（2026-11-30 起）：原文件名、估算长度；超过 5 万 token 切成几份，同组共用 group_key
+    filename: Mapped[str | None] = mapped_column(String(255))
+    tokens: Mapped[int | None] = mapped_column()
+    group_key: Mapped[str | None] = mapped_column(String(40))
+    part_no: Mapped[int | None] = mapped_column()
+    part_total: Mapped[int | None] = mapped_column()
+    part_label: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
     updated_at: Mapped[datetime] = mapped_column(default=datetime.now)
 

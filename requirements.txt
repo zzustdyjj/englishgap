@@ -14,3 +14,4 @@ pytest>=8.0
 httpx>=0.27
 argon2-cffi>=23.1
 websockets>=16,<18
+pymupdf>=1.24  # 扫描版 PDF：把整页渲染成图片再抄写

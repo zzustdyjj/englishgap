@@ -115,11 +115,13 @@
   <!-- 学习资料 -->
   <section id="page-materials" class="page hidden">
     <div id="mat-list-view">
-      <div class="page-row"><button id="mat-new-btn" class="primary">＋ 新建资料</button></div>
-      <p class="muted">文章、小说、报纸照片、课程录音，都可以交给 Iris 先读一遍。之后可以让她陪你用英语聊这份资料，也可以边看边问。</p>
-      <ul id="mat-list" class="list"></ul>
+      <div class="mat-upload">
+        <button id="mat-upload-btn" class="primary" type="button">上传资料</button>
+        <input id="mat-file" type="file" multiple hidden>
+        <p class="muted">PDF、Word、txt、字幕、音频、视频都可以。每份建议不超过 5 万字（英文约 3.5 万词）或 2.5 小时，超过会按顺序自动分成几份。处理好以后，在对话里 @ 它来聊。</p>
+      </div>
+      <ul id="mat-list" class="list mat-list"></ul>
     </div>
-    <div id="mat-form-view" class="hidden"><div id="mat-form"></div></div>
     <div id="mat-detail-view" class="hidden"></div>
   </section>
 
