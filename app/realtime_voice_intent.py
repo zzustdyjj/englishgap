@@ -153,7 +153,7 @@ class IntentBridge(Bridge):
             await self.send('input_preview',turn,text=turn.utterance.text)
         elif kind=='conversation.item.input_audio_transcription.failed':
             part.failed=True;part.text=''
-            await self.fail_input(turn,'有一段未能识别，已保留听到的内容，可以再说一次。')
+            await self.fail_input(turn,'有一段没听清，再说一次')
             return True
         self.schedule_utterance(turn)
         return True
@@ -226,12 +226,12 @@ class IntentBridge(Bridge):
             while self.valid(turn) and not st.committed:
                 if all(p.text is not None and p.stopped is not None for p in u.parts):break
                 if turn.stopped and time.monotonic()-turn.stopped>10:
-                    await self.fail_input(turn,'转写没有完成，已保留文字，可以继续说。');return
+                    await self.fail_input(turn,'没听完整，接着说就行');return
                 await asyncio.sleep(.025)
             if not self.valid(turn) or st.committed:return
             if voice.is_no_speech(u.text):await self.settle(turn,'discard',abandon_input=True);return
             if any(p.failed for p in u.parts) or len(u.text)>8000 or sum(len(getattr(p,'pcm',b'')) for p in u.parts)>120*32000:
-                await self.fail_input(turn,'这段输入较长或不完整，已保留文字，请分段继续。');return
+                await self.fail_input(turn,'这段太长了，分开说');return
             await self.save_input(turn,u.text)
             if not self.valid(turn):return
             context=await asyncio.to_thread(self.recent_context)
@@ -246,7 +246,7 @@ class IntentBridge(Bridge):
             if result.action=='wait':
                 # 书生说等就等：过几秒再请它看一次，还说等就接着等
                 st.phase='waiting';st.rechecks+=rechecking
-                await self.send('intent_state',turn,status='waiting',detail='我还在听；想让我接话时，可以说“请回答”。')
+                await self.send('intent_state',turn,status='waiting',detail='等你说完')
                 if st.rechecks<MAX_WAIT_RECHECKS:
                     turn.intent_recheck=self.task(self.recheck_wait(turn))
                 return
@@ -269,7 +269,7 @@ class IntentBridge(Bridge):
             await self.send('intent_state',turn,status='preparing',detail='正在准备回答…')
             await self.request_response()
         except Exception:
-            if self.valid(turn):await self.fail_input(turn,'这句暂时没能处理好，已保留文字，可以继续说。')
+            if self.valid(turn):await self.fail_input(turn,'这句没处理好，接着说就行')
 
     def commit_input(self,turn):
         # No await between current-revision check and DB commit. A new speech event
@@ -302,7 +302,7 @@ class IntentBridge(Bridge):
         except asyncio.TimeoutError:allowed=False
         finally:self.admissions.pop(key,None)
         if not allowed or not self.commit_input(turn):
-            if self.valid(turn):await self.fail_input(turn,'回答未开始，已保留输入，可以继续说。')
+            if self.valid(turn):await self.fail_input(turn,'接着说就行')
             return False
         await self.send('transcript',turn,text=turn.transcript,user=turn.user)
         return not turn.cancelled
@@ -332,7 +332,7 @@ class IntentBridge(Bridge):
             if turn and not turn.done and hasattr(turn,'intent') and not turn.intent.committed:
                 # Muting explicitly ends this pending input, keeping its draft.
                 # Do not cancel a DB worker: wait for its serialization lock.
-                await self.fail_input(turn,'已暂停收听，听到的内容已保留；恢复后可以继续说。')
+                await self.fail_input(turn,'没说完的这句已留在记录里')
             return False
         if control.get('type')!='intent_ack':return False
         if not isinstance(control.get('turn'),str) or type(control.get('revision')) is not int:return True

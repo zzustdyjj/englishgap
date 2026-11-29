@@ -505,7 +505,7 @@ class Bridge:
                 if instructions is not None and self.current is turn:
                     self.context_revision+=1;self.instructions=instructions
             if turn.input_incomplete and not turn.done:
-                await self.settle(turn,'turn_error','有一段没能识别完整，已保留听到的内容，请再说一次')
+                await self.settle(turn,'turn_error','有一段没听清，再说一次')
             else:await self.request_response()
         except Exception as error:
             log.warning('voice_input_save_failed call=%s turn=%s type=%s',self.call_id,turn.id,type(error).__name__)

@@ -473,9 +473,16 @@ body.on-home #main { display: none; }
 /* 静音：按钮反色（亮底暗图标，像系统通话界面），中间写“已静音 · 通话没断”；不用红色，免得像挂断 */
 #home-bar #mute-btn { display:flex; align-items:center; justify-content:center; }
 #home-bar #mute-btn[aria-pressed="true"] { background:var(--iris-fg) !important; border-color:transparent !important; color:var(--iris-chip); }
-#bar-live[data-voice-state="paused"] { color:var(--iris-fg); opacity:.78; }
 #bar-live { flex:1; min-width:0; text-align:center; font:500 13px/1.3 system-ui,sans-serif; color:var(--iris-muted); font-variant-numeric:tabular-nums; }
 #bar-live[data-voice-state="error"] { color:var(--danger); }
+/* 底栏中间：平时只是计时（淡）；带一个状态词时亮一点；闪一下的消息最亮。换词时淡入上浮 */
+#home-status { display:inline-block; letter-spacing:.02em; transition:color .3s, opacity .3s; }
+#home-status[data-word] { color:var(--iris-fg); opacity:.82; }
+#home-status[data-flash] { color:var(--iris-fg); opacity:1; }
+#bar-live[data-voice-state="error"] #home-status { color:var(--danger); opacity:1; }
+#home-status.swap { animation:status-swap .28s cubic-bezier(.2,.8,.2,1); }
+@keyframes status-swap { from { opacity:0; transform:translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { #home-status.swap { animation:none; } }
 #home-bar[data-live] .dock-capsule { opacity:0; transform:translateY(10px) scale(.98); pointer-events:none; }
 #home-bar[data-live] .call-ctrls { opacity:1; pointer-events:auto; transition-delay:.08s; }
 
@@ -859,6 +866,7 @@ body:has(#app-sheet.open .gap-library-cards) #toast { z-index: 95; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--iris-muted); animation: typing 1.2s ease-in-out infinite; }
 .typing i:nth-child(2) { animation-delay: .15s; }
 .typing i:nth-child(3) { animation-delay: .3s; }
+.typing.you i { background: var(--iris-fg); opacity: .55; } /* 你在说：字幕先跳三个点，识别出字就换成字 */
 @keyframes typing { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .typing i { animation: none; } }
 

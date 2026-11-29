@@ -1455,7 +1455,7 @@ function setVoiceBusy(on) {
 // 静音：几乎熄灭；听写：同一种暖白光，更小更低。
 // 光本身漂得慢；音量进来时起得快、落得慢，有声和没声一眼能分清。
 const dockGlow = { voice: "off", mic: 0, since: 0, note: "", running: false, lvl: 0, talk: 0, w: {}, size: null, colors: null, lastTimer: "" };
-const GLOW_MODES = ["connecting", "iris", "you", "think", "muted", "dict", "held"];
+const GLOW_MODES = ["connecting", "iris", "you", "think", "muted", "dict", "held", "wait"];
 GLOW_MODES.forEach(k => dockGlow.w[k] = 0);
 function glowColors() {
   const cs = getComputedStyle(document.documentElement);
@@ -1475,18 +1475,35 @@ new ResizeObserver(() => { dockGlow.size = null; }).observe($("#dock-glow"));
 function glowTarget() {
   if (hc.take) return "dict";
   if (hc.callTyping && !["speaking", "processing", "connecting", "error"].includes(dockGlow.voice)) return "held";
-  return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "you", waiting: "you", processing: "think", paused: "muted" }[dockGlow.voice] || "";
+  return { connecting: "connecting", speaking: "iris", capturing: "you", continuing: "wait", waiting: "you", processing: "think", paused: "muted", muted: "muted" }[dockGlow.voice] || "";
 }
 // 麦克风的 RMS 换成 0–1：底噪以下算没声，正常说话在 0.3–0.9
 const micLevel = (rms) => Math.min(1, Math.max(0, (rms - .006) / .07)) ** .7;
 
 function dockTimer() {
-  let text = dockGlow.note;
-  if (!text && dockGlow.since) {
+  const flash = dockGlow.flash && Date.now() < dockGlow.flash.until ? dockGlow.flash.text : "";
+  let time = "";
+  if (dockGlow.since) {
     const sec = Math.floor((Date.now() - dockGlow.since) / 1000);
-    text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    time = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   }
-  if (text !== dockGlow.lastTimer) { dockGlow.lastTimer = text; $("#home-status").textContent = text; }
+  const word = flash || dockGlow.note || dockGlow.word || "";
+  const text = flash || dockGlow.note || [dockGlow.word, time].filter(Boolean).join(" · ");
+  if (text === dockGlow.lastTimer) return;
+  dockGlow.lastTimer = text;
+  const el = $("#home-status");
+  el.textContent = text;
+  el.toggleAttribute("data-word", !!word);
+  el.toggleAttribute("data-flash", !!flash);
+  // 换了一个词（不是计时走了一秒）：轻轻淡入
+  if (word !== dockGlow.lastWord) { dockGlow.lastWord = word; el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
+}
+// 通话里的一次性消息（没听清、重新连上……）：在底栏中间闪两秒，不弹到顶部；不在通话界面时照常用提示
+function callNotice(text, ms = 2200) {
+  if (!state.awake || !voiceOpen() || document.body.classList.contains("composing")) return toast(text, ms);
+  dockGlow.flash = { text, until: Date.now() + ms };
+  dockTimer();
+  setTimeout(dockTimer, ms + 30);
 }
 
 function wakeGlow() {
@@ -1517,7 +1534,7 @@ function drawGlow(t, dt) {
   const raw = target === "iris" ? pcmLevel() : (target === "you" || target === "dict") ? micLevel(dockGlow.mic) : 0;
   dockGlow.lvl += (raw - dockGlow.lvl) * Math.min(1, dt * (raw > dockGlow.lvl ? 11 : 2.6));
   dockGlow.talk += ((raw > .12 ? 1 : 0) - dockGlow.talk) * Math.min(1, dt * 1.6);
-  if (dockGlow.since || dockGlow.note) dockTimer();
+  if (dockGlow.since || dockGlow.note || dockGlow.flash) dockTimer();
   const ctx = c.getContext("2d"), w = c.width, h = c.height;
   ctx.clearRect(0, 0, w, h);
   if (!alive) return false;
@@ -1554,6 +1571,8 @@ function drawGlow(t, dt) {
   // 通话中打字：通话还在，珊瑚色的光压得很低，慢慢呼吸
   if (W.held > .004) blobs(col.iris, .09 + .025 * Math.sin(t * 1.4) * still, 0, (.2 + .06 * Math.sin(t * 1.4) * still) * k * W.held);
   if (W.dict > .004) blobs(col.you, .06, .3, (.14 + .22 * talk) * k * W.dict);
+  // 等你说完：你的暖白光压低，慢慢呼吸（话还在你这边，Iris 在等）
+  if (W.wait > .004) blobs(col.you, .08 + .02 * Math.sin(t * 1.1) * still, 0, (.13 + .05 * Math.sin(t * 1.1) * still) * k * W.wait);
   ctx.globalCompositeOperation = "source-over";
   return true;
 }
@@ -1693,13 +1712,13 @@ function voiceVisual() {
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
   else if (hf.error) { [mode, text] = ["awake", hf.error+" · 点右上角重试"]; voiceState="error"; }
   else if (!state.awake) [mode, text] = ["sleep", ""];
-  else if (hf.connecting) { [mode,text]=["thinking",hf.recovering?"重新连接…":"连接中…"];voiceState="connecting"; }
+  else if (hf.connecting) { [mode,text]=["thinking",hf.recovering?"网络断了 · 重连中…":"连接中…"];voiceState="connecting"; }
   else if (capturing) { [mode, text] = ["listening", "Iris 在听"]; voiceState="capturing"; }
-  else if (hf.state==='continuing' && listeningOn()) { [mode,text]=["listening","还在听 · 可以接着说"];voiceState="continuing"; }
+  else if (hf.state==='continuing' && listeningOn()) { [mode,text]=["listening","等你说完"];voiceState="continuing"; }
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
   else if (speech.playing || pcm.sources.size) { [mode, text] = ["speaking", "Iris 正在说话"];voiceState="speaking"; }
   else if (state.sending) { [mode, text] = ["thinking", "Iris 正在想…"];voiceState="processing"; }
-  else if (hf.userMuted) { [mode,text]=["awake","已静音"];voiceState="paused"; }
+  else if (hf.userMuted) { [mode,text]=["awake","已静音"];voiceState="muted"; }
   else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停"];voiceState="paused"; }
   else if (listeningOn()) { [mode, text] = ["awake", "可以开口了"];voiceState="waiting"; }
   else { [mode, text] = ["awake", "麦克风没开 · 点右上角重试"];voiceState="error"; }
@@ -1711,8 +1730,10 @@ function voiceVisual() {
   dockGlow.voice = state.awake || hf.connecting ? voiceState : "off";
   if (!state.awake) dockGlow.since = 0;
   else if (!dockGlow.since && voiceState !== "connecting" && voiceState !== "error") dockGlow.since = Date.now();
-  // 静音时底部那行写清楚：通话没断，只是 Iris 听不到
-  dockGlow.note = voiceState === "error" ? text : voiceState === "paused" ? (hf.userMuted ? "已静音 · 通话没断" : text) : "";
+  // 底栏中间：计时一直走（说明通话还连着）；需要解释的状态在前面加一个词。出错、连接中只写那句话
+  dockGlow.note = voiceState === "error" || voiceState === "connecting" ? text : "";
+  // 去打字时暂停的收音不写（输入框已经说明了），发出去到 Iris 开口前也不会闪一下“收音已暂停”
+  dockGlow.word = voiceState === "paused" && hc.pausedHf ? "" : ["muted", "paused", "continuing"].includes(voiceState) ? text : "";
   $("#home-status").setAttribute("aria-label", text || "与 Iris 通话");
   $("#bar-live").dataset.voiceState=voiceState;
   dockTimer();
@@ -2973,7 +2994,7 @@ function liveVoiceEvent(ev) {
   if(ev.type==='ready'){
     liveAudioEnabled=!!ev.audio_control;liveAudioSequence=0;
     hf.semantic=!!ev.semantic_turns;hf.playbackState=null;hf.playbackSequence=0;
-    if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();toast('已重新连上',2500);}
+    if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();callNotice('已重新连上');}
     return;
   }
   if(liveConv!==state.convId||!state.awake)return;
@@ -3022,7 +3043,7 @@ function liveVoiceEvent(ev) {
     const heard=h('span',{class:'muted'},'正在输入…');userEl.append(heard);
     const aiEl=h('div',{class:'msg assistant'},h('span',{class:'muted'},'等待你说完'));
     $('#messages').append(aiEl);
-    newTurn();state.cardTurn=false;caption('you',h('span',{class:'muted'},'正在输入…'));captionAi('');
+    newTurn();state.cardTurn=false;caption('you',h('span',{class:'typing you','aria-label':'你在说'},h('i'),h('i'),h('i')));captionAi('');
     const homeTurn=$('#vs-ai')?.closest('.vs-turn');
     liveTurns.set(ev.turn,{turn,userEl,heard,aiEl,homeTurn,reply:'',user:null,done:false,intentRevision:ev.revision||0});
     if(liveTurns.size>40)for(const [key,value] of liveTurns){if(value.done){liveTurns.delete(key);break;}}
@@ -3156,8 +3177,10 @@ function liveVoiceEvent(ev) {
     }
     else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi(item.reply||'',[],{pending:false,target:line});}
     if(current()){stopPlayback();setVoiceBusy(false);hfListen();}
-    if(ev.type==='discard')toast('没听清，再说一次',2200);
-    if(ev.type==='turn_error')toast(ev.detail||'这句没处理好，接着说就行',3000);
+    // 自己点了静音或去打字而停下的那句：不提示（是你让它停的）
+    const byUser=hf.userMuted||document.body.classList.contains('composing');
+    if(ev.type==='discard'&&!byUser)callNotice('没听清，再说一次');
+    if(ev.type==='turn_error'&&!byUser)callNotice(ev.detail||'这句没处理好，接着说就行',2800);
   } else if(current()){
     if(ev.type==='reply_delta'){
       item.reply+=ev.text;
