@@ -37,7 +37,7 @@
   }
 
   // ---------- 上面一片小圆点：今天的队列，一张卡一个点，多了自动换行 ----------
-  // 颜色是类别；做完的变淡；重练的是空心；按学的日子隔开一点；点一下跳到那张
+  // 颜色是类别；做完的变淡；重练的是空心；点一下跳到那张
   function rail() {
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
@@ -45,7 +45,7 @@
       const section = group(e);
       const label = section === "again" ? "再来一次" : section ? shortDay(section) : "";
       return h("button", { type: "button", class: ["rv-dot", e.res && "seen", i === current && "now",
-        e.kind === "again" && "redo", i && section !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
+        e.kind === "again" && "redo"].filter(Boolean).join(" "),
         style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-current": i === current ? "step" : null,
         title: label, "aria-label": `第 ${i + 1} 张 · ${label}`,
         onclick: () => { if (current !== i) { current = i; haptic("tick"); render(); } } });
