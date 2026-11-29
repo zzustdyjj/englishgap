@@ -86,6 +86,7 @@ original 必须从学习者的消息里原样复制（大小写、标点都一�
 
 另外给出 english：学习者如果用英文对一位说英语的老师说这条消息，自然的说法是什么。要求：
 - 完整、语法正确、口语自然；英文部分用改过的说法，中文部分译成英文。整条都是中文也照样译。
+- 消息里有几句话、几个问题，english 里就都要有，不合并、不省略。如“这句英文什么意思 unmatched 什么意思” → What does this sentence mean? And what does "unmatched" mean?
 - 他在问某个英文词或句子（“seduce什么意思”“talk something 为什么要改”）：那个词或句子原样放进引号里，如 What does "seduce" mean?
 - 他问一句中文用英文怎么说（“项目进度怎么样了 英语怎么说”）：把那句中文译成英文放进引号里，如 How do I say "How's the project going?" in English?
 - 很短的也要译（“你好” → Hi.；“好的” → OK.）。english 里不能有中文。
