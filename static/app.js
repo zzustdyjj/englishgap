@@ -26,12 +26,13 @@ async function api(path, options = {}) {
 const jsonBody = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 let toastTimer;
+// 提示：顶部一粒小胶囊，淡入；到时间先淡出再收起
 function toast(text, ms = 2500) {
   const el = $("#toast");
   el.textContent = text;
-  el.classList.remove("hidden");
+  el.classList.remove("hidden", "leaving");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), ms);
+  toastTimer = setTimeout(() => { el.classList.add("leaving"); toastTimer = setTimeout(() => el.classList.add("hidden"), 220); }, ms);
 }
 
 const fmtDate = (iso) => iso.slice(0, 16).replace("T", " ");
@@ -273,7 +274,7 @@ async function ensureConversation() {
 
 // 切到某个会话接着聊（历史里点开的、新建的）
 async function switchSession(id, page = "home") {
-  if (state.sending) return toast("等 Iris 回答完再切换");
+  if (state.sending) return toast("Iris 还在回答");
   cancelDictation();
   if (state.awake) sleepIris();
   chooseSession(id);
@@ -771,7 +772,7 @@ $("#action-btn").addEventListener("click", () => {
 
 // 语音输入：点一下开始说，再点一下发送。AI 听原声回答，照常用文字回复
 $("#composer-mic").addEventListener("click", async () => {
-  if (state.sending && !recorder.ctx) return toast("等 AI 回答完再说");
+  if (state.sending && !recorder.ctx) return toast("Iris 还在回答");
   const wav = await toggleRecording($("#composer-mic"), "🎙", "", true);
   if (wav) submitComposer(wav);
 });
@@ -895,7 +896,7 @@ function unlockAudio() {
 }
 function playAudio(url) {
   player.src = url;
-  player.play().catch(() => toast("点消息里的播放按钮收听回复"));
+  player.play().catch(() => toast("点 ▶ 收听"));
 }
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
@@ -928,15 +929,15 @@ async function toggleRecording(btn, idleLabel, stopHint, compact = false) {
   const seconds = (Date.now() - recorder.startedAt) / 1000;
   const wav = stopRecording(true);
   if (seconds < 0.8) {
-    toast("说得太短了，再试一次");
+    toast("太短了，再说一次", 2000);
     return null;
   }
   if (recorder.level.peak === 0) {
-    toast("麦克风传来的是完全静音：检查一下麦克风有没有被静音、被别的程序占用，或者换个麦克风试试", 6000);
+    toast("麦克风没有声音", 3000);
     return null;
   }
   if (recorder.level.speech < 0.2) {
-    toast("没听到你说话，再说一次试试（离麦克风近一点）", 4000);
+    toast("没听清，再说一次", 2200);
     return null;
   }
   return wav;
@@ -1570,7 +1571,7 @@ setTimeout(() => {
 $("#mute-btn").addEventListener("click", () => {
   haptic("tick");
   hf.userMuted = !hf.userMuted;
-  if (hf.userMuted) { pauseMic(); toast("已静音：通话没断，Iris 暂时听不到你", 2200); }
+  if (hf.userMuted) pauseMic(); // 底栏中间写着“已静音 · 通话没断”，不再弹提示
   else if (state.awake && hf.on) unmuteMic();
   voiceVisual();
 });
@@ -1586,7 +1587,10 @@ $("#call-btn").addEventListener("click", () => {
   wakeIris();
 });
 // 通话中点 ⌨：先停下听，打字（可以加截图），发完接着听
-$("#call-type").addEventListener("click", () => { haptic("tick"); openComposer({focus:true, placeholder:"通话中 · 打字给 Iris"}); });
+// 触屏在 touchend 里打开并取消默认：手机不再补发那次“按下 / 点击”，不会落到刚换上来的输入框按钮上把焦点抢走
+const openCallTyping = () => { haptic("tick"); openComposer({focus:true, placeholder:"打字给 Iris"}); };
+$("#call-type").addEventListener("touchend", (e) => { if (e.cancelable) { e.preventDefault(); openCallTyping(); } });
+$("#call-type").addEventListener("click", openCallTyping);
 
 // ---------- 首页：Iris ----------
 
@@ -1687,9 +1691,9 @@ function voiceVisual() {
   const capturing = listeningOn() && hf.state === "capturing";
   let mode, text, voiceState="off";
   if (state.organizing) [mode, text] = ["organizing", "正在整理 · 说错的词沉底入库"];
-  else if (hf.error) { [mode, text] = ["awake", hf.error+" · 点通话键重试"]; voiceState="error"; }
+  else if (hf.error) { [mode, text] = ["awake", hf.error+" · 点右上角重试"]; voiceState="error"; }
   else if (!state.awake) [mode, text] = ["sleep", ""];
-  else if (hf.connecting) { [mode,text]=["thinking",hf.recovering?"正在重新连接…":"正在连接…"];voiceState="connecting"; }
+  else if (hf.connecting) { [mode,text]=["thinking",hf.recovering?"重新连接…":"连接中…"];voiceState="connecting"; }
   else if (capturing) { [mode, text] = ["listening", "Iris 在听"]; voiceState="capturing"; }
   else if (hf.state==='continuing' && listeningOn()) { [mode,text]=["listening","还在听 · 可以接着说"];voiceState="continuing"; }
   // 流式回复还没收完时也可能已经出声；播放优先于请求状态。
@@ -1698,7 +1702,7 @@ function voiceVisual() {
   else if (hf.userMuted) { [mode,text]=["awake","已静音"];voiceState="paused"; }
   else if (hf.muted || hf.focusPaused) { [mode,text]=["awake","收音已暂停"];voiceState="paused"; }
   else if (listeningOn()) { [mode, text] = ["awake", "可以开口了"];voiceState="waiting"; }
-  else { [mode, text] = ["awake", "麦克风未开启 · 点通话键重试"];voiceState="error"; }
+  else { [mode, text] = ["awake", "麦克风没开 · 点右上角重试"];voiceState="error"; }
   Iris.setMode(mode);
   Iris.dim(state.awake && !listeningOn());
   if (mode === "speaking") Iris.level(pcmLevel());
@@ -2337,7 +2341,7 @@ function showMessageTools(bubble){
   const copy=()=>button('copy','复制',async e=>{
     const btn=e.currentTarget;
     try{const latest=line.dataset.raw||raw;await navigator.clipboard.writeText(mine?latest:stripMarkdown(latest));toolIcon(btn,'check','已复制');setTimeout(()=>{if(btn.isConnected)toolIcon(btn,'copy','复制');},1200);}
-    catch{toast('复制失败，请重试');}
+    catch{toast('复制失败');}
   });
   if(!mine)for(const mk of clipsOf(line.markers))button('clip',clipLabel(mk),()=>playClip(mk));
   if(!mine){
@@ -2349,14 +2353,14 @@ function showMessageTools(bubble){
           if(line.dataset.audioUrl)await replayMessage({audio_url:line.dataset.audioUrl});
           else await readAloud(line.dataset.raw||raw); // 打字的回答没有原声：TTS 朗读
         }else await readAloud(line.dataset.raw||raw);
-      }catch{toast('朗读失败，请重试');}
+      }catch{toast('朗读失败');}
       finally{if(messagePlayback===playback){messagePlayback=null;refreshMessageReadButton();}}
     });
     bar.readButton=btn;bar.readKey=key;refreshMessageReadButton();
     btn.disabled=!raw;
     const slow=button('slow','慢速',async()=>{
       try{await replayMessage({audio_url:state.status.unified_audio?line.dataset.audioUrl||null:null,text:line.dataset.raw||raw},.75);}
-      catch{toast('播放失败，请重试');}
+      catch{toast('播放失败');}
     });
     slow.disabled=!raw;
     copy();
@@ -2969,7 +2973,7 @@ function liveVoiceEvent(ev) {
   if(ev.type==='ready'){
     liveAudioEnabled=!!ev.audio_control;liveAudioSequence=0;
     hf.semantic=!!ev.semantic_turns;hf.playbackState=null;hf.playbackSequence=0;
-    if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();toast('连接已恢复，刚才未完成的话请再说一次',4000);}
+    if(ev.reconnected){hf.connecting=false;hf.recovering=false;hfListen();voiceVisual();toast('已重新连上',2500);}
     return;
   }
   if(liveConv!==state.convId||!state.awake)return;
@@ -3152,8 +3156,8 @@ function liveVoiceEvent(ev) {
     }
     else {const line=item.homeTurn?.querySelector('.vs-line.ai');if(line)captionAi(item.reply||'',[],{pending:false,target:line});}
     if(current()){stopPlayback();setVoiceBusy(false);hfListen();}
-    if(ev.type==='discard')toast('这句没有识别清楚，请再说一次',3500);
-    if(ev.type==='turn_error')toast(ev.detail||'这句没能处理好，可以直接继续说',4500);
+    if(ev.type==='discard')toast('没听清，再说一次',2200);
+    if(ev.type==='turn_error')toast(ev.detail||'这句没处理好，接着说就行',3000);
   } else if(current()){
     if(ev.type==='reply_delta'){
       item.reply+=ev.text;
@@ -3169,7 +3173,7 @@ function liveVoiceEvent(ev) {
       else liveAudioTracker?.register(ev.index,ev.sentence_id,ev.duration_ms);
     }
     else if(ev.type==='marker')handleMarker(ev,item.turn);
-    else if(ev.type==='audio_fail')toast('这一句语音合成失败，可点显示文字查看',4000);
+    else if(ev.type==='audio_fail')toast('这句没念出来',2500);
   }
 }
 
@@ -3422,6 +3426,7 @@ function openComposer({ focus = true, placeholder = "问点什么…" } = {}) {
     }
   }
   if (listeningOn()) { pauseMic(); hc.pausedHf = true; }
+  hc.openedAt = Date.now();
   document.body.classList.add("composing");
   $("#hc-input").placeholder = placeholder;
   renderRefs();
@@ -3443,6 +3448,12 @@ function closeComposer({ deferResume = false } = {}) {
 $("#hc-input").addEventListener("focus", () => openComposer({ focus: false, placeholder: $("#hc-input").placeholder }));
 // 点别处、什么也没写：收起（通话中就接着听）
 const leaveIdleComposer = () => {
+  // 刚弹出来就失焦（手机补发的按下、键盘弹起时 App 窗口一闪失焦）：不算“点了别处”，把焦点放回去
+  if (document.body.classList.contains("composing") && Date.now() - (hc.openedAt || 0) < 700) {
+    if (document.activeElement === document.body || !document.activeElement) $("#hc-input").focus({preventScroll:true});
+    return;
+  }
+  if (!document.hasFocus()) return; // 整个页面失焦（切到别的 App、系统弹窗）：保持原样
   if (document.activeElement !== $("#hc-input") && !hc.take && !hc.refs.length && !$("#hc-input").value.trim()
       && $("#plus-menu").classList.contains("pm-closed")) closeComposer();
 };
@@ -3458,9 +3469,11 @@ new ResizeObserver(() => {
 }).observe($(".home-controls"));
 
 function addRefs(files) {
-  selectDockMode("message");
+  // 通话中加截图：和点“打字”一样进入通话中打字，发完回到通话（不能直接切成打字模式，否则发完回不去）
+  if (hc.mode === "call" && (state.awake || hf.connecting)) openComposer({focus:false});
+  else selectDockMode("message");
   const room = MAX_REFS - hc.refs.length;
-  if (files.length > room) toast(`一次最多 ${MAX_REFS} 张截图，多的没放进来`, 2500);
+  if (files.length > room) toast(`最多 ${MAX_REFS} 张截图`, 2000);
   hc.refs.push(...files.slice(0, Math.max(0, room)));
   if(state.status.unified_audio){stopPlayback();openComposer({focus:false});}
   renderRefs();
@@ -3504,9 +3517,9 @@ async function sendCallImages(text, refs) {
     form.append("text", text);
     refs.forEach((f) => form.append("images", f, f.name || "screenshot.jpg"));
     const res = await api(`/api/conversations/${convId}/call-input`, { method: "POST", body: form });
-    if (!liveVoice.typed(text, res.message.id)) toast("通话连接中断了，截图已保存，请重新开启通话后再问", 5000);
+    if (!liveVoice.typed(text, res.message.id)) toast("通话断了，截图已存下", 3500);
   } catch (err) {
-    toast(err.message || "截图没能发出去，请重试", 5000);
+    toast(err.message || "截图没发出去", 3500);
   }
 }
 
@@ -3514,7 +3527,7 @@ async function homeSend() {
   if (hc.mode !== "message" || hc.take) return;
   const text = $("#hc-input").value.trim();
   if (!text && !hc.refs.length) return;
-  if (state.sending) return toast("等 Iris 回答完再发");
+  if (state.sending) return toast("Iris 还在回答");
   // 只在通话中（含通话中暂停去打字）自动念回复；不在通话时只显示，点了才念
   const refs = hc.refs.splice(0), spoken = !!(state.awake && hf.on);
   hc.dictated = false;
@@ -3672,7 +3685,7 @@ async function finishDictation() {
       wav = stopRecording(true, take.capture);
       speech = take.capture.level?.speech || 0;
     }
-    if (!wav || speech < 0.2) return toast("没听到你说话，再试一次", 2000);
+    if (!wav || speech < 0.2) return toast("没听清，再说一次", 2000);
     let text = await closeLiveDictation(take, true);
     if (hc.take !== take) return;
     if (!text) { // 实时识别没成：整段再转一次
@@ -3789,7 +3802,7 @@ async function takeShare() {
   if (text) $("#hc-input").value = text.replace(/\s+/g, " ").slice(0, 2000);
   if (!state.status.unified_audio && state.awake && images.length && !text) return toast("截图挂好了：直接开口问", 2500);
   openComposer();
-  if (images.length) toast("截图放好了：打字问，或点 🎙 说出来", 3500);
+  if (images.length) toast("截图已添加", 1800);
 }
 
 function base64ToFile(b64) {
@@ -3918,7 +3931,7 @@ function hfFrame(data) {
 }
 
 function hfFinish() {
-  if (hf.voicedMs < 400) { typeof toast==='function' && toast('这段声音太短或太轻，没有发送，请再说一次',3000);return hfListen(); }
+  if (hf.voicedMs < 400) { typeof toast==='function' && toast('没听清，再说一次',2200);return hfListen(); }
   const length = hf.chunks.reduce((n, c) => n + c.length, 0);
   const samples = new Float32Array(length);
   let offset = 0;
@@ -5111,7 +5124,7 @@ async function sendText(text, image = null, audio = null, { check = true, spoken
       markFailed(userEl, text, image, audio, check);
       failTurn(err, () => { userEl.remove(); sendText(text, image, audio, { check, spoken }); });
     }
-    if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络连接失败，请检查网络后重试" : err.message, 5000);
+    if (!reportedError && (currentPage !== "home" || reply)) toast(err instanceof TypeError ? "网络断了" : err.message, 3500);
   } finally {
     if(owns())setSending(false);
     if(audioTurn===speech.turn){pcm.streaming=false;checkIdle();}
