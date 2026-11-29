@@ -1739,22 +1739,22 @@ body.graph-open #graph-layer { transform: none; }
 
 /* 复习 v5：队列放到上面，一张卡一根细竖条，多了自动换行；换一天空一格，当前这张更长（不再是左边一列横条） */
 #grouped-review-cards { flex-direction: column; gap: 0; }
-.rv-bars { flex: none; display: grid; grid-template-columns: repeat(auto-fill, 9px); grid-auto-rows: 30px; gap: 0;
-  justify-content: center; align-content: start; padding: 0 6px 4px; max-height: 124px; overflow-y: auto;
+.rv-bars { flex: none; display: grid; grid-template-columns: repeat(auto-fill, 9px); grid-auto-rows: 24px; gap: 0;
+  justify-content: center; align-content: start; padding: 0 6px 4px; max-height: 100px; overflow-y: auto;
   overscroll-behavior: contain; scrollbar-width: none; }
 .rv-bars::-webkit-scrollbar { display: none; }
-.rv-bar { position: relative; width: 9px; height: 30px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0;
+.rv-bar { position: relative; width: 9px; height: 24px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0;
   background: transparent; -webkit-tap-highlight-color: transparent; }
-.rv-bar::before { content: ""; position: absolute; left: 3px; top: 50%; width: 3px; height: 14px; margin-top: -7px; border-radius: 1.5px;
+.rv-bar::before { content: ""; position: absolute; left: 3px; top: 50%; width: 3px; height: 10px; margin-top: -5px; border-radius: 1.5px;
   background: var(--c); transition: height .3s cubic-bezier(.2,.8,.2,1), margin .3s cubic-bezier(.2,.8,.2,1), opacity .3s; }
 .rv-bar.seen::before { opacity: .22; }
 .rv-bar.redo::before { background: transparent; box-shadow: inset 0 0 0 1px var(--c); }
-.rv-bar.now::before { opacity: 1; height: 26px; margin-top: -13px; }
+.rv-bar.now::before { opacity: 1; height: 19px; margin-top: -9.5px; }
 .rv-bar:focus-visible { outline: none; }
 .rv-bar:focus-visible::before { box-shadow: 0 0 0 1.5px var(--iris-fg, var(--text)); }
-.rv-bars.dense { grid-template-columns: repeat(auto-fill, 7px); grid-auto-rows: 24px; }
-.rv-bars.dense .rv-bar { width: 7px; height: 24px; }
-.rv-bars.dense .rv-bar::before { left: 2px; height: 11px; margin-top: -5.5px; }
-.rv-bars.dense .rv-bar.now::before { height: 21px; margin-top: -10.5px; }
+.rv-bars.dense { grid-template-columns: repeat(auto-fill, 7px); grid-auto-rows: 20px; }
+.rv-bars.dense .rv-bar { width: 7px; height: 20px; }
+.rv-bars.dense .rv-bar::before { left: 2px; height: 8px; margin-top: -4px; }
+.rv-bars.dense .rv-bar.now::before { height: 15px; margin-top: -7.5px; }
 #grouped-review-cards .rv-main { flex: 1; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .rv-bar::before { transition: none; } }
