@@ -36,14 +36,15 @@
     setTimeout(() => el.remove(), 1400);
   }
 
-  // ---------- 左边小横条：今天的队列，按学的日子分组；重练的卡是空心的 ----------
+  // ---------- 上面一片小圆点：今天的队列，一张卡一个点，多了自动换行 ----------
+  // 颜色是类别；做完的变淡；重练的是空心；按学的日子隔开一点；点一下跳到那张
   function rail() {
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
-    return h("nav", { class: "rv-rail", "aria-label": "今天的队列" }, ...es.map((e, i) => {
+    return h("nav", { class: `rv-dots${es.length > 80 ? " dense" : ""}`, "aria-label": "今天的队列" }, ...es.map((e, i) => {
       const section = group(e);
       const label = section === "again" ? "再来一次" : section ? shortDay(section) : "";
-      return h("button", { type: "button", class: ["rv-tick", e.res && "seen", i === current && "now",
+      return h("button", { type: "button", class: ["rv-dot", e.res && "seen", i === current && "now",
         e.kind === "again" && "redo", i && section !== group(es[i - 1]) && "gap"].filter(Boolean).join(" "),
         style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-current": i === current ? "step" : null,
         title: label, "aria-label": `第 ${i + 1} 张 · ${label}`,
@@ -109,14 +110,10 @@
         icon(again ? ICON.done : ICON.again, again ? 2 : 1.8), "还不熟"),
       h("span", { class: "rv-grow" }),
       shown && h("button", { type: "button", class: "rv-next2", onclick: () => advance() }, icon(ICON.left), outcome(e)));
-    const oldQueue = stage.querySelector(".rv-rail");
-    const offset = oldQueue?.scrollTop || 0;
-    const refocus = oldQueue?.contains(document.activeElement);
+    const refocus = stage.querySelector(".rv-dots")?.contains(document.activeElement);
     const queue = rail();
     stage.replaceChildren(queue, h("div", { class: "rv-main" }, cardEl, actions));
-    const active = queue.querySelector(".now");
-    queue.scrollTop = Math.max(active.offsetTop + active.offsetHeight - queue.clientHeight, Math.min(offset, active.offsetTop));
-    if (refocus) active.focus({ preventScroll: true });
+    if (refocus) queue.querySelector(".now")?.focus({ preventScroll: true });
   }
 
   function reveal() {
