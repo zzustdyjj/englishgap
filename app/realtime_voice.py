@@ -99,6 +99,7 @@ class Bridge:
         self.segments = {}
         self.instructions = ''
         self.material_titles, self.material_skipped = [], []  # 这通电话带上的资料（接通时告诉前端“在读资料”）
+        self.session_updated = asyncio.Event()  # 服务器确认 session.update 生效（换资料时要等它）
         # Exactly one explicit generation owns the next response.created event.
         # Speech boundaries/empty ASR are not generation requests.
         self.response_owner = None
@@ -422,10 +423,16 @@ class Bridge:
             from .chat_context import describe_images
             self.api._pool.submit(describe_images,turn.user['id'])
             text=(text or '请看这张截图')+''.join(f'（附图{i+1}）' for i in range(len(pictures)))
-        if turn.user.get('materials'):  # 这句 @ 了资料：先把资料放进通话指令，再让 Iris 回答
+        if turn.user.get('materials'):  # 这句 @ 了资料：先把资料放进通话指令，等服务器确认换好了再让 Iris 回答
             with suppress(Exception):
                 fresh=await asyncio.wait_for(asyncio.to_thread(self.prepare),8)
-                if fresh is not None:self.instructions=fresh;self.context_revision+=1
+                if fresh is not None:
+                    self.instructions=fresh;self.context_revision+=1
+                    # 指令有二十万字节：不等 session.updated 就 response.create，模型会用旧指令回答（实测）
+                    self.session_updated.clear()
+                    await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
+                        'instructions':self.with_utterance(self.instructions)}},ensure_ascii=False)),10)
+                    await asyncio.wait_for(self.session_updated.wait(),20)
             names='、'.join('「'+x['title']+'」' for x in turn.user['materials'])
             text=(text+' ' if text else '')+f'（@ 了资料{names}，全文见系统指令）'
         await asyncio.wait_for(self.cloud.send(item_event({'role':'user','text':text})),10)
@@ -731,6 +738,7 @@ class Bridge:
                 log.warning('provider error code=%s type=%s message=%s',str(err.get('code'))[:40],str(err.get('type'))[:40],str(err.get('message'))[:160])
                 raise RuntimeError('provider_error')
             if kind=='session.updated':
+                self.session_updated.set()
                 applied=event.get('session',{}).get('turn_detection') or {}
                 self.trace('provider_mode',vad=applied.get('type'))
             if kind=='input_audio_buffer.speech_started':
