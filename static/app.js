@@ -1917,8 +1917,10 @@ function dragEnd() {
 // 只在系统返回区内侧识别右拖。交互控件优先处理自己的手势。
 const drawerControls = [
   "input, textarea, select, [contenteditable=true], [role=slider], audio, video, iframe",
-  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-bars, .pn-shield, .pn-selector, .pn-repeat",
+  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-bars, .pn-shield, .pn-selector, .pn-repeat",
 ].join(", ");
+// 这次按下已经被菜单接走（往右拖开菜单）：页面自己的横划（如复习卡片）就不要再处理
+const drawerSwipeOwns = (pointerId) => nav.drag?.pointerId === pointerId && nav.drag.axis === "x";
 function startDrawerSwipe(e, from = "page") {
   if (!e.isPrimary || e.button !== 0 || isWide() || keyboardUp() || subLevel()
       || document.body.classList.contains("drawer-open") || e.target.closest(drawerControls)
@@ -5570,7 +5572,7 @@ function renderGuide() {
     feature("Iris", "首页就是 Iris。右上角的电话按钮直接通话；中间可以打字或按话筒说；左边 ＋ 能发截图。", go("home", "去找 Iris")),
     feature("GAP 库", "所有卡按六大类放好：单词、表达、语法、语音、语篇、语用。可以按日期、类型筛选，点开看答案和当时的来龙去脉。", go("gaps", "打开 GAP 库")),
     feature("图谱 · 土星", "把所有卡画成一张图，颜色是类别，同一段对话的卡连在一起；右上角能切到土星近景。按住日历按钮上下拨换日期，底部类别左右滑换类别。", go("graph", "打开图谱")),
-    feature("复习", "先只看问题，自己想；点一下看答案。想起来了就往左划，下一张。没想起来点「还不熟」，过几张它会再来，直到你记住。问题旁的 ⓘ 能看这张卡的节奏，也能标「我已经会了」。左边的小横条是今天的卡，颜色是类别。", go("grouped-review", "去复习")),
+    feature("复习", "先只看问题，自己想；点一下看答案。想起来了就往左划，下一张。没想起来点「还不熟」，过几张它会再来，直到你记住。问题旁的 ⓘ 能看这张卡的节奏，也能标「我已经会了」。上面的细条是今天的卡：颜色是类别，空一格是换了一天；点一下或按住拖，跳到那张。", go("grouped-review", "去复习")),
     feature("资料 · 历史对话", "上传的文章、录音放在「资料」；以前每天的对话在菜单的「历史对话」里。", go("materials", "打开资料")),
     feature("私教笔记", "在设置的「人设与教学原则」「关于我」里，写下你的目标和偏好，Iris 每次都会读到；她观察到的也会记在这里，你可以改。", null),
     h("section", { class: "guide-card" }, h("h3", {}, "手势"),
