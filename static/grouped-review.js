@@ -37,7 +37,10 @@
   }
 
   // ---------- 上面一排细竖条：今天的队列，一张卡一条，多了自动换行 ----------
-  // 颜色是类别；做完的变淡；重练的是空心；换一天学的卡之间空一格；当前这张更长；点一下跳到那张
+  // 颜色是类别；做完的变淡；重练的是空心；换一天学的卡之间空一格。
+  // 当前这张最长，两边依次变短，像一道起伏；换卡时条不重建，只改长短，所以能平滑过渡。
+  // 点一下跳到那张；按住左右拖，经过哪条就到哪张。
+  const WAVE = [1, .62, .32, .12]; // 离当前 0、1、2、3 张时多出来的长度比例
   function rail() {
     const es = entries();
     const group = e => e.kind === "again" ? "again" : byId.get(e.id)?.learnedOn;
@@ -46,13 +49,48 @@
       const section = group(e);
       if (i && section !== group(es[i - 1])) cells.push(h("span", { class: "rv-bar-gap", "aria-hidden": "true" }));
       const label = section === "again" ? "再来一次" : section ? shortDay(section) : "";
-      cells.push(h("button", { type: "button", class: ["rv-bar", e.res && "seen", i === current && "now",
-        e.kind === "again" && "redo"].filter(Boolean).join(" "),
-        style: `--c:${colorOf(byId.get(e.id) || {})}`, "aria-current": i === current ? "step" : null,
-        "aria-label": `第 ${i + 1} 张 · ${label}`,
-        onclick: () => { if (current !== i) { current = i; haptic("tick"); render(); } } }));
+      cells.push(h("button", { type: "button", class: "rv-bar", "data-i": i, style: `--c:${colorOf(byId.get(e.id) || {})}`,
+        "aria-label": `第 ${i + 1} 张 · ${label}`, onclick: () => jump(i) }));
     });
-    return h("nav", { class: `rv-bars${cells.length > 120 ? " dense" : ""}`, "aria-label": "今天的队列" }, ...cells);
+    const nav = h("nav", { class: `rv-bars${cells.length > 120 ? " dense" : ""}`, "aria-label": "今天的队列" }, ...cells);
+    nav.dataset.sig = es.map(e => e.id + e.kind).join(",");
+    dragBars(nav);
+    return nav;
+  }
+  function paintRail(nav) {
+    const es = entries();
+    nav.querySelectorAll(".rv-bar").forEach(b => {
+      const i = +b.dataset.i, e = es[i], d = Math.abs(i - current);
+      b.className = ["rv-bar", e.res && "seen", i === current && "now", e.kind === "again" && "redo"].filter(Boolean).join(" ");
+      b.style.setProperty("--w", WAVE[d] ?? 0);
+      if (i === current) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    });
+  }
+  function jump(i) {
+    if (i === current || !entries()[i]) return;
+    current = i; haptic("tick"); render();
+  }
+  // 按住拖：找手指最近的那条（同一行优先），不用正好压在 3px 的条上
+  function dragBars(nav) {
+    let id = null;
+    const pick = (x, y) => {
+      let best = null, min = Infinity;
+      for (const b of nav.querySelectorAll(".rv-bar")) {
+        const r = b.getBoundingClientRect();
+        const d = Math.abs(x - (r.left + r.width / 2)) + 3 * Math.abs(y - (r.top + r.height / 2));
+        if (d < min) { min = d; best = b; }
+      }
+      if (best) jump(+best.dataset.i);
+    };
+    nav.addEventListener("pointerdown", e => {
+      if (e.button) return;
+      id = e.pointerId; nav.setPointerCapture(id); nav.classList.add("dragging");
+      pick(e.clientX, e.clientY);
+    });
+    nav.addEventListener("pointermove", e => { if (e.pointerId === id) pick(e.clientX, e.clientY); });
+    const end = e => { if (e.pointerId === id) { id = null; nav.classList.remove("dragging"); } };
+    nav.addEventListener("pointerup", end);
+    nav.addEventListener("pointercancel", end);
   }
 
   // 同一段对话里的别的卡（拓展里折叠着）
@@ -113,10 +151,13 @@
         icon(again ? ICON.done : ICON.again, again ? 2 : 1.8), "还不熟"),
       h("span", { class: "rv-grow" }),
       shown && h("button", { type: "button", class: "rv-next2", onclick: () => advance() }, icon(ICON.left), outcome(e)));
-    const refocus = stage.querySelector(".rv-bars")?.contains(document.activeElement);
-    const queue = rail();
-    stage.replaceChildren(queue, h("div", { class: "rv-main" }, cardEl, actions));
-    if (refocus) queue.querySelector(".now")?.focus({ preventScroll: true });
+    // 队列没变（同样的卡、同样的顺序）就留着原来的条，只改长短和状态，起伏才能滑过去
+    let queue = stage.querySelector(".rv-bars");
+    const main = h("div", { class: "rv-main" }, cardEl, actions);
+    if (queue && queue.dataset.sig === es.map(x => x.id + x.kind).join(",")) stage.querySelector(".rv-main").replaceWith(main);
+    else { const refocus = queue?.contains(document.activeElement); queue = rail(); stage.replaceChildren(queue, main); if (refocus) queue.dataset.refocus = "1"; }
+    paintRail(queue);
+    if (queue.dataset.refocus) { delete queue.dataset.refocus; queue.querySelector(".now")?.focus({ preventScroll: true }); }
   }
 
   function reveal() {
