@@ -487,6 +487,7 @@ export function createGapMap(root, graph, options) {
   }
   const local = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   canvas.addEventListener("pointerdown", e => {
+    options.drawerPointer?.(e);
     canvas.setPointerCapture(e.pointerId);
     const [x, y] = local(e);
     pts.set(e.pointerId, {x, y});
@@ -501,7 +502,7 @@ export function createGapMap(root, graph, options) {
     }
   }, on);
   canvas.addEventListener("pointermove", e => {
-    if (!pts.has(e.pointerId)) return;
+    if (!pts.has(e.pointerId) || options.drawerPointer?.(e)) return;
     const [x, y] = local(e);
     pts.set(e.pointerId, {x, y});
     const g = gesture;
@@ -538,13 +539,14 @@ export function createGapMap(root, graph, options) {
   }
   function up(e) {
     if (!pts.has(e.pointerId)) return;
+    const drawerClaimed = options.drawerPointer?.(e);
     pts.delete(e.pointerId);
     const g = gesture;
     if (g?.type === "pinch") { gesture = pts.size ? {type: "none"} : null; if (!pts.size) settleBounds(); return; }
     if (!g || g.type !== "one") { if (!pts.size) { gesture = null; settleBounds(); } return; }
     release();
     gesture = null;
-    if (e.type === "pointercancel") { settleBounds(); return; }
+    if (drawerClaimed || e.type === "pointercancel") { settleBounds(); return; }
     const [x, y] = local(e);
     if (!g.moved && performance.now() - g.t0 < 450) {
       if (g.node) select(g.node);

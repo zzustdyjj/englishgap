@@ -798,7 +798,10 @@ document.addEventListener('pointerdown', e => {
 },true);
 // ---------- 手势：抓住土星转；在星空里往右划回 Iris；点石头 ----------
 const pointer = { down: false };
+const drawerPointer = hosted ? window.parent.graphDrawerPointer : null;
 canvas.addEventListener("pointerdown", (e) => {
+  drawerPointer?.(e);
+  if (!e.isPrimary) return;
   canvas.setPointerCapture?.(e.pointerId);
   near.vel = 0;
   Object.assign(pointer, { down: true, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, st: performance.now(), moved: false,
@@ -806,7 +809,7 @@ canvas.addEventListener("pointerdown", (e) => {
   view.velX = view.velY = 0;
 });
 canvas.addEventListener("pointermove", (e) => {
-  if (!pointer.down) return;
+  if (!e.isPrimary || !pointer.down || drawerPointer?.(e)) return;
   const tx = e.clientX - pointer.sx, ty = e.clientY - pointer.sy;
   if (!pointer.moved && Math.hypot(tx, ty) > 8) {
     pointer.moved = true;
@@ -829,8 +832,9 @@ canvas.addEventListener("pointermove", (e) => {
   pointer.x = e.clientX; pointer.y = e.clientY;
 });
 function endPointer(e, cancelled) {
-  if (!pointer.down) return;
+  if (!e.isPrimary || !pointer.down) return;
   pointer.down = false;
+  if (drawerPointer?.(e)) return;
   const dx = e.clientX - pointer.sx, dy = e.clientY - pointer.sy;
   if (!embedded && (pointer.sx < EDGE() || !pointer.onSaturn) && dx > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) return goHome();
   if (!pointer.moved && !cancelled) tap(e.clientX, e.clientY);

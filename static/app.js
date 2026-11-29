@@ -1878,14 +1878,17 @@ function dragMove(x, y) {
   if (!d) return;
   const dx = x - d.x0, dy = y - d.y0;
   if (!d.axis) {
-    if (Math.hypot(dx, dy) < 10) return;
-    const directed = d.from === "drawer" ? -dx : dx;
-    if (directed <= Math.abs(dy) * 1.35 || !document.getSelection()?.isCollapsed) {
+    if (Math.hypot(dx, dy) < 6) return;
+    const closing = d.from === "drawer" && document.body.classList.contains("drawer-open");
+    const directed = closing ? -dx : dx;
+    if (directed < -6 || Math.abs(dy) > Math.abs(dx) * 1.2 || !document.getSelection()?.isCollapsed) {
       nav.drag = null;
       navGo();
       return;
     }
+    if (directed < 6 || directed <= Math.abs(dy)) return;
     d.axis = "x";
+    window.TapControl?.claim(d.pointerId);
     exitArmedAt = null;
   }
   const now = performance.now();
@@ -1899,7 +1902,6 @@ function dragEnd() {
   const d = nav.drag;
   nav.drag = null;
   if (!d || d.axis !== "x") { navGo(); return; } // 只是点了一下（没拖）：滑到一半被按停的动画接着走完
-  window.TapControl?.claim(d.pointerId);
   learnedSwipe();
   const v = performance.now() - d.lt < 100 ? d.vx : 0; // 停住后再松手，不沿用前面那次甩动速度。
   let dest;
@@ -1911,18 +1913,36 @@ function dragEnd() {
 }
 // 只在系统返回区内侧识别右拖。交互控件优先处理自己的手势。
 const drawerControls = [
-  "button:not(.set-row), .set-row[role=switch], a, input, textarea, select, [contenteditable=true], [role=slider], video, iframe, #graph-layer canvas",
-  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-rail, .pn-line, .pn-selector",
+  "input, textarea, select, [contenteditable=true], [role=slider], audio, video, iframe",
+  "#home-bar, .sheet, .cat-pills, .grouped-review-tabs, .rv-card2, .rv-rail, .pn-shield, .pn-selector, .pn-repeat",
 ].join(", ");
-function startDrawerSwipe(e) {
+function startDrawerSwipe(e, from = "page") {
   if (!e.isPrimary || e.button !== 0 || isWide() || keyboardUp() || subLevel()
       || document.body.classList.contains("drawer-open") || e.target.closest(drawerControls)
       || !document.getSelection()?.isCollapsed) return;
   const inset = parseFloat(document.documentElement.style.getPropertyValue("--system-gesture-left"));
-  const start = Math.max(0, Number.isFinite(inset) ? inset : 24) + 4;
-  if (e.clientX >= start && e.clientX < start + 36) {
-    dragStart("page", e.clientX, e.clientY, e.pointerId);
+  const start = Math.max(0, Number.isFinite(inset) ? inset : 24);
+  if (e.clientX >= start && e.clientX < start + Math.min(112, innerWidth * 0.28)) {
+    dragStart(from, e.clientX, e.clientY, e.pointerId);
   }
+}
+// Both graph canvases keep their normal pointerdown and capture, so taps and
+// two-finger gestures still work. Only a single rightward drag moves the drawer.
+function graphDrawerPointer(e) {
+  if (e.type === "pointerdown") {
+    if (e.isPrimary) startDrawerSwipe(e, "canvas");
+    else if (nav.drag?.from === "canvas") { nav.drag = null; navGo(); }
+    return false;
+  }
+  const d = nav.drag;
+  if (d?.from !== "canvas" || d.pointerId !== e.pointerId) return false;
+  if (e.type === "pointermove") {
+    dragMove(e.clientX, e.clientY);
+    return !!nav.drag;
+  }
+  if (e.type === "pointerup") dragEnd();
+  else { nav.drag = null; navGo(); }
+  return d.axis === "x";
 }
 $("#home-menu").addEventListener("click", () => toggleDrawer());
 $("#home").addEventListener("pointerdown", startDrawerSwipe);
@@ -1936,8 +1956,8 @@ for (const el of [$("#drawer"), $("#drawer-backdrop")]) {
       dragStart("drawer", e.clientX, e.clientY, e.pointerId);
   });
 }
-addEventListener("pointermove", e => { if (nav.drag?.pointerId === e.pointerId) dragMove(e.clientX,e.clientY); });
-addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId) dragEnd(); });
+addEventListener("pointermove", e => { if (nav.drag?.pointerId === e.pointerId && nav.drag.from !== "canvas") dragMove(e.clientX,e.clientY); });
+addEventListener("pointerup", e => { if (nav.drag?.pointerId === e.pointerId && nav.drag.from !== "canvas") dragEnd(); });
 addEventListener("pointercancel", e => {
   if (nav.drag?.pointerId !== e.pointerId) return;
   nav.drag = null; navGo(); // 交给系统竖向滚动后，暂停的动画也要继续。
@@ -1956,7 +1976,7 @@ function saturnShowMsg() {
 }
 function saturnMount() {
   if (saturnFrame) return;
-  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261129-nav1", title: "GAP：土星近景" });
+  saturnFrame = h("iframe", { src: "/static/saturn.html?hosted=1&v=20261129-drawer2", title: "GAP：土星近景" });
   $("#graph-saturn").append(saturnFrame);
 }
 function saturnShow() {
@@ -2428,6 +2448,7 @@ document.addEventListener('selectionchange',()=>{
 document.addEventListener('selectstart',e=>{
   const msg=e.target.parentElement?.closest(messageSelector)||e.target.closest?.(messageSelector);
   if(msg){
+    if (nav.drag?.axis === "x") { e.preventDefault(); return; }
     if(nav.drag){nav.drag=null;navGo();}
     if(msg!==messageTools?.bubble)closeMessageTools(); // 同一条：真选中了文字时由 selectionchange 收起
   }
@@ -4159,7 +4180,7 @@ function graphMount() {
   graphMount.pending = true;
   status.hidden = false; status.textContent = "正在打开图谱…";
   graphData ??= api("/api/gap-graph");
-  Promise.all([import("/static/gap-map.js?v=live2"), graphData]).then(([module, graph]) => {
+  Promise.all([import("/static/gap-map.js?v=drawer2"), graphData]).then(([module, graph]) => {
     graphMount.pending = false;
     if (request !== gapMapRequest || gapMap) return;
     gapMap = module.createGapMap($("#graph-stage"), graph, {
@@ -4179,6 +4200,7 @@ function graphMount() {
         filter: (f) => { saturnFilter = { type: "saturn:filter", category: f.category || null, day: f.day || null }; saturnTell(saturnFilter); },
       },
       haptic: () => haptic("tick"),
+      drawerPointer: graphDrawerPointer,
       menu: () => toggleDrawer(),
       loaded: () => { status.hidden = true; },
     });
