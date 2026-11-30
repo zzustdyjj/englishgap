@@ -1932,6 +1932,28 @@ function startDrawerSwipe(e, from = "page") {
     dragStart(from, e.clientX, e.clientY, e.pointerId);
   }
 }
+// 旧版安卓 App（1.0.12 及更早）在左边缘中间留了一段 200dp 给网页：系统返回在那段划不出来，
+// 触摸反而送到网页，而网页只在更靠里的地方接菜单手势，于是贴边划什么也不发生。1.0.14 起已去掉这段。
+// 旧版 App 里，网页把从边缘起手的右划当成系统返回，走同一个 irisBack()：关浮层、回上一层、再按一次退出。
+let legacyEdge = false, edgeBack = null;
+setTimeout(() => irisPlugin()?.appInfo?.().then((r) => {
+  const v = String(r?.version || "").split(".").map(Number);
+  legacyEdge = v.length >= 3 && v.every(Number.isFinite) && v[0] * 1e6 + v[1] * 1e3 + v[2] < 1000014;
+}).catch(() => {}), 0);
+addEventListener("pointerdown", (e) => {
+  edgeBack = null;
+  if (!legacyEdge || !e.isPrimary || e.pointerType !== "touch") return;
+  const inset = parseFloat(document.documentElement.style.getPropertyValue("--system-gesture-left"));
+  if (e.clientX < Math.max(16, Number.isFinite(inset) ? inset : 24)) edgeBack = { id: e.pointerId, x: e.clientX, y: e.clientY };
+}, true);
+addEventListener("pointermove", (e) => {
+  if (edgeBack?.id !== e.pointerId) return;
+  const dx = e.clientX - edgeBack.x, dy = Math.abs(e.clientY - edgeBack.y);
+  if (dy > 40 && dy > dx) { edgeBack = null; return; }
+  if (dx > 48 && dx > dy * 1.5) { edgeBack = null; haptic("tick"); window.irisBack(); }
+}, true);
+for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => { edgeBack = null; }, true);
+
 // Both graph canvases keep their normal pointerdown and capture, so taps and
 // two-finger gestures still work. Only a single rightward drag moves the drawer.
 function graphDrawerPointer(e) {
