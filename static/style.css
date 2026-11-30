@@ -1820,7 +1820,8 @@ body.graph-open #graph-layer { transform: none; }
 .ll-intro { margin: 4px 0 14px; line-height: 1.6; }
 .ll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .ll-item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; }
-.ll-item-title { font-weight: 600; line-height: 1.4; }
+.ll-item { min-width: 0; }
+.ll-item-title { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .ll-item-meta { font-size: 13px; margin-top: 4px; }
 .ll-go-mat { margin-top: 12px; }
 .ll-player { position: sticky; top: calc(var(--top-h) + var(--sat)); z-index: 3; background: var(--bg);

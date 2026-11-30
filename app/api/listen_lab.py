@@ -146,7 +146,9 @@ def lab_list(db: Session = Depends(get_db)):
     rows = db.execute(select(Material.id, Material.title, Material.kind, Material.created_at, Material.part_label,
                              func.json_extract(Material.listen, "$.duration"),
                              func.json_array_length(Material.listen, "$.sentences"))
-                      .where(Material.listen.is_not(None), Material.status == "ready").order_by(Material.id.desc())).all()
+                      .where(Material.listen.is_not(None), Material.status == "ready",
+                             func.coalesce(func.json_array_length(Material.listen, "$.sentences"), 0) > 0)
+                      .order_by(Material.id.desc())).all()
     states = {r.material_id: r.data or {} for r in db.scalars(select(ListenLab)).all()}
     out = []
     for mid, title, kind, created, part_label, duration, count in rows:
