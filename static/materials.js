@@ -95,8 +95,9 @@ function renderMaterialList(list) {
       h("div", { class: "mat-main" }, h("div", { class: "mat-title" }, u.name),
         h("div", { class: "mat-meta" }, u.error ? h("span", { class: "mat-bad" }, u.error) : `上传中 ${u.pct}%`),
         !u.error && h("div", { class: "mat-bar" }, h("i", { style: `width:${u.pct}%` }))),
-      u.error && h("button", { class: "ghost small", type: "button",
-        onclick: () => { mat.uploads = mat.uploads.filter((x) => x !== u); loadMaterials(); } }, "知道了")));
+      u.error ? h("button", { class: "ghost small", type: "button",
+        onclick: () => { mat.uploads = mat.uploads.filter((x) => x !== u); loadMaterials(); } }, "知道了")
+        : h("button", { class: "ghost small", type: "button", onclick: () => cancelUpload(u) }, "取消")));
   }
   // 同一个文件切成的几份收在一起
   const groups = new Map();
@@ -142,7 +143,8 @@ function materialRow(m) {
     h("div", { class: "mat-main" },
       h("div", { class: "mat-title" }, m.title),
       h("div", { class: "mat-meta" }, meta, status),
-      m.status === "failed" && m.error && h("div", { class: "mat-meta mat-bad" }, m.error)));
+      m.status === "failed" && m.error && h("div", { class: "mat-meta mat-bad" }, m.error)),
+    matBusy(m) ? h("button", { class: "ghost small", type: "button", onclick: (e) => { e.stopPropagation(); cancelProcessing(m); } }, "取消") : null);
 }
 
 function openMaterial(id, seg = null) {
@@ -159,11 +161,27 @@ function openMaterial(id, seg = null) {
 
 $("#mat-upload-btn").addEventListener("click", () => $("#mat-file").click());
 $("#mat-file").setAttribute("accept", MAT_ACCEPT);
-$("#mat-file").addEventListener("change", (e) => {
+$("#mat-file").addEventListener("change", async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
-  for (const f of files) uploadMaterial(f);
+  if (files.length && (await confirmUpload(files))) for (const f of files) uploadMaterial(f);
 });
+
+const fmtBytes = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(n >= 10 << 20 ? 0 : 1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+// 选好文件先确认一次：处理要用模型（扫描页识别、转写），点错了会白花时间和钱
+function confirmUpload(files) {
+  const total = files.reduce((a, f) => a + f.size, 0);
+  const body = h("div", { class: "up-confirm" },
+    h("ul", { class: "up-files" }, ...files.map((f) => h("li", {},
+      h("span", { class: "mat-icon", "aria-hidden": "true" }, MAT_ICON[guessKind(f.name, f.type || "")] || "📄"),
+      h("span", { class: "up-name" }, f.name),
+      h("span", { class: "up-size" }, fmtBytes(f.size))))),
+    h("p", { class: "muted" }, total > 20 << 20
+      ? "文件比较大。扫描的书、长音频处理起来要花不少时间和费用，确认是要用的再传。上传和处理途中都可以取消。"
+      : "上传后服务器会把它转成文字，途中可以取消。"));
+  return chooseDialog(body, [{ label: "取消", value: false }, { label: "上传并处理", value: true, class: "primary" }],
+    { title: files.length > 1 ? `上传并处理这 ${files.length} 个文件？` : "上传并处理？" });
+}
 
 function guessKind(name, type) {
   const ext = (name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
@@ -178,33 +196,59 @@ function guessKind(name, type) {
 const listShown = () => currentPage === "materials" && mat.current == null;
 
 async function uploadMaterial(file) {
-  const u = { name: file.name, kind: guessKind(file.name, file.type || ""), pct: 0, error: "" };
+  const u = { name: file.name, kind: guessKind(file.name, file.type || ""), pct: 0, error: "", ctrl: new AbortController(), uid: null, cancelled: false };
+  const signal = u.ctrl.signal;
   mat.uploads.push(u);
   if (listShown()) loadMaterials();
   try {
-    const start = await api("/api/materials/uploads", jsonBody("POST", { filename: file.name, size: file.size }));
+    const start = await api("/api/materials/uploads", { ...jsonBody("POST", { filename: file.name, size: file.size }), signal });
+    u.uid = start.upload_id;
+    if (u.cancelled) return cancelUpload(u);
     const step = start.slice;
     for (let off = 0; off < file.size; off += step) {
       for (let tries = 1; ; tries++) {
         try {
-          await api(`/api/materials/uploads/${start.upload_id}?offset=${off}`, { method: "PUT", body: file.slice(off, off + step) });
+          await api(`/api/materials/uploads/${start.upload_id}?offset=${off}`, { method: "PUT", body: file.slice(off, off + step), signal });
           break;
         } catch (err) {
-          if (tries >= 3) throw err; // 网络抖一下：同一片重传，服务器会跳过已经收到的
+          if (u.cancelled || tries >= 3) throw err; // 网络抖一下：同一片重传，服务器会跳过已经收到的
           await new Promise((r) => setTimeout(r, 1200 * tries));
         }
       }
+      if (u.cancelled) return;
       u.pct = Math.min(99, Math.round(((off + step) / file.size) * 100));
       if (listShown()) renderUploadProgress(u);
     }
-    const m = await api(`/api/materials/uploads/${start.upload_id}/finish`, { method: "POST" });
+    const m = await api(`/api/materials/uploads/${start.upload_id}/finish`, { method: "POST", signal });
+    if (u.cancelled) { api(`/api/materials/${m.id}`, { method: "DELETE" }).catch(() => {}); return; } // 正好传完才点的取消：连同刚开始的处理一起删
     mat.watch.set(m.id, m.title);
     mat.uploads = mat.uploads.filter((x) => x !== u);
   } catch (err) {
+    if (u.cancelled) return;
     u.error = err.message || "上传失败";
   }
   if (listShown()) loadMaterials();
   else if (u.error) toast(`「${u.name}」${u.error}`, 5000);
+}
+
+// 上传途中取消：停掉正在传的那一片，让服务器删掉收到的半截
+function cancelUpload(u) {
+  u.cancelled = true;
+  u.ctrl.abort();
+  if (u.uid) api(`/api/materials/uploads/${u.uid}`, { method: "DELETE" }).catch(() => {});
+  mat.uploads = mat.uploads.filter((x) => x !== u);
+  toast(`已取消上传「${u.name}」`);
+  if (listShown()) loadMaterials();
+}
+
+// 处理途中取消：删掉这份资料，服务器发现它没了就不再接着识别、转写
+async function cancelProcessing(m) {
+  if (!(await chooseDialog(`停止处理「${m.title}」？\n\n已经处理的部分不会保留，要用的话得重新上传。`,
+    [{ label: "继续处理", value: false }, { label: "停止并删除", value: true, class: "btn-danger" }]))) return;
+  mat.watch.delete(m.id);
+  try { await api(`/api/materials/${m.id}`, { method: "DELETE" }); toast("已停止处理"); }
+  catch (err) { toast(err.message || "没停下来，再试一次"); }
+  loadMaterials();
 }
 // 只改进度条，不整页重画（上传期间列表还在轮询）
 function renderUploadProgress(u) {

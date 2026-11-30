@@ -2095,6 +2095,15 @@ async def put_material_slice(upload_id: str, offset: int, request: Request):
         raise HTTPException(400, str(e))
 
 
+@app.delete("/api/materials/uploads/{upload_id}")
+def cancel_material_upload(upload_id: str):
+    try:
+        material_files.cancel_upload(upload_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 @app.post("/api/materials/uploads/{upload_id}/finish")
 def finish_material_upload(upload_id: str, db: Session = Depends(get_db)):
     try:

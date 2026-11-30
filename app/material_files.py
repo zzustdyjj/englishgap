@@ -119,6 +119,14 @@ def finish_upload(uid: str) -> tuple[dict, Path]:
     return info, final
 
 
+def cancel_upload(uid: str):
+    """上传途中取消：收到的半截文件直接删掉。"""
+    if not re.fullmatch(r"[a-f0-9]{32}", uid):
+        raise ValueError("上传编号不对")
+    for suffix in (".json", ".part"):
+        (_incoming() / f"{uid}{suffix}").unlink(missing_ok=True)
+
+
 def drop_stale_uploads(max_age_hours: int = 24):
     import time
     cutoff = time.time() - max_age_hours * 3600
@@ -133,9 +141,21 @@ def start(material_id: int, path: Path):
     materials._jobs.submit(_run, material_id, path)
 
 
+class _Cancelled(Exception):
+    """处理中途用户删了这份资料：后面的识别、转写都不再做（不再花钱）。"""
+
+
+def _check(material_id: int):
+    with SessionLocal() as s:
+        if s.get(Material, material_id) is None:
+            raise _Cancelled()
+
+
 def _run(material_id: int, path: Path):
     try:
         _process(material_id, path)
+    except _Cancelled:
+        log.info("material_process_cancelled id=%s", material_id)
     except Exception as e:  # noqa: BLE001  任何错都让用户看到，而不是一直“处理中”
         log.exception("material_process_failed id=%s", material_id)
         msg = str(e) if isinstance(e, (materials.DocumentError, ValueError)) else f"处理失败：{type(e).__name__}"
@@ -204,6 +224,7 @@ def _pdf(material_id: int, path: Path) -> list[dict]:
         render = threading.Lock()  # PyMuPDF 同一份文档不能多线程同时渲染：渲染排队，抄写并行
 
         def ocr(i):
+            _check(material_id)
             with render:
                 png = doc[i].get_pixmap(dpi=150).tobytes("png")
             image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}
@@ -331,6 +352,7 @@ def _media(material_id: int, path: Path):
         _progress(material_id, "转写", 0, n)
 
         def run(k):
+            _check(material_id)
             with pcm_path.open("rb") as f:
                 f.seek(k * step)
                 return k, clips._recognize(f.read(step), rate)
@@ -341,6 +363,9 @@ def _media(material_id: int, path: Path):
             results[k] = ws
             done += 1
             _progress(material_id, "转写", done, n)
+    except BaseException:
+        listen_path.unlink(missing_ok=True)
+        raise
     finally:
         pcm_path.unlink(missing_ok=True)
     words = [{"t": w["t"], "p": w.get("p") or "", "b": w["b"] + k * 60, "e": w["e"] + k * 60}
