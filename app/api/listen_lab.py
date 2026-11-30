@@ -4,6 +4,7 @@
 这里只存这个用户的精听状态（ListenLab），讲解和问答都按需调用模型，结果存起来不重复花钱。"""
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -105,6 +106,11 @@ def _context(m: Material, i: int, before: int = 3, after: int = 2) -> str:
     return "\n".join(lines)
 
 
+def _plain(v) -> str:
+    """讲解是一行字：去掉模型顺手加的 Markdown 粗体、斜体。"""
+    return re.sub(r"\*{1,2}([^*]+)\*{1,2}", r"\1", str(v or "")).strip()
+
+
 def _word_notes(text: str) -> list[dict]:
     """模型有时给一个 {"words": [...]}，有时一词一个 {...} 连着写：都收下。"""
     dec, out, pos = json.JSONDecoder(), [], 0
@@ -195,8 +201,7 @@ def lab_explain(material_id: int, body: ExplainIn, db: Session = Depends(get_db)
             except (TypeError, ValueError):
                 continue
             if k in todo:
-                have[str(k)] = {"sound": str(w.get("sound") or "").strip(), "meaning": str(w.get("meaning") or "").strip(),
-                                "phrase": str(w.get("phrase") or "").strip()}
+                have[str(k)] = {key: _plain(w.get(key)) for key in ("sound", "meaning", "phrase")}
         notes[str(body.i)] = have
         data["notes"] = notes
         row.data = data
@@ -230,7 +235,7 @@ def lab_ask(material_id: int, body: AskIn, db: Session = Depends(get_db)):
                 + ("之前的问答：\n" + "\n".join(f"问：{x['q']}\n答：{x['a']}" for x in prior) + "\n\n" if prior else "")
                 + f"他现在问：{body.q}")
     try:
-        answer = _call(ASK_SYSTEM, text, clip).strip()
+        answer = re.sub(r"^\s*Iris\s*[:：]\s*", "", _call(ASK_SYSTEM, text, clip).strip())
     except llm.LLMError as e:
         raise HTTPException(502, f"Iris 没回上来：{str(e)[:120]}")
     item = {"i": body.i, "q": body.q.strip(), "a": answer, "t": time.time()}

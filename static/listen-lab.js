@@ -261,7 +261,7 @@ const ListenLab = (() => {
 
   function qaNodes(list, key) {
     const out = list.map((x) => h("div", { class: "ll-qa", onclick: (e) => e.stopPropagation() },
-      h("div", { class: "ll-q" }, x.q), h("div", { class: "ll-a" }, x.a)));
+      h("div", { class: "ll-q" }, x.q), h("div", { class: "ll-a" }, ...renderMarkdown(x.a))));
     if (st.pending.has(key)) out.push(h("div", { class: "ll-qa" }, h("div", { class: "ll-a muted" }, "Iris 在想…")));
     return out;
   }

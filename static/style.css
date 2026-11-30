@@ -1876,7 +1876,8 @@ body.graph-open #graph-layer { transform: none; }
 .ll-qa { margin-top: 8px; font-size: 14px; line-height: 1.6; cursor: default; }
 .ll-q { color: var(--muted); }
 .ll-q::before { content: "问："; }
-.ll-a { border-left: 3px solid var(--border); padding-left: 10px; margin-top: 2px; white-space: pre-wrap; }
+.ll-a { border-left: 3px solid var(--border); padding-left: 10px; margin-top: 2px; }
+.ll-a p { margin: 0 0 4px; } .ll-a ul, .ll-a ol { margin: 0 0 4px; padding-left: 20px; }
 .ll-general { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
 .ll-stuck-item { background: var(--card); border-color: var(--border); margin-bottom: 8px; }
 .ll-stuck-words { font-size: 13px; margin-top: 4px; line-height: 1.6; }
