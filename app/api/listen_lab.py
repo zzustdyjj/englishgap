@@ -2,6 +2,7 @@
 
 资料来自「资料」里的音频 / 视频（处理时已切好句子、每个词带时间，存在 Material.listen）。
 这里只存这个用户的精听状态（ListenLab），讲解和问答都按需调用模型，结果存起来不重复花钱。"""
+import json
 import os
 import subprocess
 import tempfile
@@ -104,6 +105,24 @@ def _context(m: Material, i: int, before: int = 3, after: int = 2) -> str:
     return "\n".join(lines)
 
 
+def _word_notes(text: str) -> list[dict]:
+    """模型有时给一个 {"words": [...]}，有时一词一个 {...} 连着写：都收下。"""
+    dec, out, pos = json.JSONDecoder(), [], 0
+    while (start := text.find("{", pos)) != -1:
+        try:
+            obj, pos = dec.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if isinstance(obj, dict):
+            out.extend(x for x in obj.get("words") or [] if isinstance(x, dict))
+            if "k" in obj:
+                out.append(obj)
+    if not out:
+        raise llm.LLMError(f"模型没有按格式返回：{text[:120]}")
+    return out
+
+
 def _call(system: str, text: str, clip: Path | None) -> str:
     content = [{"type": "text", "text": text}]
     if clip is not None:
@@ -167,7 +186,7 @@ def lab_explain(material_id: int, body: ExplainIn, db: Session = Depends(get_db)
         text = (f"资料：{m.title}\n\n这一句（▶）和前后几句：\n{_context(m, body.i)}\n\n"
                 f"这一句按词编号：{' '.join(f'{k}:{w[2]}' for k, w in enumerate(s['w']))}\n\n他标出的词：\n{listed}")
         try:
-            got = llm.parse_json(_call(EXPLAIN_SYSTEM, text, _clip(m, s))).get("words") or []
+            got = _word_notes(_call(EXPLAIN_SYSTEM, text, _clip(m, s)))
         except llm.LLMError as e:
             raise HTTPException(502, f"讲解没出来：{str(e)[:120]}")
         for w in got:
