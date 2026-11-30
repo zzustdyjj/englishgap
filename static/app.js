@@ -3824,14 +3824,20 @@ $("#plus-btn").addEventListener("click", (e) => {
   if ($("#plus-menu").classList.contains("pm-closed")) $("#plus-menu").replaceChildren(...PLUS_ITEMS);
   $("#plus-menu").classList.toggle("pm-closed");
 });
-document.addEventListener("click", (e) => {
-  // 菜单项可能在本次点击中被加载状态替换，仍按事件开始时的路径判断内外。
+// 点空白处收起 ＋ 菜单。用按下（捕获阶段）判断：首页背景、字幕等地方的触摸手势不一定会产生 click，
+// 只靠 click 时点空白经常收不起来。这一下只用来收菜单，紧跟着的那次 click 吞掉，免得顺手触发底下的东西。
+let plusSwallowClick = 0;
+document.addEventListener("pointerdown", (e) => {
   const path = e.composedPath();
-  if (!$("#plus-menu").classList.contains("pm-closed") && !path.includes($("#plus-menu")) && !path.includes($("#plus-btn"))) {
-    closePlusMenu();
-    if (hc.callTyping) setTimeout(leaveIdleComposer, 0); // 通话中打开 ＋ 又点了空白处：回到通话
-  }
-});
+  if ($("#plus-menu").classList.contains("pm-closed") || path.includes($("#plus-menu")) || path.includes($("#plus-btn"))) return;
+  closePlusMenu();
+  plusSwallowClick = Date.now();
+  if (hc.callTyping) setTimeout(leaveIdleComposer, 0); // 通话中打开 ＋ 又点了空白处：回到通话
+}, true);
+document.addEventListener("click", (e) => {
+  if (plusSwallowClick && Date.now() - plusSwallowClick < 600) { e.stopPropagation(); e.preventDefault(); }
+  plusSwallowClick = 0;
+}, true);
 $("#plus-menu").addEventListener("click", (e) => {
   const act = e.target.closest("button[data-plus]")?.dataset.plus;
   if (!act) return;
