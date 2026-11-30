@@ -69,6 +69,7 @@ function showPage(name, { messageId = null } = {}) {
   requestAnimationFrame(() => requestAnimationFrame(syncTopbar));  // 换了页面，顶栏按新页面的滚动位置显示
   if (currentPage === "gaps" && name !== "gaps") gapBranchFilter = null;
   if (currentPage === "graph" && name !== "graph") { closeGraph(); graphUnmount(); }
+  if (currentPage === "listen" && name !== "listen") window.ListenLab?.leave(); // 听力：离开就停
   closeMessageTools();
   window.MessageActions?.close();
   resetSubNavigation();
@@ -5813,6 +5814,7 @@ function subLevel() {
     return { title: state.dayTitle || PAGES.history.title, back: loadHistory };
   }
   if (currentPage === "pronunciation") return PAGES.pronunciation?.subLevel();
+  if (currentPage === "listen") return PAGES.listen?.subLevel();
   if (currentPage === "settings" && setUI.view) return { title: SETTINGS_VIEWS[setUI.view], back: settingsBack, confirm: (MEM_FIELDS[setUI.view] || []).some(k => k in setUI.drafts) ? confirmSettingsBack : null, action: settingsTopAction() };
   if (currentPage === "materials" && typeof materialSubLevel === "function") return materialSubLevel();
   return null;

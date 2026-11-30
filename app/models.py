@@ -392,3 +392,16 @@ class MemoryVersion(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str] = mapped_column(String(10), default="user")  # user 用户改的 | ai 整理时更新 | restore 退回
     created_at: Mapped[datetime] = mapped_column(default=datetime.now)
+
+
+class ListenLab(Base):
+    """听力板块（独立试验）：每份资料一行，存这个用户精听时的标记、热度、讲解缓存和问答。
+    {"marks": {句号: {词序号: "miss"|"unknown"}}, "heat": {句号: 次数}, "heat2": {...}, "pass": 1|2,
+     "stuck2": [句号], "pos": 秒, "notes": {句号: {词序号: {"sound", "meaning", "phrase"}}},
+     "qa": [{"i": 句号或 None, "q", "a", "t"}]}"""
+
+    __tablename__ = "listen_lab"
+
+    material_id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(default=datetime.now)

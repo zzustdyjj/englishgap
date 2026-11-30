@@ -1814,3 +1814,77 @@ body.graph-open #graph-layer { transform: none; }
 .up-files li { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .up-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .up-size { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+
+/* ===== 听力板块（独立试验） ===== */
+#page-listen { padding-bottom: 120px; }
+.ll-intro { margin: 4px 0 14px; line-height: 1.6; }
+.ll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ll-item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; }
+.ll-item-title { font-weight: 600; line-height: 1.4; }
+.ll-item-meta { font-size: 13px; margin-top: 4px; }
+.ll-go-mat { margin-top: 12px; }
+.ll-player { position: sticky; top: calc(var(--top-h) + var(--sat)); z-index: 3; background: var(--bg);
+             margin: 0 -18px; padding: 6px 18px 8px; border-bottom: 1px solid var(--border); }
+.ll-heat { position: relative; height: 22px; border-radius: 6px; background: var(--card); border: 1px solid var(--border); cursor: pointer; overflow: hidden; }
+.ll-bar { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--bg);
+          background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) calc(var(--a) * 90%), transparent) 0 60%,
+                                                   color-mix(in srgb, #4aa8ff calc(var(--b) * 90%), transparent) 60% 100%); }
+.ll-bar.stuck::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--primary); }
+.ll-head { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.ll-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.ll-time { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ll-pass { font-size: 12px; color: #4aa8ff; }
+.ll-chip { padding: 3px 9px; font-size: 13px; border-radius: 999px; }
+.ll-ctrl { display: flex; justify-content: space-between; gap: 4px; margin-top: 8px; }
+.ll-btn { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 20px; line-height: 1.1; padding: 6px 2px; border-radius: 12px; }
+.ll-btn small { font-size: 11px; color: var(--muted); }
+.ll-play { font-size: 22px; background: var(--primary); color: var(--primary-text); border-color: var(--primary); justify-content: center; }
+.ll-stuck { color: var(--primary); font-weight: 700; }
+.ll-tabs { display: flex; gap: 6px; margin-top: 8px; }
+.ll-tab { padding: 4px 12px; font-size: 13px; border-radius: 999px; background: transparent; }
+.ll-tab.on { background: var(--card); border-color: var(--text); }
+.ll-tab:last-child { margin-left: auto; }
+.ll-sents, .ll-stuck-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.ll-s, .ll-stuck-item { padding: 10px 10px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; }
+.ll-s + .ll-s { margin-top: 2px; }
+.ll-s.now { background: var(--card); border-color: var(--border); }
+.ll-s.open { background: var(--card); border-color: var(--primary); cursor: default; }
+.ll-s-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.ll-no { font-weight: 700; color: var(--text); min-width: 1.6em; }
+.ll-at { font-variant-numeric: tabular-nums; }
+.ll-badge { border-radius: 999px; padding: 0 7px; background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); }
+.ll-badge.b2 { background: color-mix(in srgb, #4aa8ff 18%, transparent); color: #4aa8ff; }
+.ll-badge.q { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+.ll-mini { padding: 2px 8px; font-size: 12px; border-radius: 999px; }
+.ll-s-head .ll-mini { margin-left: auto; }
+.ll-text { line-height: 1.9; font-size: 16px; overflow-wrap: anywhere; }
+.ll-w { border-radius: 4px; padding: 1px 1px; }
+.ll-w.mask { color: transparent; background: color-mix(in srgb, var(--muted) 22%, transparent); user-select: none; }
+.ll-s.open .ll-w { cursor: pointer; }
+.ll-w.m-miss { background: color-mix(in srgb, #f0a33a 30%, transparent); box-shadow: inset 0 -2px #f0a33a; }
+.ll-w.m-unknown { background: color-mix(in srgb, var(--danger) 26%, transparent); box-shadow: inset 0 -2px var(--danger); }
+.ll-panel { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.ll-tip { font-size: 13px; line-height: 1.6; margin-bottom: 8px; }
+.ll-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ll-acts button { padding: 5px 11px; font-size: 13px; border-radius: 999px; }
+.ll-notes { display: grid; gap: 8px; }
+.ll-note { border-left: 3px solid #f0a33a; padding: 4px 0 4px 10px; }
+.ll-note.m-unknown { border-left-color: var(--danger); }
+.ll-note-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ll-kind { font-size: 12px; color: var(--muted); }
+.ll-line { font-size: 14px; line-height: 1.6; margin-top: 3px; }
+.ll-qa { margin-top: 8px; font-size: 14px; line-height: 1.6; cursor: default; }
+.ll-q { color: var(--muted); }
+.ll-q::before { content: "问："; }
+.ll-a { border-left: 3px solid var(--border); padding-left: 10px; margin-top: 2px; white-space: pre-wrap; }
+.ll-general { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.ll-stuck-item { background: var(--card); border-color: var(--border); margin-bottom: 8px; }
+.ll-stuck-words { font-size: 13px; margin-top: 4px; line-height: 1.6; }
+.ll-ask { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; padding: 8px 12px max(calc(8px + var(--sab)), calc(var(--kb, 0px) + 8px));
+          background: linear-gradient(to bottom, transparent, var(--bg) 18px); }
+@media (min-width: 900px) { body:not(.drawer-collapsed) .ll-ask { left: var(--drawer-w); } }
+.ll-scope { flex: none; align-self: center; border-radius: 999px; padding: 4px 10px; font-size: 13px; margin-left: 2px;
+            background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); border-color: transparent; }
+.ll-scope.all { background: var(--bg); color: var(--muted); border-color: var(--border); }
+.ll-send { font-size: 18px; font-weight: 700; }
+.ll-loading { padding: 24px 0; }

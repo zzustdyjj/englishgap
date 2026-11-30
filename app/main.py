@@ -78,6 +78,8 @@ from .api.practice import router as practice_router  # 练这句：标准示范�
 app.include_router(practice_router)
 from .api import pronunciation
 app.include_router(pronunciation.router)
+from .api import listen_lab  # 听力板块（独立试验）
+app.include_router(listen_lab.router)
 @app.get("/android-update")
 def android_download(request: Request):
     pronunciation.require_preview(request)
