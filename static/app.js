@@ -77,6 +77,7 @@ function showPage(name, { messageId = null } = {}) {
   exitArmedAt = null;
   if (currentPage === "home" && name !== "home") closeVoiceScreen();
   closeSheet();
+  if (name !== "materials" && typeof mat !== "undefined") mat.from = null;
   currentPage = name;
   state.mode = name === "home" ? "voice" : "chat";
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("hidden", s.id !== `page-${name}`));
@@ -337,8 +338,10 @@ async function renderToday(messageId) {
   if (messageId != null) queueMicrotask(() => {
     if (epoch === navigationEpoch) messageReader.reset(findConversationSource(messages, messageId));
   });
+  else if (chatReturnY != null) { const y = chatReturnY; chatReturnY = null; messageReader.restore(Math.min(y, document.scrollingElement.scrollHeight - innerHeight)); }
   else messageReader.reset();
 }
+let chatReturnY = null; // 从资料详情等下一层返回对话：回到离开时的位置
 
 function findConversationSource(messages, messageId) {
   if (messageId == null) return null;
@@ -2671,6 +2674,13 @@ function readingPosition(box, selector, home) {
       if (!held) return;
       held = false; following = true; unread = false; anchor = null;
       schedule();
+    },
+    // 从下一层返回：回到离开时的位置，不再跟着最新的走
+    restore(y) {
+      if (frozen) { frozen.style.marginTop = ''; frozen = null; }
+      held = false; following = false; unread = false;
+      surface.scrollTop = y;
+      remember(); show();
     },
     reset(target = null) {
       if (frozen) { frozen.style.marginTop = ''; frozen = null; }
@@ -5452,6 +5462,8 @@ async function openDay(convId, messageId = null) {
   }
   if (request !== historyRequest || epoch !== navigationEpoch || currentPage !== "history") return;
   state.dayTitle = conv.title;
+  state.dayConv = convId;
+  state.dayMsg = messageId;
   setTopbar();
   view.replaceChildren(
     h("p", { class: "muted day-note" }, h("span", {}, "这是以前的对话。"),
@@ -5813,6 +5825,32 @@ function stopSubAnimations() {
   for (const animation of subAnimations) animation.cancel();
   subAnimations = [];
   $("#main").classList.remove("sub-transition");
+}
+// 跨页面打开的下一层（例如对话里点资料标签打开资料详情）：记下从哪来，返回时回到那里
+function captureOrigin() {
+  const o = { page: currentPage, y: window.scrollY };
+  if (currentPage === "gaps") o.filter = gapBranchFilter;
+  if (currentPage === "history" && !$("#day-view").classList.contains("hidden") && state.dayConv) o.day = { conv: state.dayConv, msg: state.dayMsg };
+  return o;
+}
+function returnToOrigin(o) {
+  if (o.page === "gaps") gapBranchFilter = o.filter || null;
+  if (o.page === "chat") chatReturnY = o.y || null;
+  if (o.day) openDay(o.day.conv, o.day.msg);
+  else showPage(o.page);
+  if (o.page === "home" || o.page === "chat" || !o.y) return;
+  // 页面内容是异步加载的：等内容高度够了再滚回原来的位置（最多等 2 秒）
+  const epoch = navigationEpoch, t0 = performance.now();
+  const tick = () => {
+    if (epoch !== navigationEpoch) return;
+    const max = document.scrollingElement.scrollHeight - innerHeight;
+    if (max >= o.y - 2 || performance.now() - t0 > 2000) {
+      window.scrollTo({ top: Math.min(o.y, max), behavior: "instant" });
+      return;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(tick));
 }
 function resetSubNavigation() {
   stopSubAnimations();

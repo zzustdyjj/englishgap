@@ -11,6 +11,10 @@ function materialSubLevel() {
 }
 function closeMaterial() {
   mat.current = null;
+  const from = mat.from;
+  mat.from = null;
+  // 从别的页面（对话里的资料标签、GAP 的原始语境…）点进来的：返回回到那个页面原来的位置
+  if (from) { returnToOrigin(from); return true; }
   loadMaterials();
   setTopbar();
   return true;
@@ -149,6 +153,8 @@ function materialRow(m) {
 
 function openMaterial(id, seg = null) {
   if (currentPage === "materials" && !materialSubLevel() && !$("#mat-list-view").classList.contains("hidden")) rememberParentScroll();
+  if (currentPage !== "materials") mat.from = captureOrigin();
+  else if (mat.current == null) mat.from = null;
   mat.entering = mat.current !== id;
   mat.current = id;
   mat.title = "";
@@ -178,7 +184,9 @@ function confirmUpload(files) {
       h("span", { class: "up-size" }, fmtBytes(f.size))))),
     h("p", { class: "muted" }, total > 20 << 20
       ? "文件比较大。扫描的书、长音频处理起来要花不少时间和费用，确认是要用的再传。上传和处理途中都可以取消。"
-      : "上传后服务器会把它转成文字，途中可以取消。"));
+      : files.some((f) => ["pdf", "audio", "video"].includes(guessKind(f.name, f.type || "")))
+        ? "音频、视频要转写，扫描版 PDF 要逐页识别，都会用到模型。确认是要用的再传，途中可以取消。"
+        : "上传后服务器会把它转成文字，途中可以取消。"));
   return chooseDialog(body, [{ label: "取消", value: false }, { label: "上传并处理", value: true, class: "primary" }],
     { title: files.length > 1 ? `上传并处理这 ${files.length} 个文件？` : "上传并处理？" });
 }
