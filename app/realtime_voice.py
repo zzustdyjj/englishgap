@@ -45,6 +45,21 @@ _connections = {}
 MAX_FRAME = 64000
 
 
+ASR_MODEL = 'qwen3-asr-flash-realtime'
+
+
+def asr_config(lines, titles=()):
+    """语音转写带上下文：最近的对话原话和资料标题。
+    只听半句「是解调的意思」时，不带上下文会写成「借条」，带上就对（2026-12-01 用原录音实测）。"""
+    body = []
+    for role, text in lines[-12:]:
+        text = ' '.join((text or '').split())[:240]
+        if text: body.append(('用户：' if role == 'user' else '老师：') + text)
+    head = '资料：' + '；'.join(titles) + '\n' if titles else ''
+    text = (head + ('最近的对话：\n' + '\n'.join(body) if body else ''))[-2400:].strip()
+    return {'model': ASR_MODEL, 'corpus': {'text': text}} if text else {'model': ASR_MODEL}
+
+
 def provider_url(url, model):
     p = urlsplit(url)
     if (p.scheme != 'wss' or p.username or p.password or p.port or p.query or p.fragment
@@ -99,6 +114,7 @@ class Bridge:
         self.segments = {}
         self.instructions = ''
         self.material_titles, self.material_skipped = [], []  # 这通电话带上的资料（接通时告诉前端“在读资料”）
+        self.asr_lines = []  # 给语音转写当上下文的最近几句原话 [(role, text)]
         self.session_updated = asyncio.Event()  # 服务器确认 session.update 生效（换资料时要等它）
         # Exactly one explicit generation owns the next response.created event.
         # Speech boundaries/empty ASR are not generation requests.
@@ -346,6 +362,7 @@ class Bridge:
             # 重做后的对话：指令里只放规则（人设 + 关于我），这个对话的记录在通话开头作为消息放进会话（见 run）
             from .chat_context import call_materials, system_prompt
             mats, self.material_titles, self.material_skipped = call_materials(db, conv)
+            self.asr_lines = [(m.role, m.text) for m in conv.messages if m.text and m.deleted_at is None][-12:]
             system = system_prompt(db, call=True) + mats
             self.context = self.api._last_ai_text(conv)
             heard=None
@@ -720,6 +737,11 @@ class Bridge:
                 ctx=self.tutor.context(turn) if self.tutor else None
                 schedule(user['id'],assistant['id'],ctx=ctx,heard=turn.coaching_heard)
             self.context=assistant['text']
+            # 刚说完的这一问一答也给转写当上下文，下一句里再提到的词就不容易听成同音词
+            self.asr_lines=(self.asr_lines+[('user',user['text']),('assistant',assistant['text'])])[-12:]
+            with suppress(Exception):
+                await asyncio.wait_for(self.cloud.send(json.dumps({'type':'session.update','session':{
+                    'input_audio_transcription':asr_config(self.asr_lines,self.material_titles)}},ensure_ascii=False)),5)
         turn.done=True
         self.trace('reply_done',turn)
 
@@ -1024,7 +1046,7 @@ class Bridge:
                     raise RuntimeError('model_handshake_failed')
                 session_config={
                     'modalities':['text','audio'] if self.native_audio else ['text'],'instructions':instructions,'input_audio_format':'pcm',
-                    'input_audio_transcription':{'model':'qwen3-asr-flash-realtime'},
+                    'input_audio_transcription':asr_config(self.asr_lines,self.material_titles),
                     'turn_detection':{**self.endpoint_policy.provider_config(),
                                       'create_response':False,'interrupt_response':False},
                 }
