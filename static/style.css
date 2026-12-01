@@ -1845,11 +1845,15 @@ body.graph-open #graph-layer { transform: none; }
 .ll-chip.on { color: var(--primary); }
 .ll-chip.p2 { color: #4aa8ff; }
 .ll-sents, .ll-stuck-list { list-style: none; margin: 0 -6px 0 -16px; padding: 0; }
-.ll-s, .ll-stuck-item { display: grid; grid-template-columns: 1.5em minmax(0, 1fr); column-gap: 12px; padding: 8px 10px 8px 2px; border-radius: 0 12px 12px 0; cursor: pointer; }
+.ll-s, .ll-stuck-item { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px; padding: 8px 10px 8px 4px; border-radius: 0 12px 12px 0; cursor: pointer; }
 .ll-s.now { background: var(--card); }
-.ll-no { font-size: 12px; line-height: 30px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; opacity: .8; }
-.ll-no.b2 { color: #4aa8ff; }
-.ll-s.now .ll-no { color: var(--text); font-weight: 600; }
+.ll-no { width: 26px; height: 26px; margin-top: 2px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: transparent;
+         display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums;
+         transition: transform .1s, background-color .15s; }
+.ll-no:active { transform: scale(.9); }
+.ll-no.b2 { color: #4aa8ff; border-color: color-mix(in srgb, #4aa8ff 50%, transparent); }
+.ll-s.now .ll-no { color: var(--primary); border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); font-weight: 600; }
+.ll-stuck-item .ll-no { border-color: transparent; }
 .ll-main { min-width: 0; }
 .ll-qa-tog { margin-top: 2px; padding: 0; font-size: 12px; color: var(--muted); background: transparent; border: 0; }
 .ll-text { line-height: 1.9; font-size: 16px; overflow-wrap: anywhere; }

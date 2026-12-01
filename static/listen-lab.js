@@ -245,7 +245,8 @@ const ListenLab = (() => {
     const stuck2 = (D().stuck2 || []).includes(i);
     const showQa = k === st.k || st.showQa.has(i) || st.pending.has(i);
     return h("li", { class: `ll-s ${on ? "live" : ""}`, id: `ll-s-${i}`, "data-k": k, onclick: () => playSentence(k) },
-      h("span", { class: `ll-no ${stuck2 ? "b2" : ""}` }, i),
+      // 句号是这一句的播放键：当前句的正文用来掀词，想重放就点它
+      h("button", { type: "button", class: `ll-no ${stuck2 ? "b2" : ""}`, "aria-label": `播放第 ${i} 句`, onclick: (e) => { e.stopPropagation(); playSentence(k); } }, i),
       h("div", { class: "ll-main" },
         h("div", { class: `ll-text ${on ? "live" : ""}`, onpointerdown: on ? (e) => dragStart(e, i) : null },
           ...words.flatMap((w, j) => (j ? [" ", w] : [w]))),
