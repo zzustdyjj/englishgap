@@ -2036,6 +2036,7 @@ function dismissForBack() {
   if (b.contains("drawer-open")) { b.remove("drawer-open"); return true; }
   if (window.MessageActions?.close() || closeMessageTools()) return true;
   if (currentPage === "graph" && gapMap?.back()) return true;
+  if (currentPage === "listen" && window.ListenLab?.back()) return true; // 听力总览：先关总览
   if (currentPage === "chat" && !$("#attach-menu").classList.contains("hidden")) { toggleAttachMenu(false); return true; }
   if (!$("#plus-menu").classList.contains("pm-closed")) { closePlusMenu(); return true; }
   if (currentPage === "home" && hc.take) { cancelDictation(); return true; }

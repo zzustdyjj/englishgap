@@ -2,7 +2,7 @@
 // 列表：「资料」里有原声、切好句子的音频 / 视频。详情：原文默认遮住，按句播放。
 // 正在放的这句：点一个词＝掀开它，滑过一串＝掀开一串；掀开的词再点＝选中，
 // 选中的词出现在底部提问栏，用快捷问题（什么意思 / 怎么连读 / 怎么读）或者自己打字问 Iris，回答批注在这句下面。
-// 往左滑＝总览：整篇一页，掀开过的词标颜色，每句底色深浅＝这句点着听了几次；往右滑回来。
+// 往左滑＝总览：盖满整屏的一页，整篇原文，掀开过的词标颜色，每句底色深浅＝这句点着听了几次；往右滑（或返回）回来。
 // 依赖 app.js 的 h / $ / api / jsonBody / toast / setTopbar / presentSubpage / rememberParentScroll / PAGES / currentPage。
 
 const ListenLab = (() => {
@@ -181,7 +181,7 @@ const ListenLab = (() => {
   function close() {
     audio.pause();
     save(true);
-    st.id = null; st.m = null; st.sel = null;
+    st.id = null; st.m = null; st.sel = null; st.tab = "listen"; closeOv();
     setTopbar();
     loadList();
     return true;
@@ -212,7 +212,6 @@ const ListenLab = (() => {
   function renderBody() {
     const body = $("#ll-body");
     if (!body) return;
-    if (st.tab === "overview") return body.replaceChildren(renderOverview());
     const general = (D().qa || []).filter((x) => x.i == null);
     body.replaceChildren(
       general.length || st.pending.has("all") ? h("div", { class: "ll-general" }, h("div", { class: "muted" }, "关于整段"), ...qaNodes(general, "all")) : "",
@@ -474,7 +473,6 @@ const ListenLab = (() => {
     });
     return h("div", { class: "ll-ov" },
       h("div", { class: "ll-ov-head" },
-        h("span", { class: `ll-ov-pass ${two ? "p2" : ""}` }, two ? "第二遍" : "第一遍"),
         h("span", { class: "muted" }, [`卡了 ${n.sents} 句`, `掀开 ${n.words} 个词`, n.asked ? `问了 ${n.asked} 次` : null].filter(Boolean).join(" · "))),
       h("p", { class: "ll-ov-text" }, ...text),
       h("div", { class: "ll-ov-legend muted" },
@@ -485,18 +483,46 @@ const ListenLab = (() => {
       h("div", { class: "ll-ov-acts" },
         two ? h("button", { type: "button", class: "ll-ov-btn", onclick: backToPass1 }, "回到第一遍") : null,
         h("button", { type: "button", class: "ll-ov-btn", onclick: startPass2 }, two ? "第二遍从头再听" : "遮上，盲听第二遍")),
-      h("p", { class: "muted ll-ov-tip" }, "点任意一句回去精听这句 · 往右滑回到逐句"));
+      h("p", { class: "muted ll-ov-tip" }, "点任意一句回去精听这句 · 往右滑返回"));
+  }
+  // 总览是整屏的一层，盖住卡片和提问栏；下面的逐句页原样留着，回来时还在原处
+  const ovPage = () => $("#ll-ovpage");
+  function fillOv() {
+    const el = ovPage();
+    if (!el) return;
+    const two = pass() === 2;
+    el.replaceChildren(
+      h("div", { class: "ll-ovbar" },
+        h("button", { type: "button", class: "ll-ovback", onclick: () => setTab("listen"), "aria-label": "返回" }, "‹"),
+        h("div", { class: "ll-ovtitle" }, h("b", {}, "总览"), h("small", { class: "muted" }, st.m?.title || "")),
+        h("span", { class: `ll-ov-pass ${two ? "p2" : ""}` }, two ? "第二遍" : "第一遍")),
+      h("div", { class: "ll-ovscroll" }, renderOverview()));
   }
   function setTab(t) {
     if (st.tab === t) return;
     st.tab = t;
     document.querySelectorAll("#ll-dots i").forEach((x, n) => x.classList.toggle("on", n === (t === "listen" ? 0 : 1)));
-    const body = $("#ll-body");
-    body?.classList.remove("in-l", "in-r");
-    void body?.offsetWidth;
-    body?.classList.add(t === "overview" ? "in-r" : "in-l");
-    renderBody();
-    if (t === "overview") $(`#ll-o-${st.S[st.k]?.i}`)?.scrollIntoView({ block: "center", behavior: "instant" });
+    if (t === "overview") {
+      let el = ovPage();
+      if (!el) {
+        el = h("div", { class: "ll-ovpage", id: "ll-ovpage", onpointerdown: swipeStart });
+        document.body.append(el);
+        void el.offsetWidth;
+        el.classList.add("in");
+      }
+      fillOv();
+      $(`#ll-o-${st.S[st.k]?.i}`)?.scrollIntoView({ block: "center", behavior: "instant" });
+    } else {
+      closeOv();
+      markCurrent(true);
+    }
+  }
+  function closeOv() {
+    const el = ovPage();
+    if (!el) return;
+    el.id = "";
+    el.classList.remove("in");
+    setTimeout(() => el.remove(), 320);
   }
   // 左滑进总览，右滑回来（当前句的正文上滑动是掀词，不算）
   let sw = null;
@@ -536,7 +562,7 @@ const ListenLab = (() => {
     if (pass() !== 2) { D().marks1 = D().marks || {}; D().marks = {}; }
     D().pass = 2; D().stuck2 = []; st.reveal = false; st.sel = null; st.endShown = false;
     save(true);
-    st.tab = "listen";
+    setTab("listen");
     render();
     playSentence(0);
   }
@@ -549,6 +575,7 @@ const ListenLab = (() => {
     st.sel = null; st.endShown = false;
     save(true);
     render();
+    fillOv();
   }
 
   // ---------- 顶部：热度条、进度、按钮状态 ----------
@@ -593,7 +620,8 @@ const ListenLab = (() => {
     const k = st.k;
     document.querySelectorAll(".ll-s.now, .ll-o.now").forEach((x) => x.classList.remove("now"));
     const i = st.S[k]?.i;
-    if (st.tab === "overview") { $(`#ll-o-${i}`)?.classList.add("now"); syncAsk(); drawHead(); return; }
+    $(`#ll-o-${i}`)?.classList.add("now");
+    if (st.tab === "overview") { syncAsk(); drawHead(); return; }
     const row = i != null && $(`#ll-s-${i}`);
     if (row) {
       row.classList.add("now");
@@ -626,10 +654,12 @@ const ListenLab = (() => {
   });
 
   function toggleTab() { setTab(st.tab === "listen" ? "overview" : "listen"); }
-  function leave() { audio.pause(); if (st.id != null) save(true); }
+  // 系统返回：总览开着就先关总览
+  function back() { if (st.tab !== "overview") return false; setTab("listen"); return true; }
+  function leave() { st.tab = "listen"; closeOv(); audio.pause(); if (st.id != null) save(true); }
   function subLevel() { return st.id != null ? { title: st.m?.title || "听力", back: close } : null; }
   function load() { if (st.id != null && st.m) { render(); setTopbar(); } else loadList(); }
-  return { load, leave, subLevel };
+  return { load, leave, subLevel, back };
 })();
 
 window.ListenLab = ListenLab;
