@@ -1,19 +1,20 @@
 // 听力板块（独立试验，先不接 GAP 库）：按句精听。
 // 列表：「资料」里有原声、切好句子的音频 / 视频。详情：原文默认遮住，按句播放。
-// 正在放的这句：点一个词＝掀开它，滑过一串＝掀开一串（记进热度）；掀开的词再点＝选中，
+// 正在放的这句：点一个词＝掀开它，滑过一串＝掀开一串；掀开的词再点＝选中，
 // 选中的词出现在底部提问栏，用快捷问题（什么意思 / 怎么连读 / 怎么读）或者自己打字问 Iris，回答批注在这句下面。
+// 往左滑＝总览：整篇一页，掀开过的词标颜色，每句底色深浅＝这句点着听了几次；往右滑回来。
 // 依赖 app.js 的 h / $ / api / jsonBody / toast / setTopbar / presentSubpage / rememberParentScroll / PAGES / currentPage。
 
 const ListenLab = (() => {
   const audio = new Audio();
   audio.preload = "auto";
   const st = {
-    list: null, id: null, m: null, S: [], data: {}, k: 0, rate: 1, mode: "cont", reveal: false,
+    list: null, id: null, m: null, S: [], data: {}, k: 0, rate: 1, reveal: false, endShown: false,
     sel: null,         // 选中的词：{ i, js: Set }，只在一句里
     showQa: new Set(), // 手动展开了问答的句子
-    jumpK: -1,         // 最近一次是点了哪句开始放的（「没懂」判断是哪句用）
     drag: null,
-    tab: "listen", askAll: false, pending: new Set(), stopAt: null, seq: 0, saveTimer: null,
+    tab: "listen",     // listen 逐句精听 | overview 总览
+    askAll: false, pending: new Set(), stopAt: null, seq: 0, saveTimer: null,
   };
   // marks[i] = { 词序号: "peek"（掀开看了）| "focus"（点出来确实不会的） }；marks[i] 存在＝这句卡过
   const KEY_SAVE = ["marks", "marks1", "heat", "heat2", "pass", "stuck2", "pos"];
@@ -61,6 +62,7 @@ const ListenLab = (() => {
       audio.pause();
       st.stopAt = null;
       st.onStop?.();
+      if (!st.clip && st.k === st.S.length - 1) finished();
     }
     // 放切片（词、慢放）时不换「当前句」
     if (!st.clip && st.lock == null) {
@@ -73,7 +75,7 @@ const ListenLab = (() => {
   }
   audio.addEventListener("play", () => { if (!raf) raf = requestAnimationFrame(tick); syncPlay(); });
   audio.addEventListener("pause", () => { syncPlay(); if (st.id != null) { D().pos = audio.currentTime; save(); } });
-  audio.addEventListener("ended", () => { st.stopAt = null; syncPlay(); });
+  audio.addEventListener("ended", () => { st.stopAt = null; syncPlay(); if (st.id != null && !st.clip) finished(); });
 
   // 跑火车：正在读的那个词加深一点
   let curEl = null;
@@ -106,30 +108,23 @@ const ListenLab = (() => {
       st.onStop = () => resolve(seq === st.seq);
     });
   }
-  const sentEnd = (k) => (st.mode === "stop" ? st.S[k].e + 0.15 : null);
-  // 点一句（或上一句 / 下一句 / 重听）：只放这一句，放完停下；想往下接着听按 ▶
+  // 点一句（或上一句 / 下一句 / 重听）：只放这一句，放完停下；想往下接着听按 ▶。每点一次，这句热度 +1
   function playSentence(k) {
     k = Math.max(0, Math.min(st.S.length - 1, k));
     if (st.sel && st.sel.i !== st.S[k].i) clearSel();
-    st.jumpK = k;
+    bump(st.S[k].i, 1);
     playRange(st.S[k].s - 0.05, st.S[k].e + 0.15);
     st.lock = k;  // 停在句尾时可能已经越过下一句的开头，当前句不跟着变
     setK(k, true);
   }
-  // ▶：连续模式从停下的地方往下一直放；逐句模式放完这句（这句放完了就放下一句）
+  // ▶：从停下的地方一直往下放（这句已经放完了就从下一句开头接上）
   function togglePlay() {
     if (!audio.paused) { audio.pause(); return; }
     const k = st.k, s = st.S[k], nx = st.S[k + 1];
     const t = audio.currentTime;
     const ended = t >= s.e - 0.1;
-    if (st.mode === "stop") {
-      if (ended && nx) return playSentence(k + 1);
-      playRange(t < s.s - 0.3 || ended ? s.s - 0.05 : t, s.e + 0.15);
-      st.lock = k;
-    } else {
-      const from = t < s.s - 0.3 || t > s.e + 0.6 ? s.s - 0.05 : ended && nx ? Math.min(t, nx.s - 0.05) : t;
-      playRange(from, null);
-    }
+    if (ended && !nx) return playSentence(k);
+    playRange(t < s.s - 0.3 || t > s.e + 0.6 ? s.s - 0.05 : ended ? Math.min(t, nx.s - 0.05) : t, null);
   }
   function prev() {
     const k = st.k;
@@ -171,7 +166,7 @@ const ListenLab = (() => {
     st.m = m; st.S = m.sentences; st.data = m.state || {};
     // 旧版标记（miss / unknown）：都当成掀开看过
     for (const mk of Object.values(D().marks || {})) for (const j in mk) if (mk[j] === "miss" || mk[j] === "unknown") mk[j] = mk[j] === "unknown" ? "focus" : "peek";
-    st.sel = null; st.showQa = new Set(); st.askAll = false; st.tab = "listen"; st.reveal = false; st.jumpK = -1;
+    st.sel = null; st.showQa = new Set(); st.askAll = false; st.tab = "listen"; st.reveal = false; st.endShown = false;
     audio.src = m.audio_url;
     audio.playbackRate = st.rate;
     const pos = D().pos || 0;
@@ -197,22 +192,17 @@ const ListenLab = (() => {
     root().replaceChildren(
       h("div", { class: "ll-player" }, h("div", { class: "ll-card" },
         h("div", { class: "ll-heat", id: "ll-heat", onclick: (e) => seekHeat(e) }, h("i", { class: "ll-head", id: "ll-head" })),
-        h("div", { class: "ll-times" }, h("span", { id: "ll-time" }, "0:00"), h("span", {}, fmt(m.duration))),
+        h("div", { class: "ll-times" }, h("span", { id: "ll-time" }, "0:00"),
+          h("button", { type: "button", class: "ll-dots", id: "ll-dots", onclick: () => setTab(st.tab === "listen" ? "overview" : "listen"), "aria-label": "逐句 / 总览" },
+            h("i", { class: st.tab === "listen" ? "on" : "" }), h("i", { class: st.tab === "overview" ? "on" : "" })),
+          h("span", {}, fmt(m.duration))),
         h("div", { class: "ll-ctrl" },
+          h("button", { type: "button", class: `ll-btn ll-rate ${st.rate !== 1 ? "on" : ""}`, id: "ll-rate", onclick: cycleRate, "aria-label": "倍速" }, h("b", {}, `${st.rate}x`), h("small", {}, "倍速")),
           h("button", { type: "button", class: "ll-btn", onclick: prev, "aria-label": "上一句" }, "⏮", h("small", {}, "上一句")),
-          h("button", { type: "button", class: "ll-btn", onclick: replay, "aria-label": "重听这句" }, "↺", h("small", {}, "重听")),
           h("button", { type: "button", class: "ll-btn ll-play", id: "ll-play", onclick: togglePlay, "aria-label": "播放" }, "▶"),
           h("button", { type: "button", class: "ll-btn", onclick: next, "aria-label": "下一句" }, "⏭", h("small", {}, "下一句")),
-          h("button", { type: "button", class: "ll-btn ll-stuck", onclick: () => stuck(), "aria-label": "没懂" }, "?", h("small", {}, pass() === 2 ? "还卡" : "没懂"))),
-        h("div", { class: "ll-tabs" },
-          h("button", { type: "button", class: `ll-tab ${st.tab === "listen" ? "on" : ""}`, onclick: () => setTab("listen") }, "逐句"),
-          h("button", { type: "button", class: `ll-tab ${st.tab === "stuck" ? "on" : ""}`, onclick: () => setTab("stuck") }, `卡点 ${stuckList().length || ""}`),
-          h("span", { class: "ll-gap" }),
-          h("button", { type: "button", class: "ll-chip", id: "ll-rate", onclick: cycleRate }, `${st.rate}x`),
-          h("button", { type: "button", class: "ll-chip", id: "ll-mode", onclick: toggleMode, title: "逐句：每句放完停下" }, st.mode === "stop" ? "逐句停" : "连续"),
-          h("button", { type: "button", class: `ll-chip ${st.reveal ? "on" : ""}`, id: "ll-reveal", onclick: toggleReveal }, "原文"),
-          h("button", { type: "button", class: `ll-chip ${pass() === 2 ? "p2" : ""}`, onclick: passMenu }, pass() === 2 ? "第二遍 ▾" : "听完了 ▾")))),
-      h("div", { id: "ll-body" }),
+          h("button", { type: "button", class: "ll-btn", onclick: replay, "aria-label": "重听这句" }, "↺", h("small", {}, "重听"))))),
+      h("div", { id: "ll-body", onpointerdown: swipeStart }),
       askBar());
     renderBody();
     drawHeat();
@@ -222,7 +212,7 @@ const ListenLab = (() => {
   function renderBody() {
     const body = $("#ll-body");
     if (!body) return;
-    if (st.tab === "stuck") return body.replaceChildren(renderStuck());
+    if (st.tab === "overview") return body.replaceChildren(renderOverview());
     const general = (D().qa || []).filter((x) => x.i == null);
     body.replaceChildren(
       general.length || st.pending.has("all") ? h("div", { class: "ll-general" }, h("div", { class: "muted" }, "关于整段"), ...qaNodes(general, "all")) : "",
@@ -303,7 +293,7 @@ const ListenLab = (() => {
     const tag = marksOf(i)?.[j];
     if (!tag && !st.reveal) {
       setMark(i, j, "peek");
-      bump(i, 1);
+      stuck2(i);
       save();
       renderRow(i);
       return;
@@ -363,9 +353,8 @@ const ListenLab = (() => {
     const [lo, hi] = dragRange(d);
     const js = Array.from({ length: hi - lo + 1 }, (_, n) => lo + n);
     if (d.mode === "reveal") {
-      let added = 0;
-      for (const j of js) if (!marksOf(d.i)?.[j]) { setMark(d.i, j, "peek"); added++; }
-      bump(d.i, added);
+      for (const j of js) if (!marksOf(d.i)?.[j]) setMark(d.i, j, "peek");
+      stuck2(d.i);
       save();
       renderRow(d.i);
     } else setSel(d.i, js);
@@ -385,24 +374,11 @@ const ListenLab = (() => {
     return playAndWait(a[0] - 0.12, b[1] + 0.12, rate);
   }
 
-  // ---------- 没懂：停下，这句记一笔，提示掀词 ----------
-  function stuck() {
-    const playing = !audio.paused;
-    audio.pause();
-    st.seq++;
-    let k = st.k;
-    // 连续放的时候刚进下一句半秒内按的，多半说的是上一句
-    if (playing && k > 0 && k !== st.jumpK && audio.currentTime - st.S[k].s < 0.5) setK(k - 1);
-    k = st.k;
-    const i = st.S[k].i;
-    if (st.tab !== "listen") setTab("listen");
-    const marks = (D().marks ||= {});
-    if (marks[i] == null) marks[i] = {};
-    if (pass() === 2) { const s2 = (D().stuck2 ||= []); if (!s2.includes(i)) s2.push(i); }
-    bump(i, 2);
-    renderRow(i);
-    $(`#ll-s-${i}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-    toast("点没听出的词掀开它，或者手指滑过一串");
+  // 第二遍里又掀了词的句子：记成「第二遍还卡」
+  function stuck2(i) {
+    if (pass() !== 2) return;
+    const s2 = (D().stuck2 ||= []);
+    if (!s2.includes(i)) s2.push(i);
   }
 
   // ---------- 打字问 Iris ----------
@@ -475,60 +451,104 @@ const ListenLab = (() => {
     }
   }
 
-  // ---------- 卡点清单 ----------
-  function stuckList() {
-    const marks = D().marks || {}, qa = D().qa || [];
-    const set = new Set([...Object.keys(marks).map(Number), ...qa.filter((x) => x.i != null).map((x) => x.i), ...(D().stuck2 || [])]);
-    return st.S.filter((s) => set.has(s.i));
+  // ---------- 总览：整篇原文一页（没掀开的词淡灰，掀开过的琥珀色，问过的主题色；底色＝这句点着听了几次） ----------
+  const heatOf = (i) => ((D().heat || {})[i] || 0) + ((D().heat2 || {})[i] || 0);
+  function stats() {
+    const marks = D().marks || {};
+    return { sents: Object.keys(marks).length, words: Object.values(marks).reduce((a, m) => a + Object.keys(m).length, 0), asked: (D().qa || []).length };
   }
-  function renderStuck() {
-    const rows = stuckList();
-    if (!rows.length) return h("div", { class: "empty" }, "还没有卡点。听的时候没听出的词点一下掀开，就会记在这里。");
-    const qa = D().qa || [];
-    return h("ul", { class: "ll-stuck-list" }, ...rows.map((s) => {
+  function renderOverview() {
+    const max = Math.max(3, ...st.S.map((s) => heatOf(s.i)));
+    const asked = new Set((D().qa || []).map((x) => x.i));
+    const s2 = new Set(D().stuck2 || []);
+    const two = pass() === 2, n = stats();
+    const text = st.S.map((s, k) => {
       const marks = marksOf(s.i) || {};
-      const k = st.S.indexOf(s);
-      const focus = Object.entries(marks).filter(([, v]) => v === "focus").map(([j]) => Number(j));
-      const peek = Object.entries(marks).filter(([, v]) => v === "peek").length;
-      return h("li", { class: "ll-stuck-item", onclick: () => { setTab("listen"); st.showQa.add(s.i); playSentence(k); } },
-        h("span", { class: `ll-no ${(D().stuck2 || []).includes(s.i) ? "b2" : ""}` }, s.i),
-        h("div", { class: "ll-main" },
-        h("div", { class: "ll-text" }, ...s.w.flatMap((w, j) => [j ? " " : "", h("span", { class: `ll-w ${marks[j] ? `m-${marks[j]}` : ""}` }, w[2])])),
-        h("div", { class: "muted ll-stuck-words" }, [peek ? `掀开 ${peek + focus.length} 个词` : null,
-          focus.length ? `不会：${focus.map((j) => clean(s.w[j][2])).join("、")}` : null,
-          qa.some((x) => x.i === s.i) ? "问过" : null].filter(Boolean).join(" · "))));
-    }));
+      const words = s.w.map((w, j) => {
+        const tag = marks[j];
+        return h("span", { class: `ll-ow ${tag === "focus" ? "f" : tag ? "p" : ""}` }, w[2]);
+      });
+      return h("span", { class: `ll-o ${k === st.k ? "now" : ""} ${s2.has(s.i) ? "b2" : ""}`, id: `ll-o-${s.i}`, role: "button",
+        style: `--h:${Math.min(1, heatOf(s.i) / max).toFixed(2)}`, onclick: () => { setTab("listen"); playSentence(k); } },
+        h("sup", {}, s.i), ...words.flatMap((w, j) => (j ? [" ", w] : [w])), asked.has(s.i) ? h("i", { class: "ll-o-dot" }) : null, " ");
+    });
+    return h("div", { class: "ll-ov" },
+      h("div", { class: "ll-ov-head" },
+        h("span", { class: `ll-ov-pass ${two ? "p2" : ""}` }, two ? "第二遍" : "第一遍"),
+        h("span", { class: "muted" }, [`卡了 ${n.sents} 句`, `掀开 ${n.words} 个词`, n.asked ? `问了 ${n.asked} 次` : null].filter(Boolean).join(" · "))),
+      h("p", { class: "ll-ov-text" }, ...text),
+      h("div", { class: "ll-ov-legend muted" },
+        h("span", {}, h("i", { class: "lg lg-h" }), "底色越深，点着听得越多"),
+        h("span", {}, h("i", { class: "lg lg-p" }), "掀开过"),
+        h("span", {}, h("i", { class: "lg lg-f" }), "拿去问过"),
+        two ? h("span", {}, h("i", { class: "lg lg-2" }), "第二遍还卡") : null),
+      h("div", { class: "ll-ov-acts" },
+        two ? h("button", { type: "button", class: "ll-ov-btn", onclick: backToPass1 }, "回到第一遍") : null,
+        h("button", { type: "button", class: "ll-ov-btn", onclick: startPass2 }, two ? "第二遍从头再听" : "遮上，盲听第二遍")),
+      h("p", { class: "muted ll-ov-tip" }, "点任意一句回去精听这句 · 往右滑回到逐句"));
   }
   function setTab(t) {
+    if (st.tab === t) return;
     st.tab = t;
-    document.querySelectorAll(".ll-tab").forEach((b, n) => b.classList.toggle("on", (n === 0 && t === "listen") || (n === 1 && t === "stuck")));
-    const c = document.querySelectorAll(".ll-tab")[1];
-    if (c) c.textContent = `卡点 ${stuckList().length || ""}`;
+    document.querySelectorAll("#ll-dots i").forEach((x, n) => x.classList.toggle("on", n === (t === "listen" ? 0 : 1)));
+    const body = $("#ll-body");
+    body?.classList.remove("in-l", "in-r");
+    void body?.offsetWidth;
+    body?.classList.add(t === "overview" ? "in-r" : "in-l");
     renderBody();
+    if (t === "overview") $(`#ll-o-${st.S[st.k]?.i}`)?.scrollIntoView({ block: "center", behavior: "instant" });
   }
+  // 左滑进总览，右滑回来（当前句的正文上滑动是掀词，不算）
+  let sw = null;
+  function swipeStart(e) {
+    if (!e.isPrimary || st.drag || e.target.closest(".ll-text.live, textarea, input")) return;
+    sw = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+  addEventListener("pointermove", (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+    window.TapControl?.claim(sw.id);
+    sw = null;
+    if (dx < 0 && st.tab === "listen") setTab("overview");
+    else if (dx > 0 && st.tab === "overview") setTab("listen");
+  }, true);
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => { if (sw?.id === e.pointerId) sw = null; }, true);
 
-  // 听完一遍：第二遍盲听（遮住原文、从头放，「没懂」变成「还卡」）
-  async function passMenu() {
-    const two = pass() === 2;
-    const choice = await chooseDialog(two ? "第二遍盲听中。卡点清单里会单独标出「第二遍还卡」的句子。" : "听完一遍了？\n\n建议原文全部遮住，从头再盲听一遍：第一遍卡过的地方这次通了没有，你自己马上能感觉到。",
-      two ? [{ label: "回到第一遍", value: "one" }, { label: "从头再听", value: "restart", class: "primary" }]
-        : [{ label: "先不用", value: null }, { label: "开始第二遍", value: "two", class: "primary" }]);
-    if (!choice) return;
-    if (choice === "one") {
-      // 回到第一遍：两遍掀开的词合在一起
-      D().pass = 1;
-      const m1 = D().marks1 || {};
-      for (const [i, mk] of Object.entries(D().marks || {})) m1[i] = { ...(m1[i] || {}), ...mk };
-      D().marks = m1; delete D().marks1;
-    }
-    else {
-      D().pass = 2; st.reveal = false; st.sel = null;
-      // 第二遍：上一遍掀开的词重新遮上（记录留在热度和卡点里）
-      if (!two) { D().marks1 = D().marks; D().marks = {}; }
-    }
+  // ---------- 两遍：听完一遍自动问要不要盲听第二遍 ----------
+  async function finished() {
+    if (st.endShown || st.id == null) return;
+    st.endShown = true;
+    const two = pass() === 2, n = stats();
+    const prev1 = Object.keys(D().marks1 || {}).length;
+    const choice = await chooseDialog(two
+      ? `这一遍还卡 ${n.sents} 句（第一遍卡了 ${prev1} 句），掀开 ${n.words} 个词。`
+      : `卡了 ${n.sents} 句，掀开 ${n.words} 个词。\n\n把原文全部遮上，从头盲听第二遍：第一遍卡过的地方这次通了没有，你马上能感觉到。`,
+      two ? [{ label: "好", value: null }, { label: "看总览", value: "ov", class: "primary" }]
+        : [{ label: "先不用", value: null }, { label: "看总览", value: "ov" }, { label: "盲听第二遍", value: "two", class: "primary" }],
+      { title: two ? "第二遍听完了" : "听完一遍" });
+    if (choice === "ov") setTab("overview");
+    if (choice === "two") startPass2();
+  }
+  // 第二遍：上一遍掀开的词重新遮上（记录留在热度里），从头放
+  function startPass2() {
+    if (pass() !== 2) { D().marks1 = D().marks || {}; D().marks = {}; }
+    D().pass = 2; D().stuck2 = []; st.reveal = false; st.sel = null; st.endShown = false;
+    save(true);
+    st.tab = "listen";
+    render();
+    playSentence(0);
+  }
+  // 回到第一遍：两遍掀开的词合在一起
+  function backToPass1() {
+    D().pass = 1;
+    const m1 = D().marks1 || {};
+    for (const [i, mk] of Object.entries(D().marks || {})) m1[i] = { ...(m1[i] || {}), ...mk };
+    D().marks = m1; delete D().marks1;
+    st.sel = null; st.endShown = false;
     save(true);
     render();
-    if (choice !== "one") playSentence(0);
   }
 
   // ---------- 顶部：热度条、进度、按钮状态 ----------
@@ -571,8 +591,9 @@ const ListenLab = (() => {
   }
   function markCurrent(scroll = false) {
     const k = st.k;
-    document.querySelectorAll(".ll-s.now").forEach((x) => x.classList.remove("now"));
+    document.querySelectorAll(".ll-s.now, .ll-o.now").forEach((x) => x.classList.remove("now"));
     const i = st.S[k]?.i;
+    if (st.tab === "overview") { $(`#ll-o-${i}`)?.classList.add("now"); syncAsk(); drawHead(); return; }
     const row = i != null && $(`#ll-s-${i}`);
     if (row) {
       row.classList.add("now");
@@ -588,17 +609,23 @@ const ListenLab = (() => {
     const b = $("#ll-play");
     if (b) { b.textContent = audio.paused ? "▶" : "❚❚"; b.setAttribute("aria-label", audio.paused ? "播放" : "暂停"); }
   }
-  function toggleMode() { st.mode = st.mode === "cont" ? "stop" : "cont"; $("#ll-mode").textContent = st.mode === "stop" ? "逐句停" : "连续"; if (!audio.paused && !st.clip && st.lock == null) st.stopAt = st.mode === "stop" ? st.S[st.k].e + 0.15 : null; }
-  function cycleRate() { st.rate = st.rate === 1 ? 0.85 : st.rate === 0.85 ? 0.7 : 1; if (!st.clip) audio.playbackRate = st.rate; $("#ll-rate").textContent = `${st.rate}x`; }
-  function toggleReveal() { st.reveal = !st.reveal; $("#ll-reveal").classList.toggle("on", st.reveal); renderBody(); }
+  // 倍速：1 → 0.75 → 0.5
+  function cycleRate() {
+    st.rate = st.rate === 1 ? 0.75 : st.rate === 0.75 ? 0.5 : 1;
+    if (!st.clip) audio.playbackRate = st.rate;
+    const b = $("#ll-rate");
+    b.querySelector("b").textContent = `${st.rate}x`;
+    b.classList.toggle("on", st.rate !== 1);
+  }
 
-  // 电脑上：空格 播放/暂停，← → 上一句 / 下一句，R 重听，S 没懂
+  // 电脑上：空格 播放/暂停，← → 上一句 / 下一句，R 重听，O 总览
   addEventListener("keydown", (e) => {
     if (currentPage !== "listen" || st.id == null || e.target.closest?.("textarea,input") || e.ctrlKey || e.metaKey || e.altKey) return;
-    const act = { " ": togglePlay, ArrowLeft: prev, ArrowRight: next, r: replay, R: replay, s: stuck, S: stuck }[e.key];
+    const act = { " ": togglePlay, ArrowLeft: prev, ArrowRight: next, r: replay, R: replay, o: toggleTab, O: toggleTab }[e.key];
     if (act) { e.preventDefault(); act(); }
   });
 
+  function toggleTab() { setTab(st.tab === "listen" ? "overview" : "listen"); }
   function leave() { audio.pause(); if (st.id != null) save(true); }
   function subLevel() { return st.id != null ? { title: st.m?.title || "听力", back: close } : null; }
   function load() { if (st.id != null && st.m) { render(); setTopbar(); } else loadList(); }
