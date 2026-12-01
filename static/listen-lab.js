@@ -327,6 +327,16 @@ const ListenLab = (() => {
     addEventListener("pointerup", dragEnd, true);
     addEventListener("pointercancel", dragEnd, true);
   }
+  // 滑过的范围；选词时只到掀开的词为止（遮着的词不能被选中，碰到就停）
+  function dragRange(d) {
+    let lo = Math.min(d.from, d.to), hi = Math.max(d.from, d.to);
+    if (d.mode === "sel" && !st.reveal) {
+      const open = (j) => !!marksOf(d.i)?.[j];
+      if (d.to >= d.from) { hi = d.from; while (hi < d.to && open(hi + 1)) hi++; lo = d.from; }
+      else { lo = d.from; while (lo > d.to && open(lo - 1)) lo--; hi = d.from; }
+    }
+    return [lo, hi];
+  }
   function dragMove(e) {
     const d = st.drag;
     if (!d || e.pointerId !== d.id) return;
@@ -336,7 +346,7 @@ const ListenLab = (() => {
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".ll-w");
     if (!el || !d.row.contains(el)) return;
     d.to = Number(el.dataset.j);
-    const lo = Math.min(d.from, d.to), hi = Math.max(d.from, d.to);
+    const [lo, hi] = dragRange(d);
     d.row.querySelectorAll(".ll-w").forEach((x) => {
       const j = Number(x.dataset.j);
       x.classList.toggle(d.mode === "reveal" ? "peeking" : "selecting", j >= lo && j <= hi);
@@ -350,7 +360,7 @@ const ListenLab = (() => {
     removeEventListener("pointercancel", dragEnd, true);
     st.drag = null;
     if (!d.moved) return;  // 只是点了一下：交给词自己的点按
-    const lo = Math.min(d.from, d.to), hi = Math.max(d.from, d.to);
+    const [lo, hi] = dragRange(d);
     const js = Array.from({ length: hi - lo + 1 }, (_, n) => lo + n);
     if (d.mode === "reveal") {
       let added = 0;
