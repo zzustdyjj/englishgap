@@ -1,8 +1,6 @@
 """Daily pronunciation reader, private preview for the authenticated owner."""
 import json
 import os
-import secrets
-import time
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 
@@ -204,27 +202,6 @@ def android_release():
     if not ANDROID_PACKAGE.is_file():
         raise HTTPException(404)
     return {"version": ANDROID_VERSION, "url": "/android-update"}
-
-
-# 手机浏览器里没有 App 的登录：点「下载」时发一个 10 分钟有效的下载链接，浏览器打开就直接下
-_TICKETS: dict[str, float] = {}
-TICKET_SECONDS = 600
-
-
-@router.get("/android-ticket")
-def android_ticket():
-    if not ANDROID_PACKAGE.is_file():
-        raise HTTPException(404)
-    now = time.time()
-    for k in [k for k, t in _TICKETS.items() if t < now]:
-        del _TICKETS[k]
-    ticket = secrets.token_urlsafe(18)
-    _TICKETS[ticket] = now + TICKET_SECONDS
-    return {"version": ANDROID_VERSION, "url": f"/android-get/{ticket}/{ANDROID_PACKAGE.name}"}
-
-
-def ticket_ok(ticket: str) -> bool:
-    return _TICKETS.get(ticket, 0) > time.time()
 
 
 @router.get("/android-preview.apk")
