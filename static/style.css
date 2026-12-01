@@ -1893,9 +1893,9 @@ body.graph-open #graph-layer { transform: none; }
 .ll-w.mask { color: transparent; background: color-mix(in srgb, var(--muted) 22%, transparent); user-select: none; }
 .ll-s:not(.live) { cursor: pointer; }
 .ll-text.live { touch-action: none; -webkit-user-select: none; user-select: none; }
+.ll-text.live.masked { touch-action: pan-y; cursor: pointer; }
 .ll-w[role=button] { cursor: pointer; }
 .ll-s.now .ll-text.live .ll-w.mask { background: color-mix(in srgb, var(--primary) 20%, transparent); }
-.ll-w.peeking { color: inherit; background: transparent; }
 .ll-w.sel, .ll-w.selecting { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .ll-quick { display: flex; gap: 6px; overflow-x: auto; padding: 0 2px 6px; scrollbar-width: none; }
 .ll-quick:empty { display: none; }

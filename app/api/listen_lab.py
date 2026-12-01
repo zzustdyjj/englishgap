@@ -242,14 +242,16 @@ def lab_ask(material_id: int, body: AskIn, db: Session = Depends(get_db)):
     if body.i is not None:
         s = _sentence(m, body.i)
         marks = ((data.get("marks") or {}).get(str(body.i)) or {})
-        label = {"unknown": "不认识", "focus": "他点出来的、确实不会的", "peek": "盲听时没听出、掀开看了"}
+        opened = str(body.i) in (data.get("marks") or {})
+        label = {"unknown": "不认识", "focus": "他选出来问过的", "peek": "盲听时没听出、掀开看了"}
         stuck = [f"{s['w'][int(k)][2]}（{label.get(v, '没听出')}）" for k, v in sorted(marks.items(), key=lambda x: int(x[0]) if x[0].isdigit() else 0)
                  if v and k.isdigit() and int(k) < len(s["w"])]
         sel = sorted({k for k in body.words if 0 <= k < len(s["w"])})
         picked = " ".join(s["w"][k][2] for k in sel)
         prior = [x for x in qa if x.get("i") == body.i][-4:]
         text = (f"资料：{m.title}\n\n{_context(m, body.i)}\n\n"
-                + (f"他在这一句标过的卡点：{'、'.join(stuck)}\n\n" if stuck else "")
+                + ("这一句他盲听没听出来，掀开看了原文。\n" if opened else "")
+                + (f"他在这一句标过的词：{'、'.join(stuck)}\n\n" if stuck else "\n" if opened else "")
                 + ("之前在这一句上的问答：\n" + "\n".join(f"问：{x['q']}\n答：{x['a']}" for x in prior) + "\n\n" if prior else "")
                 + (f"他这次选中问的词（按原文顺序）：{picked}\n" if sel else "")
                 + f"他现在问：{body.q}")
