@@ -75,8 +75,25 @@ def _state(db: Session, material_id: int) -> ListenLab:
     return row
 
 
+def _merge_words(ws: list) -> list:
+    """识别把 it's 拆成 it / ' / s、把 % 单独成词：没有字母数字的符号并进前一个词，撇号后面那一截也并进来。"""
+    out, glue = [], False
+    for b, e, t in ws:
+        if out and (glue or not re.search(r"[A-Za-z0-9]", t)):
+            out[-1] = [out[-1][0], e, out[-1][2] + t]
+            glue = t in ("'", "’")
+        else:
+            out.append([b, e, t])
+            glue = False
+    return out
+
+
+def _sentences(m: Material) -> list[dict]:
+    return [{**s, "w": _merge_words(s.get("w") or [])} for s in m.listen["sentences"]]
+
+
 def _sentence(m: Material, i: int) -> dict:
-    for s in m.listen["sentences"]:
+    for s in _sentences(m):
         if s["i"] == i:
             return s
     raise HTTPException(404, "没有这一句")
@@ -166,7 +183,7 @@ def lab_get(material_id: int, db: Session = Depends(get_db)):
     m = _media(db, material_id)
     row = db.get(ListenLab, material_id)
     return {"id": m.id, "title": m.title, "kind": m.kind, "link": m.link, "audio_url": f"/uploads/{m.listen['audio']}",
-            "duration": m.listen["duration"], "sentences": m.listen["sentences"], "state": (row.data if row else {}) or {}}
+            "duration": m.listen["duration"], "sentences": _sentences(m), "state": (row.data if row else {}) or {}}
 
 
 @router.put("/api/listen-lab/{material_id}/state")
