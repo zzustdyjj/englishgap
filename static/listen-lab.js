@@ -63,7 +63,7 @@ const ListenLab = (() => {
       st.onStop?.();
     }
     // 放切片（词、慢放）时不换「当前句」
-    if (!st.clip) {
+    if (!st.clip && st.lock == null) {
       const k = idxAt(t);
       if (k !== st.k) setK(k);
     }
@@ -93,6 +93,7 @@ const ListenLab = (() => {
     st.seq++;
     st.onStop = null;
     st.clip = clip;
+    st.lock = null;
     audio.playbackRate = rate;
     audio.currentTime = Math.max(0, from);
     st.stopAt = to;
@@ -106,22 +107,28 @@ const ListenLab = (() => {
     });
   }
   const sentEnd = (k) => (st.mode === "stop" ? st.S[k].e + 0.15 : null);
+  // 点一句（或上一句 / 下一句 / 重听）：只放这一句，放完停下；想往下接着听按 ▶
   function playSentence(k) {
     k = Math.max(0, Math.min(st.S.length - 1, k));
     st.jumpK = k;
-    playRange(st.S[k].s - 0.05, sentEnd(k));
+    playRange(st.S[k].s - 0.05, st.S[k].e + 0.15);
+    st.lock = k;  // 停在句尾时可能已经越过下一句的开头，当前句不跟着变
     setK(k, true);
   }
+  // ▶：连续模式从停下的地方往下一直放；逐句模式放完这句（这句放完了就放下一句）
   function togglePlay() {
     if (!audio.paused) { audio.pause(); return; }
-    const k = st.k, s = st.S[k];
+    const k = st.k, s = st.S[k], nx = st.S[k + 1];
     const t = audio.currentTime;
-    // 逐句模式：这句放完了就放下一句；连续模式：从停下的地方接着放
+    const ended = t >= s.e - 0.1;
     if (st.mode === "stop") {
-      const done = t >= s.e - 0.1 || t < s.s - 0.3;
-      if (done && k + 1 < st.S.length && t >= s.e - 0.1) playSentence(k + 1);
-      else playRange(done ? s.s - 0.05 : t, sentEnd(k));
-    } else playRange(t < s.s - 0.3 || t > (st.S[k + 1]?.s ?? Infinity) ? s.s - 0.05 : t, null);
+      if (ended && nx) return playSentence(k + 1);
+      playRange(t < s.s - 0.3 || ended ? s.s - 0.05 : t, s.e + 0.15);
+      st.lock = k;
+    } else {
+      const from = t < s.s - 0.3 || t > s.e + 0.6 ? s.s - 0.05 : ended && nx ? Math.min(t, nx.s - 0.05) : t;
+      playRange(from, null);
+    }
   }
   function prev() {
     const k = st.k;
@@ -566,7 +573,7 @@ const ListenLab = (() => {
     const b = $("#ll-play");
     if (b) { b.textContent = audio.paused ? "▶" : "❚❚"; b.setAttribute("aria-label", audio.paused ? "播放" : "暂停"); }
   }
-  function toggleMode() { st.mode = st.mode === "cont" ? "stop" : "cont"; $("#ll-mode").textContent = st.mode === "stop" ? "逐句停" : "连续"; if (!audio.paused && !st.clip) st.stopAt = st.mode === "stop" ? st.S[st.k].e + 0.15 : null; }
+  function toggleMode() { st.mode = st.mode === "cont" ? "stop" : "cont"; $("#ll-mode").textContent = st.mode === "stop" ? "逐句停" : "连续"; if (!audio.paused && !st.clip && st.lock == null) st.stopAt = st.mode === "stop" ? st.S[st.k].e + 0.15 : null; }
   function cycleRate() { st.rate = st.rate === 1 ? 0.85 : st.rate === 0.85 ? 0.7 : 1; if (!st.clip) audio.playbackRate = st.rate; $("#ll-rate").textContent = `${st.rate}x`; }
   function toggleReveal() { st.reveal = !st.reveal; $("#ll-reveal").classList.toggle("on", st.reveal); renderBody(); }
 
