@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import config, llm
+from .. import config, llm, starter
 from ..db import get_db
 from ..models import ListenLab, Material
 
@@ -162,6 +162,7 @@ def _call(system: str, text: str, clip: Path | None) -> str:
 @router.get("/api/listen-lab")
 def lab_list(db: Session = Depends(get_db)):
     """有原声、切好句子的资料（音频、视频、贴链接加的），附上精听进度。"""
+    starter.provision(db)  # 第一次打开听力：先放进练手素材
     rows = db.execute(select(Material.id, Material.title, Material.kind, Material.created_at, Material.part_label,
                              func.json_extract(Material.listen, "$.duration"),
                              func.json_array_length(Material.listen, "$.sentences"))
