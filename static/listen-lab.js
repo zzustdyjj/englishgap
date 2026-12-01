@@ -110,6 +110,7 @@ const ListenLab = (() => {
   // 点一句（或上一句 / 下一句 / 重听）：只放这一句，放完停下；想往下接着听按 ▶
   function playSentence(k) {
     k = Math.max(0, Math.min(st.S.length - 1, k));
+    if (st.sel && st.sel.i !== st.S[k].i) clearSel();
     st.jumpK = k;
     playRange(st.S[k].s - 0.05, st.S[k].e + 0.15);
     st.lock = k;  // 停在句尾时可能已经越过下一句的开头，当前句不跟着变
@@ -229,8 +230,8 @@ const ListenLab = (() => {
     markCurrent(true);
   }
 
-  // 能掀词的句子：正在放的这句、刚放过的上一句（连续放时手慢一点也来得及）、选中词所在的句子
-  const live = (k) => k === st.k || k === st.k - 1 || st.S[k]?.i === st.sel?.i;
+  // 只有当前句能掀词、选词；别的句子点哪儿都是「跳过去放这一句」
+  const live = (k) => k === st.k;
 
   function sentRow(s, k) {
     const i = s.i, marks = marksOf(i), on = live(k);
@@ -239,13 +240,13 @@ const ListenLab = (() => {
       const tag = marks?.[j];
       const shown = st.reveal || tag;
       return h("span", { class: `ll-w ${shown ? "" : "mask"} ${tag ? `m-${tag}` : ""} ${sel?.has(j) ? "sel" : ""}`, "data-j": j,
-        role: "button", onclick: (e) => { e.stopPropagation(); tapWord(i, j); } }, w[2]);
+        role: on ? "button" : null, onclick: on ? (e) => { e.stopPropagation(); tapWord(i, j); } : null }, w[2]);
     });
     const qa = (D().qa || []).filter((x) => x.i === i);
     const stuck2 = (D().stuck2 || []).includes(i);
     const showQa = k === st.k || st.showQa.has(i) || st.pending.has(i);
-    return h("li", { class: `ll-s ${on ? "live" : ""}`, id: `ll-s-${i}`, "data-k": k },
-      // 句号是这一句的播放键；正文只管掀词、选词
+    return h("li", { class: `ll-s ${on ? "live" : ""}`, id: `ll-s-${i}`, "data-k": k, "data-tap": on ? null : "1", onclick: on ? null : () => playSentence(k) },
+      // 句号：随时点＝从头放这一句。当前句的正文用来掀词、选词；别的句子点正文也是跳过去放
       h("button", { type: "button", class: `ll-no ${stuck2 ? "b2" : ""}`, "aria-label": `播放第 ${i} 句`, onclick: (e) => { e.stopPropagation(); playSentence(k); } }, i),
       h("div", { class: "ll-main" },
         h("div", { class: `ll-text ${on ? "live" : ""}`, onpointerdown: on ? (e) => dragStart(e, i) : null },
@@ -404,7 +405,9 @@ const ListenLab = (() => {
     return h("form", { class: "ll-ask", id: "ll-ask", onsubmit: (e) => { e.preventDefault(); sendAsk(); } },
       h("div", { class: "ll-quick", id: "ll-quick" }),
       h("div", { class: "composer-box" },
-        h("button", { type: "button", class: "ll-scope", id: "ll-scope", onclick: toggleScope }, ""),
+        h("div", { class: "ll-scope", id: "ll-scope" },
+          h("button", { type: "button", class: "ll-scope-t", onclick: toggleScope }),
+          h("button", { type: "button", class: "ll-scope-x", onclick: clearSel, "aria-label": "取消选中" }, "✕")),
         h("textarea", { id: "ll-q", rows: 1, placeholder: "问 Iris，如 work as?", enterkeyhint: "send",
           onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendAsk(); } },
           oninput: (e) => { e.target.style.height = "auto"; e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`; } }),
@@ -418,8 +421,9 @@ const ListenLab = (() => {
     const i = scopeI();
     const s = i != null ? st.S[kOf(i)] : null;
     const sel = st.sel && !st.askAll ? phrase(s, st.sel.js) : null;
-    b.textContent = i == null ? "问整段" : sel ? `“${sel}”` : `第 ${i} 句`;
-    b.title = sel ? "点一下取消选中" : i == null ? "点一下改回问当前这句" : "点一下改成问整段";
+    const t = b.querySelector(".ll-scope-t");
+    t.replaceChildren(...(i == null ? ["问整段"] : sel ? [h("span", { class: "ll-scope-q" }, sel), h("span", { class: "ll-scope-n" }, `第 ${i} 句`)] : [`第 ${i} 句`]));
+    t.title = i == null ? "点一下改回问当前这句" : sel ? "" : "点一下改成问整段";
     b.classList.toggle("all", i == null);
     b.classList.toggle("sel", !!sel);
     $("#ll-q").placeholder = sel ? "问这几个词…" : i == null ? "问整段的问题" : "问 Iris，如 work as?";
@@ -427,11 +431,10 @@ const ListenLab = (() => {
     q.replaceChildren(...(i == null ? [] : [
       ...QUICK.map((x) => h("button", { type: "button", class: "ll-qbtn", onclick: () => sendAsk(sel ? x.sel(sel) : x.all) }, x.label)),
       sel ? h("button", { type: "button", class: "ll-qbtn", onclick: async () => { if (await playSel(0.6)) await playSel(1); } }, "▶ 听这几个词") : null,
-      sel ? h("button", { type: "button", class: "ll-qbtn x", onclick: clearSel, "aria-label": "取消选中" }, "✕") : null,
     ].filter(Boolean)));
   }
   function toggleScope() {
-    if (st.sel && !st.askAll) { clearSel(); return; }
+    if (st.sel && !st.askAll) return;
     st.askAll = !st.askAll;
     syncAsk();
   }
