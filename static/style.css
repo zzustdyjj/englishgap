@@ -1824,9 +1824,10 @@ body.graph-open #graph-layer { transform: none; }
 .ll-item-title { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .ll-item-meta { font-size: 13px; margin-top: 4px; }
 .ll-go-mat { margin-top: 12px; }
-.ll-player { position: sticky; top: calc(var(--top-h) + var(--sat)); z-index: 3; background: var(--bg);
-             margin: 0 -18px; padding: 6px 18px 6px; border-bottom: 1px solid var(--border); }
-.ll-heat { position: relative; height: 18px; border-radius: 5px; background: var(--card); cursor: pointer; overflow: hidden; }
+.ll-player { position: sticky; top: calc(var(--top-h) + var(--sat)); z-index: 3; margin: 0 -18px; padding: 4px 12px 10px;
+             background: color-mix(in srgb, var(--iris-bg) 70%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.ll-card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 12px 12px 8px; box-shadow: 0 4px 18px rgba(0,0,0,.10); }
+.ll-heat { position: relative; height: 18px; border-radius: 5px; background: var(--bg); cursor: pointer; overflow: hidden; }
 .ll-bar { position: absolute; top: 0; bottom: 0;
           background: linear-gradient(to bottom, color-mix(in srgb, var(--primary) calc(var(--a) * 90%), transparent) 0 60%,
                                                    color-mix(in srgb, #4aa8ff calc(var(--b) * 90%), transparent) 60% 100%); }
@@ -1840,13 +1841,13 @@ body.graph-open #graph-layer { transform: none; }
 .ll-tabs { display: flex; align-items: center; gap: 2px; margin-top: 6px; }
 .ll-gap { flex: 1; }
 .ll-tab, .ll-chip { padding: 3px 9px; font-size: 13px; border-radius: 999px; background: transparent; border-color: transparent; color: var(--muted); }
-.ll-tab.on { color: var(--text); background: var(--card); }
+.ll-tab.on { color: var(--text); background: var(--bg); }
 .ll-chip.on { color: var(--primary); }
 .ll-chip.p2 { color: #4aa8ff; }
-.ll-sents, .ll-stuck-list { list-style: none; margin: 8px 0 0; padding: 0; }
-.ll-s, .ll-stuck-item { display: grid; grid-template-columns: 1.7em minmax(0, 1fr); column-gap: 6px; padding: 8px 10px 8px 4px; border-radius: 10px; cursor: pointer; }
+.ll-sents, .ll-stuck-list { list-style: none; margin: 0 -6px 0 -16px; padding: 0; }
+.ll-s, .ll-stuck-item { display: grid; grid-template-columns: 1.5em minmax(0, 1fr); column-gap: 12px; padding: 8px 10px 8px 2px; border-radius: 0 12px 12px 0; cursor: pointer; }
 .ll-s.now { background: var(--card); }
-.ll-no { font-size: 12px; line-height: 30px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ll-no { font-size: 12px; line-height: 30px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; opacity: .8; }
 .ll-no.b2 { color: #4aa8ff; }
 .ll-s.now .ll-no { color: var(--text); font-weight: 600; }
 .ll-main { min-width: 0; }
@@ -1866,7 +1867,6 @@ body.graph-open #graph-layer { transform: none; }
 .ll-quick:empty { display: none; }
 .ll-qbtn { flex: none; padding: 4px 11px; font-size: 13px; border-radius: 999px; background: var(--card); }
 .ll-qbtn.x { padding: 4px 9px; color: var(--muted); }
-.ll-scope.sel { background: var(--primary); color: var(--primary-text); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ll-q b { color: var(--text); margin-right: 4px; font-weight: 600; }
 .ll-w.m-miss { background: color-mix(in srgb, #f0a33a 30%, transparent); box-shadow: inset 0 -2px #f0a33a; }
 .ll-w.m-unknown { background: color-mix(in srgb, var(--danger) 26%, transparent); box-shadow: inset 0 -2px var(--danger); }
@@ -1889,10 +1889,13 @@ body.graph-open #graph-layer { transform: none; }
 .ll-stuck-item { background: var(--card); margin-bottom: 8px; }
 .ll-stuck-words { font-size: 13px; margin-top: 4px; line-height: 1.6; }
 .ll-ask { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; padding: 8px 12px max(calc(8px + var(--sab)), calc(var(--kb, 0px) + 8px));
-          background: var(--bg); box-shadow: 0 -14px 14px -2px var(--bg); }
+          background: color-mix(in srgb, var(--iris-bg) 70%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 @media (min-width: 900px) { body:not(.drawer-collapsed) .ll-ask { left: var(--drawer-w); } }
-.ll-scope { flex: none; align-self: center; border-radius: 999px; padding: 4px 10px; font-size: 13px; margin-left: 2px;
-            background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); border-color: transparent; }
-.ll-scope.all { background: var(--bg); color: var(--muted); border-color: var(--border); }
+.ll-ask .composer-box { flex-wrap: wrap; border-radius: 22px; }
+.ll-scope { flex: 0 0 calc(100% - 16px); margin: 4px 8px 0; padding: 2px 0 2px 10px; text-align: left; font-size: 13px; line-height: 1.5;
+            border: 0; border-left: 3px solid var(--primary); border-radius: 0; background: transparent; color: var(--muted);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-scope.sel { color: var(--text); }
+.ll-scope.all { border-left-color: var(--border); }
 .ll-send { font-size: 18px; font-weight: 700; }
 .ll-loading { padding: 24px 0; }

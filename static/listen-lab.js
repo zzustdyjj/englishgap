@@ -187,7 +187,7 @@ const ListenLab = (() => {
   function render() {
     const m = st.m;
     root().replaceChildren(
-      h("div", { class: "ll-player" },
+      h("div", { class: "ll-player" }, h("div", { class: "ll-card" },
         h("div", { class: "ll-heat", id: "ll-heat", onclick: (e) => seekHeat(e) }, h("i", { class: "ll-head", id: "ll-head" })),
         h("div", { class: "ll-times" }, h("span", { id: "ll-time" }, "0:00"), h("span", {}, fmt(m.duration))),
         h("div", { class: "ll-ctrl" },
@@ -203,7 +203,7 @@ const ListenLab = (() => {
           h("button", { type: "button", class: "ll-chip", id: "ll-rate", onclick: cycleRate }, `${st.rate}x`),
           h("button", { type: "button", class: "ll-chip", id: "ll-mode", onclick: toggleMode, title: "逐句：每句放完停下" }, st.mode === "stop" ? "逐句停" : "连续"),
           h("button", { type: "button", class: `ll-chip ${st.reveal ? "on" : ""}`, id: "ll-reveal", onclick: toggleReveal }, "原文"),
-          h("button", { type: "button", class: `ll-chip ${pass() === 2 ? "p2" : ""}`, onclick: passMenu }, pass() === 2 ? "第二遍 ▾" : "听完了 ▾"))),
+          h("button", { type: "button", class: `ll-chip ${pass() === 2 ? "p2" : ""}`, onclick: passMenu }, pass() === 2 ? "第二遍 ▾" : "听完了 ▾")))),
       h("div", { id: "ll-body" }),
       askBar());
     renderBody();
@@ -409,7 +409,8 @@ const ListenLab = (() => {
     const i = scopeI();
     const s = i != null ? st.S[kOf(i)] : null;
     const sel = st.sel && !st.askAll ? phrase(s, st.sel.js) : null;
-    b.textContent = i == null ? "整段" : sel ? `「${sel.length > 18 ? sel.slice(0, 17) + "…" : sel}」` : `第 ${i} 句`;
+    b.textContent = i == null ? "问整段" : sel ? `“${sel}”` : `第 ${i} 句`;
+    b.title = sel ? "点一下取消选中" : i == null ? "点一下改回问当前这句" : "点一下改成问整段";
     b.classList.toggle("all", i == null);
     b.classList.toggle("sel", !!sel);
     $("#ll-q").placeholder = sel ? "问这几个词…" : i == null ? "问整段的问题" : "问 Iris，如 work as?";
