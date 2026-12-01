@@ -1,7 +1,7 @@
 """把 AI 的回复合成为语音。TTS_PROVIDER=browser 时不在服务端合成，由前端用设备自带的朗读。
 
 支持两种百炼接口，按模型名自动选择：
-- qwen-audio-*（默认 qwen-audio-3.1-tts-flash）：SpeechSynthesizer 接口，按 token 计费，便宜；
+- qwen-audio-*（默认 qwen-audio-3.1-tts-flash + Bella_v3.1）：SpeechSynthesizer 接口，按 token 计费，便宜，能按语速重新合成；
 - qwen3-tts-* / qwen-tts-*：多模态生成接口，按字符计费。
 都用流式：边合成边返回原始音频（PCM，24kHz、单声道、16 位），第一段约半秒就到。
 """
@@ -38,13 +38,20 @@ def speakable(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", t).strip()
 
 
-def _request(text: str) -> tuple[str, dict]:
+def rate_supported() -> bool:
+    """能按指定语速重新合成（慢速不是把录音拉慢）：qwen-audio-* 的 SpeechSynthesizer 接口认 rate（0.5–2，实测）。"""
+    return not config.TTS_MODEL.startswith(("qwen3-tts", "qwen-tts"))
+
+
+def _request(text: str, rate: float = 1.0) -> tuple[str, dict]:
     """按模型选接口和请求体。"""
     model = config.TTS_MODEL
-    if model.startswith(("qwen3-tts", "qwen-tts")):
+    if not rate_supported():
         body = {"model": model, "input": {"text": text, "voice": config.TTS_VOICE, "language_type": "Auto"}}
         return config.TTS_API_URL or _QWEN3_URL, body
     body = {"model": model, "input": {"text": text, "voice": config.TTS_VOICE, "format": "pcm", "sample_rate": PCM_RATE}}
+    if rate != 1:
+        body["input"]["rate"] = min(2.0, max(0.5, rate))
     return config.TTS_API_URL or _SPEECH_URL, body
 
 
@@ -63,12 +70,12 @@ def split_text(text: str) -> list[str]:
     return pieces
 
 
-def stream_pcm(text: str):
+def stream_pcm(text: str, rate: float = 1.0):
     """流式合成一段文字：边合成边产出原始音频（PCM）片段。"""
     text = speakable(text)
     if not text:
         return
-    url, body = _request(text)
+    url, body = _request(text, rate)
     first, carry = True, b""
     try:
         with httpx.stream(
@@ -99,15 +106,15 @@ def stream_pcm(text: str):
         raise TTSError(f"语音合成失败：{e}") from e
 
 
-def stream_long(text: str):
+def stream_long(text: str, rate: float = 1.0):
     """长文字分段依次流式合成，接起来就是整段的声音。"""
     for piece in split_text(text):
-        yield from stream_pcm(piece)
+        yield from stream_pcm(piece, rate)
 
 
-def synthesize(text: str, name: str | None = None) -> str:
-    """合成整段语音并保存到 UPLOAD_DIR，返回文件名。"""
-    pcm = b"".join(stream_long(text))
+def synthesize(text: str, name: str | None = None, rate: float = 1.0) -> str:
+    """合成整段语音并保存到 UPLOAD_DIR，返回文件名。rate：语速（rate_supported() 时才生效）。"""
+    pcm = b"".join(stream_long(text, rate))
     if not pcm:
         raise TTSError("语音合成失败：没有返回声音")
     return voice.write_wav(pcm, PCM_RATE, name)

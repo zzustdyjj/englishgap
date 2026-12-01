@@ -1162,7 +1162,7 @@ function replayMessage(m, rate = 1) {
   enqueueSpeech(m.audio_url ? {url:m.audio_url,rate} : {text:stripMarkdown(splitExtra(m.text)[0]),rate}, turn);
   return playbackIdle().then(() => resumeAfterReplay(turn));
 }
-// 读用户消息的英文版：没有原声，服务器用 Google Chirp 3 HD 现合成（同一句合成过就直接放）；
+// 读用户消息的英文版：没有原声，服务器用平常的 TTS（qwen-audio-3.1-tts-flash + Bella）现合成（同一句合成过就直接放）；
 // 慢速也是服务器按慢语速重新合成的（rate_applied），连读不会被拉散。合成不了才用设备朗读
 async function speakEnglish(text, rate = 1) {
   unlockAudio();

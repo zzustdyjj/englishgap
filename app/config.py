@@ -33,10 +33,12 @@ REALTIME_API_KEY = os.getenv("REALTIME_API_KEY") or LLM_API_KEY
 
 # 把 AI 回复读出来：dashscope = 通义千问语音合成；browser = 用手机/浏览器自带的朗读（免费，音质看设备）
 TTS_PROVIDER = os.getenv("TTS_PROVIDER") or "browser"
-# 语音合成模型：qwen3-tts-flash + Cherry（2026-11-23 起；Iris 语音通话用 omni 的 Tina）。按字符计费。
-# 想省钱可改回 qwen-audio-3.1-tts-flash（按 token 计费），音色要配套，用 longanhuan_v3.1 这类带 _v3.1 的
-TTS_MODEL = os.getenv("TTS_MODEL") or "qwen3-tts-flash"
-TTS_VOICE = os.getenv("TTS_VOICE") or "Cherry"
+# 语音合成模型：qwen-audio-3.1-tts-flash + Bella_v3.1（2026-12-01 起）。打字回答点朗读、用户消息的英文版、练这句的示范都用它。
+# Bella 是 3.1 音色表里唯一标明中文普通话和英文都支持的；中文音色（如龙安灵心）读英文别扭，英文音色读不了中文。
+# 按 token 计费（实测每秒语音约 12.5 个输出 token），比按字符计费的 qwen3-tts-flash（原来的 Cherry）便宜一半多。
+# 通话里 Iris 的声音是 omni 实时模型自带的 Tina，不走这里。
+TTS_MODEL = os.getenv("TTS_MODEL") or "qwen-audio-3.1-tts-flash"
+TTS_VOICE = os.getenv("TTS_VOICE") or "loongbella_v3.1"
 TTS_API_URL = os.getenv("TTS_API_URL") or ""  # 为空时按模型自动选择接口
 TTS_API_KEY = os.getenv("TTS_API_KEY") or LLM_API_KEY
 # 用户消息的英文版、练这句示范：Google Chirp 3 HD。密钥是私密文件的路径；国内服务器要走代理

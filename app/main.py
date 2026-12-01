@@ -74,7 +74,7 @@ app.include_router(memory_api.router)
 app.include_router(templates_api.router)
 app.include_router(trash_api.router)
 app.include_router(grouped_review_router)
-from .api.practice import router as practice_router  # 练这句：标准示范（Google Chirp 3 HD）
+from .api.practice import router as practice_router  # 练这句：标准示范（平常的 TTS，Bella）
 app.include_router(practice_router)
 from .api import pronunciation
 app.include_router(pronunciation.router)
@@ -1634,9 +1634,19 @@ def undo_record(batch_id: int, db: Session = Depends(get_db)):
 MAX_TTS_CHARS = 5000
 
 
-def _tts_cache_name(text: str) -> str:
-    """同样的文字、模型、音色只合成一次。"""
-    return "tts-" + hashlib.sha1(f"{config.TTS_MODEL}|{config.TTS_VOICE}|{text}".encode()).hexdigest()[:20] + ".wav"
+def _tts_cache_name(text: str, rate: float = 1.0) -> str:
+    """同样的文字、模型、音色（、语速）只合成一次。"""
+    key = f"{config.TTS_MODEL}|{config.TTS_VOICE}|{text}" + (f"|{rate:.2f}" if rate != 1 else "")
+    return "tts-" + hashlib.sha1(key.encode()).hexdigest()[:20] + ".wav"
+
+
+def _tts_file(text: str, rate: float = 1.0) -> tuple[str, bool]:
+    """合成（或取缓存）一段文字 → (文件名, 慢速是否已经合成在声音里)。不能按语速合成时合成 1 倍的，由前端放慢。"""
+    rate = min(2.0, max(0.5, rate)) if tts.rate_supported() else 1.0
+    name = _tts_cache_name(text, rate)
+    if not (config.UPLOAD_DIR / name).exists():
+        tts.synthesize(text, name, rate)
+    return name, rate != 1
 
 
 @app.post("/api/transcribe")
@@ -1658,24 +1668,16 @@ def dictate(audio: UploadFile = File(...)):
 def text_to_speech(body: TTSIn):
     from . import omni_output
     """把一段文字合成语音（整段合成完才返回）。服务端不能合成时返回空，前端用设备朗读。"""
-    if body.always:  # 用户消息的英文版：优先 Google（标准美音，慢速是重新合成的），失败再用平常的 TTS
-        from . import google_tts
-        if google_tts.enabled():
-            try:
-                return {"audio_url": _image_url(google_tts.synthesize(body.text, body.rate)), "rate_applied": True}
-            except google_tts.GoogleTTSError as e:
-                logging.getLogger(__name__).warning("google tts failed: %s", e)
-    # 没有原声的回复（不在通话时打字的回答）：点了才用 TTS 朗读（2026-11-29）
+    # 用户消息的英文版（always，慢速按慢的语速重新合成）、没有原声的回复（不在通话时打字的回答）：
+    # 都用同一个 TTS（2026-12-01 起 qwen-audio-3.1-tts-flash + Bella，原来英文版用 Google）
     text = body.text.strip()[:MAX_TTS_CHARS]
     if not text or not tts.enabled():
         return {"audio_url": None}
-    name = _tts_cache_name(text)
-    if not (config.UPLOAD_DIR / name).exists():
-        try:
-            tts.synthesize(text, name)
-        except tts.TTSError:
-            return {"audio_url": None}
-    return {"audio_url": _image_url(name)}
+    try:
+        name, applied = _tts_file(text, body.rate if body.always else 1.0)
+    except tts.TTSError:
+        return {"audio_url": None}
+    return {"audio_url": _image_url(name), "rate_applied": applied}
 
 
 @app.post("/api/tts/stream")

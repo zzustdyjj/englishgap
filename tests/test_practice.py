@@ -12,7 +12,7 @@ os.environ["TTS_PROVIDER"] = "browser"
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import correct  # noqa: E402
-from app import google_tts  # noqa: E402
+from app import config, tts  # noqa: E402
 from app.main import app  # noqa: E402
 
 client = TestClient(app)
@@ -75,30 +75,40 @@ def test_english_with_chinese_is_dropped(monkeypatch):
 
 def test_practice_is_listening_only(monkeypatch):
     """不打分了：没有评测接口。练这句的入口先不开放（发音交给发音页面），连读标注接口保留。"""
-    monkeypatch.setattr(google_tts, "enabled", lambda: True)
+    monkeypatch.setattr(tts, "enabled", lambda: True)
     assert client.get("/api/status").json()["practice"] is False
     assert client.post("/api/practice/session", json={"text": "Hello there."}).status_code in (404, 405)
     flow = client.get("/api/practice/flow", params={"text": "A lot of people"}).json()
     assert [w["text"] for w in flow["words"]] == ["A", "lot", "of", "people"]
 
 
-def test_demo_and_user_english_use_google_with_real_slow_speed(monkeypatch):
+def test_demo_and_user_english_use_tts_with_real_slow_speed(monkeypatch, tmp_path):
+    """2026-12-01 起示范音和用户英文版都用平常的 TTS（qwen-audio-3.1-tts-flash + Bella），慢速按慢语速重新合成；打字回答朗读不带语速。"""
     calls = []
-    monkeypatch.setattr(google_tts, "enabled", lambda: True)
-    monkeypatch.setattr(google_tts, "synthesize", lambda text, rate=1.0: calls.append((text, rate)) or google_tts.cache_name(text, rate))
+    monkeypatch.setattr(tts, "enabled", lambda: True)
+    monkeypatch.setattr(config, "TTS_MODEL", "qwen-audio-3.1-tts-flash")
+    def fake(text, name=None, rate=1.0):
+        calls.append((text, rate))
+        (config.UPLOAD_DIR / name).parent.mkdir(parents=True, exist_ok=True)
+        (config.UPLOAD_DIR / name).write_bytes(b"x")
+        return name
+    monkeypatch.setattr(tts, "synthesize", fake)
     demo = client.post("/api/practice/tts", json={"text": "Did you get a chance to look at it?", "rate": 0.75}).json()
-    assert demo["rate_applied"] is True and demo["audio_url"].endswith(".mp3")
+    assert demo["rate_applied"] is True and demo["audio_url"].endswith(".wav")
     mine = client.post("/api/tts", json={"text": "How do I say it?", "always": True, "rate": 0.75}).json()
     assert mine["rate_applied"] is True
-    assert calls == [("Did you get a chance to look at it?", 0.75), ("How do I say it?", 0.75)]
-    # 同一句、同一语速：文件名一样（只合成一次）；换语速是另一份
-    assert google_tts.cache_name("Hi.", 1.0) == google_tts.cache_name("Hi.", 1.0) != google_tts.cache_name("Hi.", 0.75)
+    reply = client.post("/api/tts", json={"text": "Sure.", "rate": 0.75}).json()
+    assert reply["rate_applied"] is False
+    client.post("/api/tts", json={"text": "How do I say it?", "always": True, "rate": 0.75})  # 合成过：直接用文件
+    assert calls == [("Did you get a chance to look at it?", 0.75), ("How do I say it?", 0.75), ("Sure.", 1.0)]
+    from app.main import _tts_cache_name
+    assert _tts_cache_name("Hi.") == _tts_cache_name("Hi.", 1.0) != _tts_cache_name("Hi.", 0.75)
 
 
-def test_google_failure_falls_back(monkeypatch):
-    monkeypatch.setattr(google_tts, "enabled", lambda: True)
-    def boom(text, rate=1.0):
-        raise google_tts.GoogleTTSError("down")
-    monkeypatch.setattr(google_tts, "synthesize", boom)
-    out = client.post("/api/tts", json={"text": "Hello.", "always": True}).json()
-    assert out.get("rate_applied") is not True  # 退回平常的 TTS（演示模式下没有服务端合成，返回空）
+def test_old_tts_model_cannot_slow_down(monkeypatch):
+    """qwen3-tts-* 不认语速：合成 1 倍的，rate_applied=False，由前端放慢。"""
+    monkeypatch.setattr(config, "TTS_MODEL", "qwen3-tts-flash")
+    assert not tts.rate_supported()
+    assert "rate" not in tts._request("Hi.", 0.75)[1]["input"]
+    monkeypatch.setattr(config, "TTS_MODEL", "qwen-audio-3.1-tts-flash")
+    assert tts._request("Hi.", 0.75)[1]["input"]["rate"] == 0.75
