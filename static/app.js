@@ -5578,6 +5578,16 @@ function renderSettingsList() {
 let appVersion = "";
 const appVersionText = () => `Saturn English${appVersion ? ` ${appVersion}` : ""}`;
 
+// App 壳只把「不是自己服务器」的链接交给系统默认浏览器。服务器是个 IP，
+// 换成同一个 IP 的十进制写法，壳就认成外面的地址交出去，浏览器会还原成同一个地址
+function externalUrl(url, ticketed) {
+  const u = new URL(url);
+  const ip = u.hostname.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!ticketed || !ip) return "googlechrome://navigate?url=" + url;
+  const host = ip.slice(1).reduce((a, b) => a * 256 + Number(b), 0);  // 不能用 u.hostname= ，URL 会立刻改回点分写法
+  return `${u.protocol}//${host}${u.port ? ":" + u.port : ""}${u.pathname}${u.search}`;
+}
+
 async function checkAndroidUpdate(event) {
   const row = event.currentTarget;
   row.disabled = true;
@@ -5593,19 +5603,22 @@ async function checkAndroidUpdate(event) {
       toast(`当前版本 ${version}，已是最新版本`);
       return;
     }
-    const url = new URL(release.url, location.origin).href;
     const action = await chooseDialog(native ?
-      "请在手机浏览器中下载安装包并覆盖安装。如果浏览器提示登录，请使用当前账号登录，再点设置里的「检查更新」。" :
+      "会打开手机浏览器下载安装包，下载完点开它覆盖安装就行，不用登录，原来的数据都在。" :
       "下载后在 Android 手机上打开安装包，即可覆盖安装。",
       [{label:"取消", value:null}, ...(native ? [{label:"复制地址", value:"copy"}] : []),
-        {label:native ? "用 Chrome 下载" : "下载安装包", value:"download", class:"primary"}],
+        {label:native ? "用浏览器下载" : "下载安装包", value:"download", class:"primary"}],
       {title:`更新到 ${release.version}`});
+    if (!action) return;
+    // 带 10 分钟下载票的地址，系统浏览器里不用登录也能下
+    const ticket = native ? await api("/api/pronunciation/android-ticket").catch(() => null) : null;
+    const url = new URL(ticket?.url || release.url, location.origin).href;
     if (action === "copy") {
       try { await navigator.clipboard.writeText(url); toast("下载地址已复制，请在手机浏览器中打开"); }
       catch { await chooseDialog(h("input",{value:url, readonly:true, "aria-label":"下载地址", onclick:e=>e.target.select()}),
         [{label:"关闭",value:null}],{title:"长按复制下载地址"}); }
     } else if (action === "download") {
-      location.href = native ? "googlechrome://navigate?url=" + url : url;
+      location.href = native ? externalUrl(url, !!ticket) : url;
     }
   } catch { toast("暂时无法检查更新，请稍后重试"); }
   finally { row.disabled = false; }

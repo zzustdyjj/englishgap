@@ -255,7 +255,7 @@ class AccountMiddleware:
 
         send = safe_send
         path = request.url.path
-        public = path.startswith('/static/') or path in ('/login', '/api/account/login', '/api/account/register', '/api/account/recover', '/api/account/activate')
+        public = path.startswith(('/static/', '/android-get/')) or path in ('/login', '/api/account/login', '/api/account/register', '/api/account/recover', '/api/account/activate')
         if request.method not in ('GET', 'HEAD', 'OPTIONS'):
             origin = request.headers.get('origin')
             valid_origin = not origin or origin == str(request.base_url).rstrip('/')

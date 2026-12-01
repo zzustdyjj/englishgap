@@ -86,6 +86,14 @@ def android_download(request: Request):
     return pronunciation.android_preview()
 
 
+# 带下载票的安装包地址：不用登录（系统浏览器里没有 App 的登录），票 10 分钟内有效
+@app.get("/android-get/{ticket}/{name}")
+def android_get(ticket: str, name: str):
+    if not pronunciation.ticket_ok(ticket):
+        raise HTTPException(404, "下载链接已过期，请回到 App 里重新点「检查更新」")
+    return pronunciation.android_preview()
+
+
 pronunciation.video_daily.start()
 app.mount("/static", voice_rollout.VoiceStaticFiles(directory=config.BASE_DIR / "static"), name="static")
 class ScopedUploads:
