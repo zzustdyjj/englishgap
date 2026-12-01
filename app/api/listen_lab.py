@@ -23,7 +23,7 @@ from ..models import ListenLab, Material
 router = APIRouter()
 
 # 客户端可以直接写的字段（讲解、问答只由服务器写）
-CLIENT_KEYS = {"marks", "heat", "heat2", "pass", "stuck2", "pos"}
+CLIENT_KEYS = {"marks", "marks1", "heat", "heat2", "pass", "stuck2", "pos"}
 MODEL = lambda: config.VOICE_MODEL  # noqa: E731  能听原声的模型
 
 EXPLAIN_SYSTEM = """你在陪一个中国英语学习者精听一段英语音频。会给你：资料标题、这一句的原文和前后几句、他在这一句里标出的词，以及这一句的原声。
@@ -45,6 +45,7 @@ ASK_SYSTEM = """你是英语私教 Iris，正在陪学生精听一段英语音�
 - 先直接回答他问的那一点，两三句话，中文为主，引用原文的词保留英文。不要罗列，不要展开他没问的。
 - 他问某处听不出来：说清原声里实际怎么读、为什么难（连读、弱读、吞音、口音、语速），依据原声，不要编造。
 - 他问意思：说在这一句里的意思；是专有名词、节目名、比喻还是字面意思，直接说清楚。
+- 他选中了词：问题就是针对这几个词的，只讲这几个词在这一句里的情况。
 - 他问的不是某一句（没有 ▶）：按整段资料回答。"""
 
 
@@ -56,6 +57,7 @@ class ExplainIn(BaseModel):
 class AskIn(BaseModel):
     i: int | None = None
     q: str = Field(min_length=1, max_length=500)
+    words: list[int] = Field(default_factory=list, max_length=40)  # 这一句里选中的词（词序号）
 
 
 def _media(db: Session, material_id: int) -> Material:
@@ -155,7 +157,7 @@ def lab_list(db: Session = Depends(get_db)):
         st = states.get(mid, {})
         out.append({"id": mid, "title": title, "kind": kind, "created_at": created.isoformat(), "part_label": part_label,
                     "duration": duration, "sentences": count, "pos": st.get("pos") or 0,
-                    "stuck": len([k for k, v in (st.get("marks") or {}).items() if v is not None]), "pass": st.get("pass") or 1})
+                    "stuck": len(set(st.get("marks") or {}) | set(st.get("marks1") or {})), "pass": st.get("pass") or 1})
     return out
 
 
@@ -219,15 +221,20 @@ def lab_ask(material_id: int, body: AskIn, db: Session = Depends(get_db)):
     data = dict(row.data or {})
     qa = list(data.get("qa") or [])
     clip = None
+    sel = []
     if body.i is not None:
         s = _sentence(m, body.i)
         marks = ((data.get("marks") or {}).get(str(body.i)) or {})
-        stuck = [f"{s['w'][int(k)][2]}（{'不认识' if v == 'unknown' else '没听出'}）" for k, v in marks.items()
+        label = {"unknown": "不认识", "focus": "他点出来的、确实不会的", "peek": "盲听时没听出、掀开看了"}
+        stuck = [f"{s['w'][int(k)][2]}（{label.get(v, '没听出')}）" for k, v in sorted(marks.items(), key=lambda x: int(x[0]) if x[0].isdigit() else 0)
                  if v and k.isdigit() and int(k) < len(s["w"])]
+        sel = sorted({k for k in body.words if 0 <= k < len(s["w"])})
+        picked = " ".join(s["w"][k][2] for k in sel)
         prior = [x for x in qa if x.get("i") == body.i][-4:]
         text = (f"资料：{m.title}\n\n{_context(m, body.i)}\n\n"
                 + (f"他在这一句标过的卡点：{'、'.join(stuck)}\n\n" if stuck else "")
                 + ("之前在这一句上的问答：\n" + "\n".join(f"问：{x['q']}\n答：{x['a']}" for x in prior) + "\n\n" if prior else "")
+                + (f"他这次选中问的词（按原文顺序）：{picked}\n" if sel else "")
                 + f"他现在问：{body.q}")
         clip = _clip(m, s)
     else:
@@ -241,6 +248,8 @@ def lab_ask(material_id: int, body: AskIn, db: Session = Depends(get_db)):
     except llm.LLMError as e:
         raise HTTPException(502, f"Iris 没回上来：{str(e)[:120]}")
     item = {"i": body.i, "q": body.q.strip(), "a": answer, "t": time.time()}
+    if body.i is not None and sel:
+        item["w"] = sel
     qa.append(item)
     data["qa"] = qa
     row.data = data

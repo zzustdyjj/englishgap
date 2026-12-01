@@ -1816,7 +1816,7 @@ body.graph-open #graph-layer { transform: none; }
 .up-size { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
 
 /* ===== 听力板块（独立试验） ===== */
-#page-listen { padding-bottom: 120px; }
+#page-listen { padding-bottom: 160px; }
 .ll-intro { margin: 4px 0 14px; line-height: 1.6; }
 .ll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .ll-item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; }
@@ -1861,7 +1861,21 @@ body.graph-open #graph-layer { transform: none; }
 .ll-text { line-height: 1.9; font-size: 16px; overflow-wrap: anywhere; }
 .ll-w { border-radius: 4px; padding: 1px 1px; }
 .ll-w.mask { color: transparent; background: color-mix(in srgb, var(--muted) 22%, transparent); user-select: none; }
-.ll-s.open .ll-w { cursor: pointer; }
+.ll-text.live { touch-action: none; -webkit-user-select: none; user-select: none; }
+.ll-text.live .ll-w { cursor: pointer; }
+.ll-text.live .ll-w.mask { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.ll-w.m-peek { box-shadow: inset 0 -2px #f0a33a; }
+.ll-w.m-focus { background: color-mix(in srgb, var(--danger) 22%, transparent); box-shadow: inset 0 -2px var(--danger); }
+.ll-w.peeking { color: inherit; background: color-mix(in srgb, #f0a33a 35%, transparent); }
+.ll-w.sel, .ll-w.selecting { outline: 2px solid var(--primary); outline-offset: 1px; background: color-mix(in srgb, var(--primary) 22%, transparent); }
+button.ll-badge { border: 0; font-size: 12px; padding: 0 7px; line-height: 1.6; }
+button.ll-badge.q { border: 1px solid var(--border); }
+.ll-quick { display: flex; gap: 6px; overflow-x: auto; padding: 0 2px 6px; scrollbar-width: none; }
+.ll-quick:empty { display: none; }
+.ll-qbtn { flex: none; padding: 4px 11px; font-size: 13px; border-radius: 999px; background: var(--card); }
+.ll-qbtn.x { padding: 4px 9px; color: var(--muted); }
+.ll-scope.sel { background: var(--primary); color: var(--primary-text); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ll-q b { color: var(--text); margin-right: 4px; font-weight: 600; }
 .ll-w.m-miss { background: color-mix(in srgb, #f0a33a 30%, transparent); box-shadow: inset 0 -2px #f0a33a; }
 .ll-w.m-unknown { background: color-mix(in srgb, var(--danger) 26%, transparent); box-shadow: inset 0 -2px var(--danger); }
 .ll-panel { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 8px; }
@@ -1883,7 +1897,7 @@ body.graph-open #graph-layer { transform: none; }
 .ll-stuck-item { background: var(--card); border-color: var(--border); margin-bottom: 8px; }
 .ll-stuck-words { font-size: 13px; margin-top: 4px; line-height: 1.6; }
 .ll-ask { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; padding: 8px 12px max(calc(8px + var(--sab)), calc(var(--kb, 0px) + 8px));
-          background: linear-gradient(to bottom, transparent, var(--bg) 18px); }
+          background: var(--bg); box-shadow: 0 -14px 14px -2px var(--bg); }
 @media (min-width: 900px) { body:not(.drawer-collapsed) .ll-ask { left: var(--drawer-w); } }
 .ll-scope { flex: none; align-self: center; border-radius: 999px; padding: 4px 10px; font-size: 13px; margin-left: 2px;
             background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); border-color: transparent; }
