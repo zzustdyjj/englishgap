@@ -239,13 +239,13 @@ const ListenLab = (() => {
       const tag = marks?.[j];
       const shown = st.reveal || tag;
       return h("span", { class: `ll-w ${shown ? "" : "mask"} ${tag ? `m-${tag}` : ""} ${sel?.has(j) ? "sel" : ""}`, "data-j": j,
-        role: on ? "button" : null, onclick: on ? (e) => { e.stopPropagation(); tapWord(i, j); } : null }, w[2]);
+        role: "button", onclick: (e) => { e.stopPropagation(); tapWord(i, j); } }, w[2]);
     });
     const qa = (D().qa || []).filter((x) => x.i === i);
     const stuck2 = (D().stuck2 || []).includes(i);
     const showQa = k === st.k || st.showQa.has(i) || st.pending.has(i);
-    return h("li", { class: `ll-s ${on ? "live" : ""}`, id: `ll-s-${i}`, "data-k": k, onclick: () => playSentence(k) },
-      // 句号是这一句的播放键：当前句的正文用来掀词，想重放就点它
+    return h("li", { class: `ll-s ${on ? "live" : ""}`, id: `ll-s-${i}`, "data-k": k },
+      // 句号是这一句的播放键；正文只管掀词、选词
       h("button", { type: "button", class: `ll-no ${stuck2 ? "b2" : ""}`, "aria-label": `播放第 ${i} 句`, onclick: (e) => { e.stopPropagation(); playSentence(k); } }, i),
       h("div", { class: "ll-main" },
         h("div", { class: `ll-text ${on ? "live" : ""}`, onpointerdown: on ? (e) => dragStart(e, i) : null },
@@ -281,7 +281,23 @@ const ListenLab = (() => {
     const marks = ((D().marks ||= {})[i] ||= {});
     if (v) marks[j] = v; else delete marks[j];
   }
-  // 点一个词：遮着＝掀开；掀开了＝选中 / 取消选中
+  // 问过的词（标「不会」的记号留着）；没问过的，取消选中就退回「掀开过」
+  const askedIn = (i) => new Set((D().qa || []).filter((x) => x.i === i).flatMap((x) => x.w || []));
+  function setSel(i, js) {
+    const old = st.sel;
+    if (old) {
+      const keep = askedIn(old.i);
+      for (const j of old.js) if (!(old.i === i && js.includes(j)) && !keep.has(j) && marksOf(old.i)?.[j] === "focus") setMark(old.i, j, "peek");
+    }
+    st.sel = js.length ? { i, js: new Set(js) } : null;
+    for (const j of js) setMark(i, j, "focus");
+    st.askAll = false;
+    save();
+    if (old && old.i !== i) renderRow(old.i);
+    if (i != null) renderRow(i);
+    syncAsk();
+  }
+  // 点一个词：遮着＝掀开。掀开了：点别的词＝重新选这一个；紧挨着已选的＝接上去；只选了它再点＝取消
   function tapWord(i, j) {
     const tag = marksOf(i)?.[j];
     if (!tag && !st.reveal) {
@@ -291,29 +307,14 @@ const ListenLab = (() => {
       renderRow(i);
       return;
     }
-    toggleSel(i, [j]);
+    const cur = st.sel?.i === i ? [...st.sel.js].sort((a, b) => a - b) : [];
+    if (cur.length === 1 && cur[0] === j) return setSel(i, []);
+    if (cur.length && !cur.includes(j) && (j === cur[0] - 1 || j === cur[cur.length - 1] + 1)) return setSel(i, [...cur, j]);
+    setSel(i, [j]);
   }
-  function toggleSel(i, js, force) {
-    if (st.sel?.i !== i) { const old = st.sel?.i; st.sel = { i, js: new Set() }; if (old != null) renderRow(old); }
-    const on = force ?? !js.every((j) => st.sel.js.has(j));
-    for (const j of js) {
-      if (on) { st.sel.js.add(j); setMark(i, j, "focus"); }
-      else { st.sel.js.delete(j); if (marksOf(i)?.[j] === "focus") setMark(i, j, "peek"); }
-    }
-    if (!st.sel.js.size) st.sel = null;
-    st.askAll = false;
-    save();
-    renderRow(i);
-    syncAsk();
-  }
-  function clearSel() {
-    const i = st.sel?.i;
-    st.sel = null;
-    if (i != null) renderRow(i);
-    syncAsk();
-  }
+  function clearSel() { if (st.sel) setSel(st.sel.i, []); }
 
-  // 滑过一串：从遮着的词开始滑＝掀开一串；从掀开的词开始滑＝选中一串
+  // 滑过一串：从遮着的词开始滑＝掀开一串；从掀开的词开始滑＝重新选中这一串
   function dragStart(e, i) {
     const w = e.target.closest?.(".ll-w");
     if (!w || !e.isPrimary || e.button !== 0) return;
@@ -356,7 +357,7 @@ const ListenLab = (() => {
       bump(d.i, added);
       save();
       renderRow(d.i);
-    } else toggleSel(d.i, js, true);
+    } else setSel(d.i, js);
     if (st.pendingK != null) { const k = st.pendingK; st.pendingK = null; setK(k); }
   }
 
