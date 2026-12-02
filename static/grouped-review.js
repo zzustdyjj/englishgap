@@ -119,7 +119,7 @@
         c.more_after ? h("p", { class: "rv-ctx-more" }, "后面还有，去原对话看") : "");
       requestAnimationFrame(() => {
         const f = body.querySelector(".rv-msg.focus");
-        if (f) body.scrollTop = f.offsetTop - body.clientHeight / 2 + f.offsetHeight / 2;
+        if (f) body.scrollTop += f.getBoundingClientRect().top - body.getBoundingClientRect().top - (body.clientHeight - f.offsetHeight) / 2;
       });
     };
     const have = contexts.get(card.id);
