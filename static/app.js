@@ -5442,6 +5442,7 @@ async function loadHistory() {
 // 点开一个会话：切过去接着聊（打字页）。从 GAP 跳到原话（带 messageId）只打开查看，不切换现在的会话
 async function openDay(convId, messageId = null) {
   // 历史里点一个会话：回到首页的对话界面接着聊（和打开 App 看到的是同一个界面）
+  if (currentPage !== "grouped-review") state.dayFromReview = false;
   if (messageId == null) {
     historyRequest++;
     return convId === state.convId ? showPage("home") : switchSession(convId, "home");
@@ -5822,6 +5823,8 @@ async function showMemVersions(key) {
 // 每个页面自己报告“现在是不是在下一层”：{ title, back, action }，back 返回 false 表示没退成（比如选了“继续编辑”）
 function subLevel() {
   if (currentPage === "history" && !$("#day-view").classList.contains("hidden")) {
+    // 从复习卡「去原对话」过来的：返回回到复习的那张卡
+    if (state.dayFromReview) return { title: state.dayTitle || PAGES.history.title, back: () => { state.dayFromReview = false; showPage("grouped-review"); } };
     return { title: state.dayTitle || PAGES.history.title, back: loadHistory };
   }
   if (currentPage === "pronunciation") return PAGES.pronunciation?.subLevel();

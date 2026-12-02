@@ -100,8 +100,46 @@
     return deck.filter(o => o.id !== card.id && !o.reviewDuplicateOf && o.learnedOn === card.learnedOn && o.episode?.index === ep.index);
   }
 
+  // ---------- 当时的对话：一个小窗，里面是出处前后几轮原话，上下滑着看；当时问的那句高亮、居中 ----------
+  const contexts = new Map(); // 卡 id → 取回来的前后文（这次打开页面里缓存）
+  function contextBox(card) {
+    const body = h("div", { class: "rv-ctx-body" }, h("p", { class: "rv-ctx-empty" }, "正在取当时的对话…"));
+    const day = h("span", { class: "rv-ctx-day" });
+    const box = h("section", { class: "rv-ctx" },
+      h("div", { class: "rv-ctx-top" }, h("h3", {}, "当时的对话"), day, h("span", { class: "rv-grow" }),
+        h("button", { type: "button", class: "rv-ctx-go", onclick: () => openSource(card) }, "去原对话 ›")),
+      body);
+    const fill = (c) => {
+      day.textContent = dayText(c.day);
+      const focus = new Set(c.focus);
+      const rows = c.messages.map(m => h("div", { class: `rv-msg ${m.role === "user" ? "me" : "iris"}${focus.has(m.id) ? " focus" : ""}` },
+        h("p", {}, m.text || (m.images ? `（截图 ${m.images} 张）` : "")),
+        m.text && m.images ? h("small", {}, `附截图 ${m.images} 张`) : null));
+      body.replaceChildren(c.more_before ? h("p", { class: "rv-ctx-more" }, "更早的在原对话里") : "", ...rows,
+        c.more_after ? h("p", { class: "rv-ctx-more" }, "后面还有，去原对话看") : "");
+      requestAnimationFrame(() => {
+        const f = body.querySelector(".rv-msg.focus");
+        if (f) body.scrollTop = f.offsetTop - body.clientHeight / 2 + f.offsetHeight / 2;
+      });
+    };
+    const have = contexts.get(card.id);
+    if (have) fill(have);
+    else api(`/api/review/context/${card.id}`).then(c => { contexts.set(card.id, c); if (body.isConnected) fill(c); })
+      .catch(() => body.replaceChildren(...(card.asked?.length ? card.asked.map(t => h("div", { class: "rv-msg me focus" }, h("p", {}, t)))
+        : [h("p", { class: "rv-ctx-empty" }, "当时的对话已经不在了")])));
+    return box;
+  }
+  // 跳回原对话的那个位置；在那里按返回，回到复习的这张卡
+  function openSource(card) {
+    const c = contexts.get(card.id);
+    const conv = c?.conv ?? card.src?.conv, msg = c?.focus?.[0] ?? card.src?.msg;
+    if (conv == null) return toast("当时的对话已经不在了");
+    state.dayFromReview = true;
+    openDay(conv, msg);
+  }
+
   // ---------- 一张卡 ----------
-  // 没有卡片框：问题（衬线大字）→ 一小段细线 → 答案 → 拓展 → 当时的问题；ⓘ 在问题右边；底部左「还不熟」，右边写着划走会怎样
+  // 没有卡片框：问题（衬线大字）→ 一小段细线 → 答案 → 拓展（默认展开）→ 当时的对话（小窗）；ⓘ 在问题右边；底部左「还不熟」，右边写着划走会怎样
   const icon = (d, w = 1.8) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
     svg.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`; return svg; };
@@ -138,10 +176,11 @@
         card.episode?.fix && h("p", {}, "更正：" + card.episode.fix),
         card.images?.length > 0 && h("div", { class: "rv-images" }, ...card.images.slice(0, 3).map(url =>
           h("button", { type: "button", onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" })))),
-        ...siblings(card).map(o => h("details", { class: "rv-sib" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
+        ...siblings(card).map(o => h("details", { class: "rv-sib", open: "" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
       ].filter(Boolean);
       if (extra.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "拓展"), ...extra));
-      if (card.asked?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的问题"), ...card.asked.map(t => h("p", {}, t))));
+      if (card.src) parts.push(contextBox(card));
+      else if (card.asked?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的问题"), ...card.asked.map(t => h("p", {}, t))));
     }
     const cardEl = h("article", { class: `rv-card2${shown ? " revealed" : ""}` }, ...parts.filter(Boolean));
     swipe(cardEl);
@@ -188,7 +227,7 @@
   function swipe(el) {
     let start;
     el.addEventListener("pointerdown", ev => {
-      if (!ev.isPrimary || ev.target.closest("button, audio, a, summary")) return;
+      if (!ev.isPrimary || ev.target.closest("button, audio, a, summary, .rv-ctx-body")) return;
       start = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
     });
     el.addEventListener("pointercancel", () => { start = null; });
