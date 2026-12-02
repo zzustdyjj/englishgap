@@ -127,7 +127,7 @@ def review_context(gap_id: int, response: Response, db: Session = Depends(get_db
         text = markers.split_extra(markers.strip(m.text or ""))[0] if m.role == "assistant" else markers.strip(m.text or "")
         if not text and not m.images:
             continue
-        out.append({"id": m.id, "role": m.role, "text": text[:600], "images": len(m.images or []),
+        out.append({"id": m.id, "role": m.role, "text": text[:600], "images": [_image_url(p) for p in (m.images or [])][:3],
                     "voice": bool(m.audio_path), "time": m.created_at.strftime("%H:%M")})
     return {"conv": conv, "day": _day(rows[at[0]].created_at), "focus": focus,
             "more_before": lo > 0, "more_after": hi < len(rows), "messages": out}

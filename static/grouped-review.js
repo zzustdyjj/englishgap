@@ -113,8 +113,9 @@
       day.textContent = dayText(c.day);
       const focus = new Set(c.focus);
       const rows = c.messages.map(m => h("div", { class: `rv-msg ${m.role === "user" ? "me" : "iris"}${focus.has(m.id) ? " focus" : ""}` },
-        h("p", {}, m.text || (m.images ? `（截图 ${m.images} 张）` : "")),
-        m.text && m.images ? h("small", {}, `附截图 ${m.images} 张`) : null));
+        m.images?.length ? h("div", { class: "rv-msg-imgs" }, ...m.images.map(url => h("button", { type: "button", "aria-label": "看大图",
+          onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")) }, h("img", { src: url, alt: "", loading: "lazy" })))) : null,
+        m.text ? h("p", {}, m.text) : null));
       body.replaceChildren(c.more_before ? h("p", { class: "rv-ctx-more" }, "更早的在原对话里") : "", ...rows,
         c.more_after ? h("p", { class: "rv-ctx-more" }, "后面还有，去原对话看") : "");
       requestAnimationFrame(() => {

@@ -1591,6 +1591,9 @@ body.graph-open #graph-layer { transform: none; }
           color: color-mix(in srgb, var(--iris-fg) 78%, transparent); background: color-mix(in srgb, var(--iris-fg) 6%, transparent); }
 .rv-msg p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rv-msg small { display: block; margin-top: 4px; font-size: 11.5px; color: var(--iris-muted); }
+.rv-msg-imgs { display: flex; gap: 6px; margin-bottom: 6px; }
+.rv-msg-imgs button { padding: 0; border: 0; background: none; border-radius: 8px; overflow: hidden; }
+.rv-msg-imgs img { display: block; height: 92px; width: auto; max-width: 140px; object-fit: cover; }
 .rv-msg.me { align-self: flex-end; border-bottom-right-radius: 5px; }
 .rv-msg.iris { align-self: flex-start; border-bottom-left-radius: 5px; background: none; border: 1px solid var(--iris-line); }
 .rv-msg.focus { color: var(--iris-fg); background: color-mix(in srgb, var(--iris-c2) 20%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--iris-c2) 50%, transparent); }
