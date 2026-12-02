@@ -1572,6 +1572,7 @@ body.graph-open #graph-layer { transform: none; }
 
 /* 复习卡 2026-12-02：字号一套——问题 26（翻开后 24）/ 答案 17 / 拓展、对话 15 / 小标题 12；段与段之间 26px */
 .rv-card2.revealed { display: flex; flex-direction: column; gap: 26px; }
+.rv-card2.revealed > * { flex-shrink: 0; }
 .rv-card2.revealed .rv-q { font-size: 24px; line-height: 1.45; }
 .rv-card2 .rv-answer { font-size: 17px; line-height: 1.8; }
 .page .rv-sec h3, .rv-sec h3, .rv-ctx-top h3 { margin: 0; font: 600 12px/1 system-ui, "PingFang SC", sans-serif; letter-spacing: .22em; color: var(--iris-muted); }
