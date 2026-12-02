@@ -1927,6 +1927,8 @@ const drawerControls = [
 // 这次按下已经被菜单接走（往右拖开菜单）：页面自己的横划（如复习卡片）就不要再处理
 const drawerSwipeOwns = (pointerId) => nav.drag?.pointerId === pointerId && nav.drag.axis === "x";
 function startDrawerSwipe(e, from = "page") {
+  // 复习页的左右划留给翻卡（2026-12-02 用户要求）：菜单只用左上角 ☰ 打开
+  if (from === "page" && currentPage === "grouped-review") return;
   if (!e.isPrimary || e.button !== 0 || isWide() || keyboardUp() || subLevel()
       || document.body.classList.contains("drawer-open") || e.target.closest(drawerControls)
       || !document.getSelection()?.isCollapsed) return;

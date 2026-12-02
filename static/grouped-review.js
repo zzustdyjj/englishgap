@@ -239,7 +239,7 @@
       if (start?.id !== ev.pointerId) return;
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
       start = null;
-      if (drawerSwipeOwns(ev.pointerId)) return; // 从左侧内缘往右拖：和别的页面一样是开菜单，不是回上一张
+      if (drawerSwipeOwns(ev.pointerId)) return; // 复习页不再用右划开菜单（见 app.js startDrawerSwipe）；留着以防万一
       if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) dx < 0 ? advance() : back();
       else if (Math.hypot(dx, dy) < 8 && !entries()[current]?.shown && !entries()[current]?.res) reveal(); // 点卡片任何地方都能看答案
     });
