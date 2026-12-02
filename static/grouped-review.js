@@ -172,16 +172,19 @@
     else {
       parts.push(h("div", { class: "rv-rule", "aria-hidden": "true" }),
         h("section", { class: "rv-answer gap-library-content md" }, ...renderMarkdown(card.answer)));
-      // 拓展：更正、截图、同一段对话里的别的卡（只列问题，点开看答案）
+      // 拓展：更正、同一段对话里的别的卡（默认展开）。当时的截图不放这里：在「当时的对话」小窗里
       const extra = [
         card.episode?.fix && h("p", {}, "更正：" + card.episode.fix),
-        card.images?.length > 0 && h("div", { class: "rv-images" }, ...card.images.slice(0, 3).map(url =>
-          h("button", { type: "button", onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" })))),
         ...siblings(card).map(o => h("details", { class: "rv-sib", open: "" }, h("summary", {}, o.reviewPrompt), h("div", { class: "gap-library-content md" }, ...renderMarkdown(o.answer)))),
       ].filter(Boolean);
       if (extra.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "拓展"), ...extra));
       if (card.src) parts.push(contextBox(card));
-      else if (card.asked?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的问题"), ...card.asked.map(t => h("p", {}, t))));
+      else {
+        // 找不到原对话的旧卡：当时的截图、当时的问题各自一栏
+        if (card.images?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的截图"), h("div", { class: "rv-images" }, ...card.images.slice(0, 3).map(url =>
+          h("button", { type: "button", onclick: (e) => openLightbox(url, e.currentTarget.querySelector("img")), "aria-label": "看大图" }, h("img", { src: url, alt: "", loading: "lazy" }))))));
+        if (card.asked?.length) parts.push(h("section", { class: "rv-sec" }, h("h3", {}, "当时的问题"), ...card.asked.map(t => h("p", {}, t))));
+      }
     }
     const cardEl = h("article", { class: `rv-card2${shown ? " revealed" : ""}` }, ...parts.filter(Boolean));
     swipe(cardEl);
