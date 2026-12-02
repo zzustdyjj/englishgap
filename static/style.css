@@ -1584,7 +1584,7 @@ body.graph-open #graph-layer { transform: none; }
 .rv-ctx-top { display: flex; align-items: center; gap: 10px; padding: 12px 8px 10px 16px; border-bottom: 1px solid var(--iris-line); }
 .rv-ctx-day { font: 400 12px/1 system-ui, "PingFang SC", sans-serif; color: var(--iris-muted); }
 .rv-ctx-go { border: 0; background: none; padding: 6px 8px; font: 500 13px/1 system-ui, "PingFang SC", sans-serif; color: var(--iris-c2); }
-.rv-ctx-body { max-height: min(46vh, 360px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+.rv-ctx-body { max-height: min(46vh, 360px); overflow-y: auto; overscroll-behavior: auto; touch-action: pan-y; /* 滑到头接着滚整页 */
                padding: 12px 12px 14px; display: flex; flex-direction: column; gap: 8px;
                mask-image: linear-gradient(transparent, #000 18px, #000 calc(100% - 18px), transparent); }
 .rv-msg { max-width: 86%; border-radius: 14px; padding: 8px 12px; font: 400 14.5px/1.6 system-ui, "PingFang SC", sans-serif;

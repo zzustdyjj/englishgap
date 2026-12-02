@@ -231,7 +231,7 @@
   function swipe(el) {
     let start;
     el.addEventListener("pointerdown", ev => {
-      if (!ev.isPrimary || ev.target.closest("button, audio, a, summary, .rv-ctx-body")) return;
+      if (!ev.isPrimary || ev.target.closest("button, audio, a, summary")) return; // 「当时的对话」小窗里左右划也是翻卡
       start = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
     });
     el.addEventListener("pointercancel", () => { start = null; });
